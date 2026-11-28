@@ -1,7 +1,7 @@
 import { RELAY_ORIGIN } from '../config/relayHost'
 
 /* The legato.fm account's own sessions and servers (issue #115), as the
- * desktop app's Settings lists them, with its legato.fm session. Signing a
+ * desktop app's Account panel lists them, with its legato.fm session. Signing a
  * session out is the relay's DELETE /auth/sessions/:id; removing a server
  * is DELETE /linked-servers/:serverId, which takes the account's link to
  * it and the credential its tunnel opens with. The web client holds no

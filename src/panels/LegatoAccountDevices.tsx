@@ -18,7 +18,7 @@ import { SettingsRow } from './SettingsPrimitives'
 type Lists = { sessions: AccountSession[]; servers: AccountServer[] }
 
 /* Issue #115: where the desktop app's legato.fm account is signed in, and
- * the servers it has linked, in Settings' legato.fm account group. Any other
+ * the servers it has linked, in Account's legato.fm account group. Any other
  * session can be signed out here; this device's own signs out with the
  * account row's `sign out`. Signing out ends the session on legato.fm, not
  * what that device already holds: a server access token (ten minutes,
@@ -27,7 +27,7 @@ type Lists = { sessions: AccountSession[]; servers: AccountServer[] }
  * through legato.fm to a server (twelve hours, signing-keys.ts). The note
  * under the list says so. Removing a server takes the account's link to it
  * and its tunnel credential: the server shows it's disconnected from
- * legato.fm, and its owner links it again from its own Settings.
+ * legato.fm, and its owner links it again from its own Account.
  *
  * A server's name is what this device remembers it calling itself
  * (knownServers.ts): legato.fm keeps no names. One this device has never

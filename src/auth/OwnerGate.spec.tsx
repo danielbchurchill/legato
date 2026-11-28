@@ -2,7 +2,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { OwnerGate } from './OwnerGate'
+import { linkLaterHint, OwnerGate } from './OwnerGate'
 import type { AuthStatus } from './useAuth'
 import type { ClaimView } from './useSetupCode'
 
@@ -115,11 +115,43 @@ describe('OwnerGate on /setup, with a claim', () => {
     await fillPasswords(container)
     await act(async () => button(container, 'create owner and link Rowan (r•••@example.com)').click())
     expect(container.textContent).toContain("Couldn't reach legato.fm to record the link.")
-    // Issue #325: and where to link it from instead.
-    expect(container.textContent).toContain('You can link it later: open Settings and choose link to legato.fm, under legato.fm account.')
+    // Issue #325: and where to link it from instead, which since #470 is
+    // Account, not Settings.
+    expect(container.textContent).toContain(linkLaterHint(false, false))
+    expect(container.textContent).not.toContain('open Settings')
     expect(onSession).not.toHaveBeenCalled()
     await act(async () => button(container, 'continue').click())
     expect(onSession).toHaveBeenCalled()
+  })
+
+  it("points a phone at Settings' account row, where the phone keeps Account", async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }))
+    serve({ state: 'claimed', account: ROWAN, expiresInMs: 540_000 }, () =>
+      Response.json({ ...SESSION, legato: { linked: null, error: "Couldn't reach legato.fm to record the link." } }, { status: 201 }),
+    )
+    const { container } = await render()
+    await fillPasswords(container)
+    await act(async () => button(container, 'create owner and link Rowan (r•••@example.com)').click())
+    expect(container.textContent).toContain(linkLaterHint(true, false))
+  })
+})
+
+describe('linkLaterHint', () => {
+  it('names Account and the button, and tells the desktop app to sign in to legato.fm first', () => {
+    const desktop = linkLaterHint(false, false)
+    const app = linkLaterHint(false, true)
+    const phone = linkLaterHint(true, false)
+    for (const hint of [desktop, app, phone]) expect(hint).toContain('link to legato.fm')
+    expect(desktop).toContain('open Account from the circle at the bottom left')
+    expect(desktop).not.toContain('sign in')
+    // The desktop app's card shows link to legato.fm only once it's signed in.
+    expect(app).toContain('sign in to legato.fm there')
+    expect(phone).toContain('in Settings, open your account at the top')
   })
 })
 

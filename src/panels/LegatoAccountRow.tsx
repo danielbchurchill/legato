@@ -257,7 +257,7 @@ function accountName(user: RelayUser): string {
   return user.displayName ?? user.email ?? "this app's legato.fm account"
 }
 
-/* Issue #325: linking this server to legato.fm from Settings, for a server
+/* Issue #325: linking this server to legato.fm from Account (#470), for a server
  * whose owner was created without a claim, or whose first link failed, or
  * that legato.fm stopped vouching for ("link again"). Both clients end at the
  * server's own link endpoint (src/connect/legatoLink.ts). The desktop app
