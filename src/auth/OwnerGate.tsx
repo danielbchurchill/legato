@@ -4,6 +4,8 @@ import blackWordmarkSrc from '../assets/brand/black-wordmark.svg'
 import { Centered } from '../shell/Centered'
 import { Button } from '../ui/Button'
 import { API_BASE } from '../config/serverHost'
+import { IS_TAURI } from '../config/runtime'
+import { usePhoneLayout } from '../phone/phoneLayout'
 import type { ResolvedTheme } from '../hooks/useTheme'
 import type { AuthStatus, SessionResponse } from './useAuth'
 import { QrCode } from './QrCode'
@@ -31,9 +33,18 @@ type ErrorBody = { error?: string; reason?: string; retryAfter?: number }
 // #237). linked is null when it couldn't, and error says why.
 type LegatoOutcome = { linked: { accountId: string; name: string | null } | null; error?: string }
 
-// Settings' legato.fm account group (src/panels/LegatoAccountRow.tsx) is
-// where an owner links this server, in the web client or the desktop app.
-const LINK_LATER = 'You can link it later: open Settings and choose link to legato.fm, under legato.fm account.'
+// Where an owner links this server later: the legato.fm card in Account
+// (src/panels/LegatoAccountRow.tsx), which moved out of Settings in #470.
+// The rail's avatar, bottom left, opens it on the desktop, and the row at
+// the top of Settings on a phone. The desktop app signs in to legato.fm in
+// that card before it can link; the web client's link goes by legato.fm's
+// own page, which signs in itself.
+export function linkLaterHint(phone: boolean, tauri: boolean): string {
+  if (phone) return 'You can link it later: in Settings, open your account at the top, then choose link to legato.fm.'
+  if (tauri)
+    return 'You can link it later: open Account from the circle at the bottom left, sign in to legato.fm there, then choose link to legato.fm.'
+  return 'You can link it later: open Account from the circle at the bottom left, then choose link to legato.fm.'
+}
 
 /** Rowan (r•••@example.com), or whichever of the two the account has. */
 function accountLabel(account: ClaimAccount): string {
@@ -84,6 +95,7 @@ export function OwnerGate({
   theme: ResolvedTheme
   onSession: (session: SessionResponse) => void
 }) {
+  const phone = usePhoneLayout()
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -177,7 +189,7 @@ export function OwnerGate({
           <p className="text-[length:var(--text-base)] text-[var(--color-ink)]">The owner is created, but no account was linked.</p>
           <p className="text-[length:var(--text-base)] text-[var(--color-muted)]">{unlinked.message}</p>
           {/* Issue #325: where to try again, which before it was nowhere. */}
-          <p className="text-[length:var(--text-base)] text-[var(--color-muted)]">{LINK_LATER}</p>
+          <p className="text-[length:var(--text-base)] text-[var(--color-muted)]">{linkLaterHint(phone, IS_TAURI)}</p>
           <div className="flex justify-center">
             <Button onClick={() => onSession(unlinked.session)}>continue</Button>
           </div>

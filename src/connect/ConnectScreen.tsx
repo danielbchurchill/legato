@@ -243,7 +243,7 @@ function YoursSection(props: {
   } else if (rows.length === 0) {
     body = (
       <Note>
-        No servers are linked to your legato.fm account yet. A server's owner links it in Legato's Settings, under
+        No servers are linked to your legato.fm account yet. A server's owner links it in Legato, from Account, under
         legato.fm account.
       </Note>
     )

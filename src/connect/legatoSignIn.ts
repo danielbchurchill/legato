@@ -121,7 +121,7 @@ export function describeLegatoFailure(failure: LegatoSignInFailure, serverName: 
     case 'relay':
       return failure.message
     case 'not-linked':
-      return `${serverName} isn't linked to your legato.fm account any more. Its owner can link it again in Settings.`
+      return `${serverName} isn't linked to your legato.fm account any more. Its owner can link it again from Account, under legato.fm account.`
     case 'server':
       return failure.message
   }
