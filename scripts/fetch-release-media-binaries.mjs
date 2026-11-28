@@ -25,7 +25,10 @@
 //
 // Both Mac ffmpeg builds come from our own copy of osxexperts.net's zip
 // first, then from osxexperts.net, which has timed out on a runner often
-// enough to fail builds and a release (#513). See MAC_FFMPEG_COPY below.
+// enough to fail builds and a release (#513). Both Linux builds do the
+// same with johnvansickle.com's tarball: it sends runners a web page in
+// place of the file (#443), on 2026-11-28 to a build on main and to its
+// rerun, so each refusal costs a rerun by hand. See FFMPEG_COPY below.
 //
 // ffmpeg / darwin-arm64 — osxexperts.net, same as fetch-media-binaries.mjs
 //   (see that file's header for why: no arm64 build from ffmpeg.org or
@@ -55,7 +58,12 @@
 //   own community widely points to for Linux (no official ffmpeg.org
 //   Linux binaries exist — Linux is normally a distro-package install,
 //   which is exactly what a static binary here is standing in for).
-//   md5-checked against the checksum it publishes alongside each archive.
+//   Our copy of the pinned tarball first, held to the archive's sha256
+//   pinned below; then johnvansickle.com itself, md5-checked against the
+//   checksum it publishes alongside each archive. That URL is unversioned
+//   and always serves the latest release, so a download that doesn't match
+//   the pin only gets a warning there, as osxexperts.net's arm64 build
+//   does: the copy is what keeps builds on the pinned ffmpeg.
 //
 // fpcalc (Chromaprint), all five targets — chromaprint's own GitHub
 //   releases, same source and same "record, don't fail" approach (no
@@ -87,18 +95,30 @@ const OSXEXPERTS_FFMPEG_ARM64_SHA256 = "591260c945d0eef150e3bf82b0ef988bd36a9cec
 // binary, matched against a real download on 2026-10-12.
 const OSXEXPERTS_FFMPEG_X64_URL = "https://www.osxexperts.net/ffmpeg80intel.zip";
 const OSXEXPERTS_FFMPEG_X64_SHA256 = "df3f1e3facdc1ae0ad0bd898cdfb072fbc9641bf47b11f172844525a05db8d11";
+// The sha256 of johnvansickle.com's release tarball for each architecture,
+// the whole archive rather than the binary inside, since the archive is
+// what johnvansickle.com's own md5 covers. Both are ffmpeg 7.0.2, taken on
+// 2026-11-28 after their md5 matched johnvansickle.com's, and their ffmpeg
+// is byte for byte the one the builds before had shipped.
+const JOHNVANSICKLE_FFMPEG_SHA256 = {
+  amd64: "abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67",
+  arm64: "f4149bb2b0784e30e99bdda85471c9b5930d3402014e934a5098b41d0f7201b1",
+};
 
-// Our own copy of both zips above (#513), as assets of this repository's
-// media-binaries release: each zip exactly as osxexperts.net serves it,
-// named <zip>-<pinned sha256>.zip. The name carries the pin, so a changed
-// pin finds no copy (a 404, asked once) and falls back to osxexperts.net
-// until the new zip is uploaded. The release is a prerelease never marked
+// Our own copy of every pinned archive above (#513), as assets of this
+// repository's media-binaries release, each exactly as its host serves it:
+// osxexperts.net's zips named <zip>-<pinned sha256>.zip, and
+// johnvansickle.com's tarballs named
+// ffmpeg-release-<arch>-static-<pinned sha256>.tar.xz. The name carries
+// the pin, so a changed pin finds no copy (a 404, asked once) and falls
+// back to the host until the new archive is uploaded. The release is a prerelease never marked
 // latest, so releases/latest (install.sh, the desktop updater, the site)
 // never names it, and the server's update check skips both prereleases and
 // tags that aren't versions.
 //
-// When a pin above changes, upload the zip it pins, with gh signed in to an
-// account that can write this repository's releases:
+// When a pin above changes, upload the archive it pins, with gh signed in
+// to an account that can write this repository's releases, and add it to
+// the release's notes. For a Mac zip:
 //
 //   zip=ffmpeg9arm                       # or ffmpeg80intel
 //   sha=<the new pin>
@@ -108,6 +128,21 @@ const OSXEXPERTS_FFMPEG_X64_SHA256 = "df3f1e3facdc1ae0ad0bd898cdfb072fbc9641bf47
 //   cp "$zip.zip" "$zip-$sha.zip"
 //   gh release upload media-binaries "$zip-$sha.zip" --repo danielbchurchill/legato
 //
+// For a Linux tarball, the pin is the archive's own sha256, taken from a
+// download whose md5 matches johnvansickle.com's. johnvansickle.com turns
+// some addresses away with a web page, which the md5 won't match, so fetch
+// it from a machine it answers:
+//
+//   arch=amd64                           # or arm64
+//   f=ffmpeg-release-$arch-static.tar.xz
+//   cd "$(mktemp -d)"
+//   curl -fsSLO "https://johnvansickle.com/ffmpeg/releases/$f"
+//   curl -fsSL "https://johnvansickle.com/ffmpeg/releases/$f.md5"   # has to match:
+//   md5sum "$f"                          # md5 -q "$f" on a Mac
+//   sha=$(shasum -a 256 "$f" | cut -d' ' -f1)   # the new pin
+//   cp "$f" "ffmpeg-release-$arch-static-$sha.tar.xz"
+//   gh release upload media-binaries "ffmpeg-release-$arch-static-$sha.tar.xz" --repo danielbchurchill/legato
+//
 // Keep the old asset: rerunning an older tag's build still asks for it. If
 // the release itself is ever gone, it was made with
 //
@@ -115,10 +150,10 @@ const OSXEXPERTS_FFMPEG_X64_SHA256 = "df3f1e3facdc1ae0ad0bd898cdfb072fbc9641bf47
 //     --prerelease --latest=false --target main \
 //     --title "Media binaries for CI (not a Legato release)" --notes-file notes.md
 //
-// where notes.md says what each zip is and where it came from, that this
-// isn't a Legato release, and carries THIRD_PARTY_NOTICES.md's FFmpeg
+// where notes.md says what each archive is and where it came from, that
+// this isn't a Legato release, and carries THIRD_PARTY_NOTICES.md's FFmpeg
 // licence note; then the upload above for each pin.
-const MAC_FFMPEG_COPY = "https://github.com/danielbchurchill/legato/releases/download/media-binaries";
+const FFMPEG_COPY = "https://github.com/danielbchurchill/legato/releases/download/media-binaries";
 
 const RELEASE_TARGETS = ["linux-x64-baseline", "linux-arm64", "darwin-arm64", "darwin-x64-baseline", "windows-x64-baseline"];
 const WINDOWS_TARGETS = new Set(["windows-x64-baseline"]);
@@ -164,7 +199,7 @@ async function findFile(root, basename) {
   return null;
 }
 
-// Our copy first, then osxexperts.net (see MAC_FFMPEG_COPY). The copy is
+// Our copy first, then osxexperts.net (see FFMPEG_COPY). The copy is
 // the pinned build, so its ffmpeg has to match the pin even where
 // osxexperts.net's only gets a warning.
 async function fetchFfmpegOsxExperts(workDir, { url, sha256, strict }) {
@@ -187,7 +222,7 @@ async function fetchFfmpegOsxExperts(workDir, { url, sha256, strict }) {
   return downloadFromFirst([
     {
       name: "our copy",
-      url: `${MAC_FFMPEG_COPY}/${path.posix.basename(url, ".zip")}-${sha256}.zip`,
+      url: `${FFMPEG_COPY}/${path.posix.basename(url, ".zip")}-${sha256}.zip`,
       dest: path.join(workDir, "copy.zip"),
       retryDelaysMs: COPY_RETRY_DELAYS_MS,
       check: ffmpegIn("copy", true),
@@ -212,23 +247,52 @@ async function fetchFfmpegGyan(workDir) {
   return bin;
 }
 
+// Our copy first, then johnvansickle.com (see FFMPEG_COPY). The copy has
+// to be the pinned archive; johnvansickle.com's has to match the md5 it
+// publishes, and only gets a warning when it isn't the pinned one.
 async function fetchFfmpegJohnVanSickle(workDir, arch) {
-  console.log(`  source: johnvansickle.com (static Linux build, md5-checked)`);
-  const archiveUrl = `https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${arch}-static.tar.xz`;
-  const archivePath = path.join(workDir, `ffmpeg-${arch}.tar.xz`);
-  await download(archiveUrl, archivePath);
-  const md5Line = await fetchText(`${archiveUrl}.md5`);
-  const expected = md5Line.trim().split(/\s+/)[0];
-  const actual = await hashFile("md5", archivePath);
-  if (actual !== expected) {
-    throw new Error(`johnvansickle.com md5 mismatch for ${arch} — refusing to use this download.\n  expected: ${expected}\n  got:      ${actual}`);
-  }
-  console.log("  [ok] md5 verified against johnvansickle.com's published checksum");
-  const extractDir = path.join(workDir, "extracted");
-  await extractArchive(archivePath, extractDir);
-  const bin = await findFile(extractDir, "ffmpeg");
-  if (!bin) throw new Error(`johnvansickle.com ${arch} archive did not contain an 'ffmpeg' binary`);
-  return bin;
+  console.log(`  source: our copy of johnvansickle.com's tarball, then johnvansickle.com (static Linux build, sha256-pinned, md5-checked)`);
+  const name = `ffmpeg-release-${arch}-static`;
+  const archiveUrl = `https://johnvansickle.com/ffmpeg/releases/${name}.tar.xz`;
+  const sha256 = JOHNVANSICKLE_FFMPEG_SHA256[arch];
+  const ffmpegIn = async (archivePath, extractName) => {
+    const extractDir = path.join(workDir, `${extractName}-extracted`);
+    await extractArchive(archivePath, extractDir);
+    const bin = await findFile(extractDir, "ffmpeg");
+    if (!bin) throw new Error(`the ${arch} archive has no 'ffmpeg' binary`);
+    return bin;
+  };
+  return downloadFromFirst([
+    {
+      name: "our copy",
+      url: `${FFMPEG_COPY}/${name}-${sha256}.tar.xz`,
+      dest: path.join(workDir, "copy.tar.xz"),
+      retryDelaysMs: COPY_RETRY_DELAYS_MS,
+      check: async (archivePath) => {
+        const actual = await hashFile("sha256", archivePath);
+        if (actual !== sha256) throw new Error(`the archive's sha256 is ${actual}, not the pinned ${sha256}`);
+        console.log("  [ok] sha256 matches the pinned archive");
+        return ffmpegIn(archivePath, "copy");
+      },
+    },
+    {
+      name: "johnvansickle.com",
+      url: archiveUrl,
+      dest: path.join(workDir, "johnvansickle.tar.xz"),
+      check: async (archivePath) => {
+        const expected = (await fetchText(`${archiveUrl}.md5`)).trim().split(/\s+/)[0];
+        const actual = await hashFile("md5", archivePath);
+        if (actual !== expected) {
+          throw new Error(`md5 mismatch for ${arch}, so this download isn't used.\n  expected: ${expected}\n  got:      ${actual}`);
+        }
+        console.log("  [ok] md5 verified against johnvansickle.com's published checksum");
+        if ((await hashFile("sha256", archivePath)) !== sha256) {
+          console.warn("  [warn] not the pinned archive: johnvansickle.com's unversioned URL has likely moved to a newer release.");
+        }
+        return ffmpegIn(archivePath, "johnvansickle");
+      },
+    },
+  ]);
 }
 
 async function fetchChromaprintAsset(workDir, assetPattern, binaryName) {
