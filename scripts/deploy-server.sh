@@ -8,21 +8,35 @@
 #   scripts/deploy-server.sh [--allow-dirty] [--health-timeout <s>] <ssh-host>
 #   scripts/deploy-server.sh [--allow-dirty] [--health-timeout <s>] --local
 #
-# Order matters, and is chosen so the server is down for as little time as
+# Every server on the host that runs the binary is deployed together: each
+# legato-server*.service user unit (legato-server, legato-server-<name>,
+# legato-server@<name>) whose ExecStart is ~/.local/bin/legato-server. A
+# second library on the same machine runs as a unit of its own, with its own
+# port and data dir, and a deploy that restarted only one unit would leave
+# the other running the old binary until it next restarted. Three kinds of
+# unit are left alone, and the probe says which and why:
+#   - one whose ExecStart is some other binary, which this deploy doesn't touch
+#   - one that's stopped and not enabled, or masked: it runs the new binary
+#     whenever it next starts, and a deploy shouldn't start it
+#   - a transient one (systemd-run): stopping it deletes it, so it couldn't
+#     be started again
+#
+# Order matters, and is chosen so the servers are down for as little time as
 # possible and never left down by a bad binary:
-#   1. probe the host: OS/arch, the unit's LEGATO_DATA_DIR/LEGATO_PORT, the
-#      running binary's SHA and the schema version /health reports
+#   1. probe the host: OS/arch, the binary's SHA, and for each server unit
+#      its LEGATO_DATA_DIR/LEGATO_PORT and the schema version /health reports
 #   2. compile the matching target from a clean tree, at local HEAD
 #   3. upload it next to the live binary and run its --version *there* —
-#      a wrong-arch or truncated binary fails here, with the server still up
-#   4. stop the unit, copy legato.db* to a timestamped backup, keep the old
-#      binary as legato-server.prev-<sha>, rename the new one into place
-#      (mode 755), start the unit
-#   5. wait for /health, then require both `legato-server --version` and
-#      /health's gitSha to match local HEAD
-# On failure after step 4 it prints the last 40 journal lines and the exact
-# rollback command, and exits non-zero. No sudo anywhere: everything lives in
-# the deploying user's home and their user unit.
+#      a wrong-arch or truncated binary fails here, with the servers still up
+#   4. stop every server unit, copy each one's legato.db* to a timestamped
+#      backup in its own data dir, keep the old binary as
+#      legato-server.prev-<sha>, rename the new one into place (mode 755),
+#      start every unit
+#   5. wait for each server's /health, then require both
+#      `legato-server --version` and every /health's gitSha to match local HEAD
+# On failure after step 4 it prints the last 40 journal lines of each server
+# that failed and the exact rollback command, and exits non-zero. No sudo
+# anywhere: everything lives in the deploying user's home and their user units.
 #
 # --local runs every host-side step on this machine instead of over SSH. It
 # deploys to the local user's own unit, and is also how this script is
@@ -31,7 +45,7 @@
 
 set -euo pipefail
 
-UNIT=legato-server
+UNIT_PATTERN='legato-server*.service'
 HEALTH_PATH=/api/v1/health
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
@@ -147,46 +161,107 @@ json_field() {
 
 # --- 1. probe --------------------------------------------------------------
 
+# Each unit's lines carry a u<n>_ prefix, so one round trip covers them all.
 # shellcheck disable=SC2016 # the whole probe is expanded on the host
 probe_script=$fetch_fn'
 set -u
-unit=$1
+pattern=$1
 echo "home=$HOME"
 echo "os=$(uname -s)"
 echo "arch=$(uname -m)"
-echo "load_state=$(systemctl --user show "$unit" -p LoadState --value 2>/dev/null)"
-echo "active_state=$(systemctl --user show "$unit" -p ActiveState --value 2>/dev/null)"
-echo "exec_start=$(systemctl --user show "$unit" -p ExecStart --value 2>/dev/null | tr "\n" " ")"
-data_dir="" port=""
-for word in $(systemctl --user show "$unit" -p Environment --value 2>/dev/null); do
-  case $word in
-    LEGATO_DATA_DIR=*) data_dir=${word#LEGATO_DATA_DIR=} ;;
-    LEGATO_PORT=*) port=${word#LEGATO_PORT=} ;;
-  esac
-done
-# Same fallbacks as server/src/config.ts, so an unset variable here means
-# exactly what it means to the server.
-data_dir=${data_dir:-$HOME/.local/share/legato}
-data_dir=${data_dir//%h/$HOME}
-echo "data_dir=$data_dir"
-echo "port=${port:-8899}"
 bin=$HOME/.local/bin/legato-server
 if [ -x "$bin" ]; then echo "current_version=$("$bin" --version 2>/dev/null | head -n 1)"; fi
-echo "current_health=$(fetch "http://127.0.0.1:${port:-8899}'"$HEALTH_PATH"'" 2>/dev/null)"
+# Unit files, enabled or not, and loaded units, which add the instances of a
+# template unit. The name is the first word, unless list-units put a status
+# mark before it. A template itself (name@.service) never runs. A function,
+# because bash 3.2 reads a case pattern'"'"'s ) inside $(...) as its end.
+unit_names() {
+  {
+    systemctl --user list-unit-files --no-legend "$pattern" 2>/dev/null
+    systemctl --user list-units --all --no-legend --plain "$pattern" 2>/dev/null
+  } | while read -r first second _; do
+    case $first in *.service) name=$first ;; *) name=$second ;; esac
+    case $name in *@.service | "") ;; *.service) echo "$name" ;; esac
+  done | sort -u
+}
+units=$(unit_names)
+n=0
+for unit in $units; do
+  p=u${n}_
+  echo "${p}name=$unit"
+  for prop in LoadState ActiveState UnitFileState Transient; do
+    echo "${p}$prop=$(systemctl --user show "$unit" -p "$prop" --value 2>/dev/null)"
+  done
+  echo "${p}exec_start=$(systemctl --user show "$unit" -p ExecStart --value 2>/dev/null | tr "\n" " ")"
+  data_dir="" port=""
+  for word in $(systemctl --user show "$unit" -p Environment --value 2>/dev/null); do
+    case $word in
+      LEGATO_DATA_DIR=*) data_dir=${word#LEGATO_DATA_DIR=} ;;
+      LEGATO_PORT=*) port=${word#LEGATO_PORT=} ;;
+    esac
+  done
+  # Same fallbacks as server/src/config.ts, so an unset variable here means
+  # exactly what it means to the server.
+  data_dir=${data_dir:-$HOME/.local/share/legato}
+  data_dir=${data_dir//%h/$HOME}
+  echo "${p}data_dir=$data_dir"
+  echo "${p}port=${port:-8899}"
+  echo "${p}health=$(fetch "http://127.0.0.1:${port:-8899}'"$HEALTH_PATH"'" 2>/dev/null)"
+  n=$((n + 1))
+done
+echo "unit_count=$n"
 '
 
 step "Probing $host_label"
-probe=$(on_host "$probe_script" "$UNIT") || die "couldn't reach $host_label"
+probe=$(on_host "$probe_script" "$UNIT_PATTERN") || die "couldn't reach $host_label"
 
 remote_home=$(kv home "$probe")
 host_os=$(kv os "$probe")
 host_arch=$(kv arch "$probe")
-load_state=$(kv load_state "$probe")
-active_state=$(kv active_state "$probe")
-exec_start=$(kv exec_start "$probe")
 [[ -n $remote_home ]] || die "probe of $host_label returned nothing usable:"$'\n'"$probe"
-[[ $load_state == loaded ]] ||
-  die "$host_label has no loaded '$UNIT' user unit (LoadState=${load_state:-none}). This script updates an existing install; it doesn't write the unit (that's #108's installer)."
+bin_dir=$remote_home/.local/bin
+live_bin=$bin_dir/legato-server
+old_version=$(kv current_version "$probe")
+old_sha=$(sed -n 's/.*(\([^)]*\)).*/\1/p' <<<"$old_version")
+
+# Which of the units this deploy restarts. Parallel arrays, not an
+# associative one: macOS still ships bash 3.2, where expanding an empty
+# array under `set -u` is also an error, hence the count guards below.
+units=() data_dirs=() ports=() unit_states=() old_schemas=() running_shas=() skipped=()
+unit_count=$(kv unit_count "$probe")
+for ((i = 0; i < ${unit_count:-0}; i++)); do
+  name=$(kv "u${i}_name" "$probe")
+  load_state=$(kv "u${i}_LoadState" "$probe")
+  active_state=$(kv "u${i}_ActiveState" "$probe")
+  file_state=$(kv "u${i}_UnitFileState" "$probe")
+  exec_start=$(kv "u${i}_exec_start" "$probe")
+  if [[ $exec_start != *"path=$live_bin "* && $exec_start != *"path=$live_bin;"* ]]; then
+    skipped+=("$name, because its ExecStart doesn't run $live_bin: ${exec_start:-<empty>}")
+  elif [[ $load_state != loaded ]]; then
+    skipped+=("$name, because it isn't loaded (LoadState=${load_state:-none}); see systemctl --user status $name")
+  elif [[ $(kv "u${i}_Transient" "$probe") == yes ]]; then
+    skipped+=("$name, because it's transient: stopping it would delete it")
+  elif [[ $file_state == masked* ]]; then
+    skipped+=("$name, because it's masked")
+  elif [[ ($active_state == inactive || $active_state == failed) && $file_state != enabled* ]]; then
+    skipped+=("$name, because it's ${file_state:-not enabled} and $active_state; it runs the new binary whenever it next starts")
+  else
+    health=$(kv "u${i}_health" "$probe")
+    units+=("$name")
+    data_dirs+=("$(kv "u${i}_data_dir" "$probe")")
+    ports+=("$(kv "u${i}_port" "$probe")")
+    unit_states+=("${active_state:-unknown}")
+    old_schemas+=("$(json_field schemaVersion "$health")")
+    running_shas+=("$(json_field gitSha "$health")")
+  fi
+done
+if ((${#units[@]} == 0)); then
+  reasons=""
+  if ((${#skipped[@]})); then
+    for note in "${skipped[@]}"; do reasons+=$'\n'"  skipped $note"; done
+  fi
+  die "$host_label has no $UNIT_PATTERN user unit to deploy to. This script updates an existing install; it doesn't write the unit (that's #108's installer).$reasons"
+fi
 
 case "$host_os/$host_arch" in
   Linux/x86_64 | Linux/amd64) target=linux-x64-baseline ;;
@@ -196,21 +271,20 @@ case "$host_os/$host_arch" in
   *) die "no compile target for ${host_os:-?} ${host_arch:-?} (server/scripts/compile.ts builds linux-x64-baseline, linux-arm64, darwin-arm64, darwin-x64-baseline, windows-x64-baseline; Windows has no systemd user unit to deploy to)" ;;
 esac
 
-bin_dir=$remote_home/.local/bin
-live_bin=$bin_dir/legato-server
-data_dir=$(kv data_dir "$probe")
-port=$(kv port "$probe")
-old_version=$(kv current_version "$probe")
-old_sha=$(sed -n 's/.*(\([^)]*\)).*/\1/p' <<<"$old_version")
-old_schema=$(json_field schemaVersion "$(kv current_health "$probe")")
-
 echo "host:      $host_os $host_arch -> target $target"
-echo "unit:      $UNIT (${active_state:-unknown}), port $port"
-echo "data dir:  $data_dir"
-echo "running:   ${old_version:-no binary at $live_bin}${old_schema:+, schema v$old_schema}"
-if [[ $exec_start != *"path=$live_bin "* && $exec_start != *"path=$live_bin;"* ]]; then
-  echo "warning:   the unit's ExecStart doesn't run $live_bin, so the new binary may not be what starts:" >&2
-  echo "           ${exec_start:-<empty>}" >&2
+echo "binary:    ${old_version:-no binary at $live_bin}"
+for i in "${!units[@]}"; do
+  running=""
+  # A server started before the binary on disk was installed is still
+  # running the old one from memory: what a deploy that missed a unit leaves.
+  if [[ -n ${running_shas[i]} && -n $old_sha && ${running_shas[i]} != "$old_sha" ]]; then
+    running=", still running ${running_shas[i]}"
+  fi
+  echo "unit:      ${units[i]} (${unit_states[i]}), port ${ports[i]}${old_schemas[i]:+, schema v${old_schemas[i]}}$running"
+  echo "           data dir ${data_dirs[i]}"
+done
+if ((${#skipped[@]})); then
+  for note in "${skipped[@]}"; do echo "skipping:  $note"; done
 fi
 
 # --- 2. compile ------------------------------------------------------------
@@ -261,23 +335,39 @@ echo "$staged_version runs on $host_label"
 # --- 4. install ------------------------------------------------------------
 
 timestamp=$(date -u +%Y%m%dT%H%M%SZ)
-backup_dir=$data_dir/backups/deploy-$timestamp${old_sha:+-$old_sha}
+# The same name in every server's data dir: <data dir>/backups/$backup_name.
+backup_name=deploy-$timestamp${old_sha:+-$old_sha}
 prev_bin=$live_bin.prev-${old_sha:-unknown}
 
 # shellcheck disable=SC2016 # the whole install runs on the host
 install_script='
 set -euo pipefail
-unit=$1 bin_dir=$2 staged=$3 prev=$4 data_dir=$5 backup_dir=$6
+bin_dir=$1 staged=$2 prev=$3 backup_name=$4
+shift 4
+units=() data_dirs=()
+while (($#)); do units+=("$1"); data_dirs+=("$2"); shift 2; done
 live=$bin_dir/legato-server
+# Every unit gets its start, even after one fails: a server that won'"'"'t
+# come up mustn'"'"'t keep the others down.
+start_all() {
+  local unit failed=0
+  for unit in "${units[@]}"; do
+    systemctl --user start "$unit" || { echo "could not start $unit" >&2; failed=1; }
+  done
+  return "$failed"
+}
 # Until the rename below, the old binary is still in place, so any failure
-# (a full disk during the DB copy, say) can safely bring the old server back.
-trap '"'"'echo "install failed before the new binary went in; starting the previous one again" >&2; systemctl --user start "$unit" || true'"'"' ERR
-systemctl --user stop "$unit"
-mkdir -p "$backup_dir"
+# (a full disk during a DB copy, say) can safely bring the old servers back.
+trap '"'"'echo "install failed before the new binary went in; starting the previous one again" >&2; start_all || true; exit 1'"'"' ERR
+systemctl --user stop "${units[@]}"
 shopt -s nullglob
-dbs=("$data_dir"/legato.db*)
-if ((${#dbs[@]})); then cp -p "${dbs[@]}" "$backup_dir"/; fi
-echo "backed up ${#dbs[@]} file(s) to $backup_dir"
+for i in "${!units[@]}"; do
+  backup_dir=${data_dirs[i]}/backups/$backup_name
+  mkdir -p "$backup_dir"
+  dbs=("${data_dirs[i]}"/legato.db*)
+  if ((${#dbs[@]})); then cp -p "${dbs[@]}" "$backup_dir"/; fi
+  echo "backed up ${#dbs[@]} file(s) of ${units[i]} to $backup_dir"
+done
 if [ -e "$live" ]; then cp -p "$live" "$prev"; echo "kept previous binary as $prev"; fi
 mv -f "$bin_dir/$staged" "$live"
 trap - ERR
@@ -290,12 +380,20 @@ prevs=("$bin_dir"/legato-server.prev-*)
 if ((${#prevs[@]} > 3)); then
   ls -1t -- "${prevs[@]}" | tail -n +4 | while IFS= read -r old; do rm -f -- "$old"; done
 fi
-systemctl --user start "$unit"
+# 3: the new binary is in place, but a unit wouldn'"'"'t start. Step 5 still
+# checks every server, so the report says which ones are up.
+start_all || exit 3
 '
 
 step "Installing on $host_label"
+install_args=()
+for i in "${!units[@]}"; do install_args+=("${units[i]}" "${data_dirs[i]}"); done
 install_ok=1
-on_host "$install_script" "$UNIT" "$bin_dir" "$staged_name" "$prev_bin" "$data_dir" "$backup_dir" || install_ok=0
+if on_host "$install_script" "$bin_dir" "$staged_name" "$prev_bin" "$backup_name" "${install_args[@]}"; then
+  :
+elif (($? != 3)); then
+  install_ok=0
+fi
 
 # --- 5. verify -------------------------------------------------------------
 
@@ -312,6 +410,9 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   # such as /mnt/music) leaves the unit inactive without an error; waiting
   # longer will not help.
   if [ "$(systemctl --user show "$unit" -p ConditionResult --value 2>/dev/null)" = no ]; then break; fi
+  # Nor will a unit that failed or stopped. One gated on a mount and set to
+  # restart reads "activating" between tries, so it gets the whole wait.
+  case $(systemctl --user show "$unit" -p ActiveState --value 2>/dev/null) in failed | inactive) break ;; esac
   sleep 1
 done
 echo "health=$body"
@@ -320,73 +421,95 @@ echo "active_state=$(systemctl --user show "$unit" -p ActiveState --value 2>/dev
 echo "condition=$(systemctl --user show "$unit" -p ConditionResult --value 2>/dev/null)"
 '
 
-verified=0
-new_schema=""
-failure=""
+new_schemas=() failures=() failed_units=()
 if ((install_ok)); then
   step "Waiting up to ${health_timeout}s for $HEALTH_PATH"
-  after=$(on_host "$wait_script" "$UNIT" "http://127.0.0.1:$port$HEALTH_PATH" "$health_timeout" "$live_bin" || true)
-  after_health=$(kv health "$after")
-  after_version=$(kv version "$after")
-  after_active=$(kv active_state "$after")
-  after_condition=$(kv condition "$after")
-  health_sha=$(json_field gitSha "$after_health")
-  new_schema=$(json_field schemaVersion "$after_health")
-  echo "--version: ${after_version:-<no output>}"
-  echo "/health:   ${after_health:-<no answer>}"
-  if [[ $after_condition == no ]]; then
-    failure="the unit was skipped because a Condition failed — if the unit is gated on a mount point, check the drive is mounted"
-  elif [[ -z $after_health ]]; then
-    failure="no answer from $HEALTH_PATH on port $port within ${health_timeout}s (unit ${after_active:-unknown})"
-  elif [[ $after_version != *"($head_sha)"* ]]; then
-    failure="installed binary reports '$after_version', expected $head_sha"
-  elif [[ $health_sha != "$head_sha" ]]; then
-    failure="the server answering on port $port reports gitSha '$health_sha', expected $head_sha — is the unit's ExecStart pointing at $live_bin?"
-  else
-    verified=1
-  fi
+  for i in "${!units[@]}"; do
+    unit=${units[i]} port=${ports[i]}
+    after=$(on_host "$wait_script" "$unit" "http://127.0.0.1:$port$HEALTH_PATH" "$health_timeout" "$live_bin" || true)
+    after_health=$(kv health "$after")
+    after_version=$(kv version "$after")
+    after_active=$(kv active_state "$after")
+    after_condition=$(kv condition "$after")
+    health_sha=$(json_field gitSha "$after_health")
+    new_schemas[i]=$(json_field schemaVersion "$after_health")
+    echo "$unit, port $port"
+    echo "  --version: ${after_version:-<no output>}"
+    echo "  /health:   ${after_health:-<no answer>}"
+    failure=""
+    if [[ $after_condition == no ]]; then
+      failure="the unit was skipped because a Condition failed — if the unit is gated on a mount point, check the drive is mounted"
+    elif [[ -z $after_health && ($after_active == failed || $after_active == inactive) ]]; then
+      failure="the unit is $after_active, and nothing answered $HEALTH_PATH on port $port"
+    elif [[ -z $after_health ]]; then
+      failure="no answer from $HEALTH_PATH on port $port within ${health_timeout}s (unit ${after_active:-unknown})"
+    elif [[ $after_version != *"($head_sha)"* ]]; then
+      failure="installed binary reports '$after_version', expected $head_sha"
+    elif [[ $health_sha != "$head_sha" ]]; then
+      failure="the server answering on port $port reports gitSha '$health_sha', expected $head_sha — is another process holding that port?"
+    fi
+    if [[ -n $failure ]]; then
+      failures+=("$unit: $failure")
+      failed_units+=("$unit")
+    fi
+  done
 else
-  failure="the install step on $host_label failed (see its output above)"
+  failures+=("the install step on $host_label failed (see its output above)")
+  failed_units=("${units[@]}")
 fi
 
 # --- rollback hint ---------------------------------------------------------
 
+# Every server goes back together, since they share the one binary.
 print_rollback() {
+  local unit_list="${units[*]}"
   local restore_bin="cp -p $prev_bin $live_bin"
-  local restore_db="rm -f $data_dir/legato.db-wal $data_dir/legato.db-shm && cp -p $backup_dir/legato.db* $data_dir/"
+  local restore_dbs="" i dir old new moved=0 unknown=0
   if [[ -z $old_sha && -z $old_version ]]; then
     echo "There was no previous binary at $live_bin, so there's nothing to roll back to."
     return
   fi
-  echo "Rollback to ${old_sha:-the previous binary}, binary only (when no migration ran):"
-  echo "  $(host_command "systemctl --user stop $UNIT && $restore_bin && systemctl --user start $UNIT")"
-  echo "Rollback with the database (needed if this deploy applied a migration — the old binary can't read a newer schema; anything written since the deploy is lost):"
-  echo "  $(host_command "systemctl --user stop $UNIT && $restore_db && $restore_bin && systemctl --user start $UNIT")"
-  if [[ -n $old_schema && -n $new_schema ]]; then
-    if ((new_schema > old_schema)); then
-      echo "This deploy moved the schema from v$old_schema to v$new_schema, so use the second one."
-    else
-      echo "The schema stayed at v$old_schema, so the first one is enough."
+  for i in "${!units[@]}"; do
+    dir=${data_dirs[i]}
+    restore_dbs+="rm -f $dir/legato.db-wal $dir/legato.db-shm && cp -p $dir/backups/$backup_name/legato.db* $dir/ && "
+    old=${old_schemas[i]} new=${new_schemas[i]:-}
+    if [[ -z $old || -z $new ]]; then
+      unknown=1
+    elif ((new > old)); then
+      moved=1
     fi
+  done
+  echo "Rollback to ${old_sha:-the previous binary}, binary only (when no migration ran):"
+  echo "  $(host_command "systemctl --user stop $unit_list && $restore_bin && systemctl --user start $unit_list")"
+  echo "Rollback with the database (needed if this deploy applied a migration — the old binary can't read a newer schema; anything written since the deploy is lost):"
+  echo "  $(host_command "systemctl --user stop $unit_list && $restore_dbs$restore_bin && systemctl --user start $unit_list")"
+  if ((moved)); then
+    echo "This deploy moved the schema forward, so use the second one."
+  elif ((unknown)); then
+    echo "Couldn't compare schema versions for every server; if in doubt, use the second one."
   else
-    echo "Couldn't compare schema versions (before: ${old_schema:-unknown}, after: ${new_schema:-unknown}); if in doubt, use the second one."
+    echo "The schema stayed the same, so the first one is enough."
   fi
 }
 
-if ((verified)); then
+if ((${#failures[@]} == 0)); then
   step "Deployed $head_sha to $host_label"
-  echo "schema: v${old_schema:-?} -> v${new_schema:-?}"
-  echo "DB backup: $backup_dir"
+  for i in "${!units[@]}"; do
+    echo "${units[i]}: schema v${old_schemas[i]:-?} -> v${new_schemas[i]:-?}, DB backup ${data_dirs[i]}/backups/$backup_name"
+  done
   echo
   print_rollback
   exit 0
 fi
 
 echo >&2
-echo "deploy-server: FAILED — $failure" >&2
-step "Last 40 lines of the $UNIT journal" >&2
-# shellcheck disable=SC2016 # expanded on the host
-on_host 'journalctl --user-unit "$1" -n 40 --no-pager' "$UNIT" >&2 || echo "(journalctl failed)" >&2
+echo "deploy-server: FAILED" >&2
+for failure in "${failures[@]}"; do echo "  $failure" >&2; done
+for unit in "${failed_units[@]}"; do
+  step "Last 40 lines of the $unit journal" >&2
+  # shellcheck disable=SC2016 # expanded on the host
+  on_host 'journalctl --user-unit "$1" -n 40 --no-pager' "$unit" >&2 || echo "(journalctl failed)" >&2
+done
 echo >&2
 print_rollback >&2
 exit 1
