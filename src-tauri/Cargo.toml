@@ -47,6 +47,11 @@ souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] 
 # release the last check found with this build's version.
 tauri-plugin-updater = "2.14"
 semver = "1"
+# Issue #530: adding music reads each chosen file's artist, album artist and
+# album (import.rs) before the server plans where it goes. Pure Rust, and it
+# reads every format the server's scanner does, MP3 and MP4 included, which
+# rodio's Symphonia build here doesn't.
+lofty = "0.22"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # media_controls.rs looks for a D-Bus session bus before it starts MPRIS.

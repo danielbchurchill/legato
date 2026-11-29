@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 mod discovery;
+mod import;
 mod instance;
 mod keep_awake;
 mod media_controls;
@@ -15,6 +16,7 @@ mod serving;
 mod tray;
 mod updater;
 use discovery::Discovery;
+use import::ImportState;
 use instance::Instance;
 use keep_awake::KeepAwake;
 use media_controls::MediaControlsState;
@@ -79,6 +81,7 @@ pub fn run() {
     .manage(MediaControlsState::default())
     .manage(SignInState::default())
     .manage(Discovery::default())
+    .manage(ImportState::default())
     // The app's own updates (#129). updater.rs drives it from Rust, and
     // capabilities/default.json grants the webview none of its commands.
     .plugin(tauri_plugin_updater::Builder::new().build())
@@ -178,6 +181,10 @@ pub fn run() {
       updater::desktop_update_restart,
       updater::update_check_settings,
       updater::set_update_check,
+      import::import_read_folders,
+      import::import_folders_only,
+      import::import_upload,
+      import::import_cancel,
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")

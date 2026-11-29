@@ -20,6 +20,7 @@ import { useReconnectEpoch } from '../connect/reconnect'
 import { IS_TAURI } from '../config/runtime'
 import { FOLDER_PICKER } from '../library/folderPicker'
 import { ServerFolderPicker } from '../library/ServerFolderPicker'
+import { openImportMusic } from '../library/importMusic/openImportMusic'
 import { formatLongDuration } from '../ui/format'
 import { SettingsGroup, SettingsRow } from './SettingsPrimitives'
 import { StreamQualityRow } from './StreamQualityRow'
@@ -560,9 +561,13 @@ export function LegatoSettings({
             })}
           </ul>
         )}
-        <Button onClick={() => void addFolder()} className="self-start">
-          + add folder
-        </Button>
+        <div className="flex items-center gap-[var(--spacing-lg)]">
+          <Button onClick={() => void addFolder()} className="self-start">
+            + add folder
+          </Button>
+          {/* #530: copies music from this computer into a library folder. */}
+          {IS_TAURI && (roots?.length ?? 0) > 0 && <Button onClick={() => openImportMusic()}>add music…</Button>}
+        </div>
         {error && <p className="text-small text-[var(--color-bad)]">{error}</p>}
         {/* Was an inline sentence swapped into the folder's own row; an
          * AlertDialog since the gpui-kit port — removing a watched folder is
