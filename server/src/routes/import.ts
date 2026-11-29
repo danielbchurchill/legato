@@ -5,6 +5,17 @@ import { clientAddress, isTunnelAddress } from "../auth/clientAddress.js";
 import { isAudioFile } from "../scan/walk.js";
 import { collisions, findReleases, place, relativeToRelease, type ChosenFolder, type FileTags, type Release } from "../import/plan.js";
 import { albumContents, surveyRoot } from "../import/survey.js";
+import {
+  FREE_SPACE_HEADROOM_BYTES,
+  ImportFileError,
+  freeBytes,
+  newSession,
+  writeSessionFile,
+  type ImportSession,
+} from "../import/session.js";
+import { createScanJob } from "../scan/scanner.js";
+import { triggerBackgroundScan } from "./scan.js";
+import type { Readable } from "node:stream";
 
 // POST /import/plan (#529): where each album in the folders someone chose
 // would go in a library root, before anything is copied. The first step of
@@ -174,53 +185,216 @@ function isWritable(folder: string): boolean {
   }
 }
 
-export function importRoutes(db: Database) {
+type Root = { id: number; path: string };
+
+/** Who may import, and into which root: everything the plan and the session
+ * routes check before they look at the request's files. Answers the refusal
+ * to send, or the root. */
+function checkRequest(db: Database, request: FastifyRequest, reply: FastifyReply, rootId?: unknown): { refusal: object } | { root: Root } {
+  if (request.authUser?.role !== "owner") return { refusal: refuse(reply, 403, "owner_only", "Only the server's owner can add music.") };
+  // legato.fm's relay can't carry the upload (#530): it holds each request
+  // whole and caps it at 4 MiB, down a single tunnel per server.
+  if (isTunnelAddress(clientAddress(request))) {
+    return {
+      refusal: refuse(reply, 403, "home_network_only", "Adding music needs this server's home network; it can't go through legato.fm yet."),
+    };
+  }
+  if (rootId === undefined) return { root: { id: -1, path: "" } };
+  if (typeof rootId !== "number" || !Number.isInteger(rootId)) {
+    return { refusal: refuse(reply, 400, "bad_request", "Name the library folder to add to (libraryRootId).") };
+  }
+  const root = db.prepare("SELECT id, path, enabled FROM library_roots WHERE id = ?").get(rootId) as
+    { id: number; path: string; enabled: number } | undefined;
+  if (!root || !root.enabled) return { refusal: refuse(reply, 404, "no_such_root", "That library folder isn't one of this server's.") };
+  let rootIsFolder = false;
+  try {
+    rootIsFolder = statSync(root.path).isDirectory();
+  } catch {}
+  if (!rootIsFolder) {
+    return {
+      refusal: refuse(
+        reply,
+        409,
+        "root_unreachable",
+        `${root.path} isn't there right now. If it's on a drive, check the drive is connected.`,
+      ),
+    };
+  }
+  return { root: { id: root.id, path: root.path } };
+}
+
+function readPlanRequest(reply: FastifyReply, body: PlanBody): { refusal: object } | { folders: ChosenFolder[]; overrides: Override[] } {
+  try {
+    const folders = readFolders(body);
+    return { folders, overrides: readOverrides(body, folders.length) };
+  } catch (err) {
+    if (err instanceof BadRequest) return { refusal: refuse(reply, 400, "bad_request", err.message) };
+    throw err;
+  }
+}
+
+// Sessions live in memory (#532): a restart ends them, and the app plans
+// again. An hour without a request ends one, and only a few stay open.
+export const SESSION_IDLE_MS = 60 * 60 * 1000;
+export const MAX_SESSIONS = 4;
+// A modified time from before 1980 or more than a day ahead is a broken
+// clock or a mistake, not a file's real time.
+const EARLIEST_MTIME = Date.UTC(1980, 0, 1);
+
+export function importRoutes(db: Database, options: { now?: () => number } = {}) {
+  const now = options.now ?? Date.now;
+  const sessions = new Map<string, ImportSession>();
+
+  const sweep = () => {
+    for (const [id, session] of sessions) {
+      if (now() - session.lastActivity > SESSION_IDLE_MS && session.inFlight.size === 0) {
+        session.closed = true;
+        sessions.delete(id);
+      }
+    }
+  };
+
+  const sessionFor = (id: string, reply: FastifyReply): ImportSession | { refusal: object } => {
+    sweep();
+    const session = sessions.get(id);
+    if (!session) return { refusal: refuse(reply, 404, "no_such_session", "That import session has ended. Plan the import again.") };
+    session.lastActivity = now();
+    return session;
+  };
+
+  const summary = (session: ImportSession) => {
+    const values = [...session.done.values()];
+    return {
+      files: session.files.length,
+      copied: values.filter((how) => how === "copied").length,
+      alreadyThere: values.filter((how) => how === "already_there").length,
+      notSent: session.files.length - session.done.size,
+    };
+  };
+
   return async function routes(app: FastifyInstance) {
-    app.post<{ Body: PlanBody }>(
-      "/import/plan",
-      { bodyLimit: IMPORT_PLAN_BODY_LIMIT },
-      async (request: FastifyRequest<{ Body: PlanBody }>, reply) => {
-        if (request.authUser?.role !== "owner") return refuse(reply, 403, "owner_only", "Only the server's owner can add music.");
-        // legato.fm's relay can't carry the upload that follows (#530), so a
-        // plan made through it couldn't be acted on.
-        if (isTunnelAddress(clientAddress(request))) {
-          return refuse(
-            reply,
-            403,
-            "home_network_only",
-            "Adding music needs this server's home network; it can't go through legato.fm yet.",
-          );
+    // File bytes arrive as they are, streamed straight to disk, never
+    // buffered: writeSessionFile counts them against the plan's size.
+    app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
+
+    app.post<{ Body: PlanBody }>("/import/plan", { bodyLimit: IMPORT_PLAN_BODY_LIMIT }, async (request, reply) => {
+      const body = (request.body ?? {}) as PlanBody;
+      const checked = checkRequest(db, request, reply, body.libraryRootId ?? null);
+      if ("refusal" in checked) return checked.refusal;
+      const parsed = readPlanRequest(reply, body);
+      if ("refusal" in parsed) return parsed.refusal;
+      const { root } = checked;
+      return {
+        root: { id: root.id, path: root.path, writable: isWritable(root.path) },
+        ...planFor(root.path, parsed.folders, parsed.overrides),
+      };
+    });
+
+    app.post<{ Body: PlanBody }>("/import/sessions", { bodyLimit: IMPORT_PLAN_BODY_LIMIT }, async (request, reply) => {
+      const body = (request.body ?? {}) as PlanBody;
+      const checked = checkRequest(db, request, reply, body.libraryRootId ?? null);
+      if ("refusal" in checked) return checked.refusal;
+      const parsed = readPlanRequest(reply, body);
+      if ("refusal" in parsed) return parsed.refusal;
+      const { root } = checked;
+      if (!isWritable(root.path))
+        return refuse(reply, 409, "root_read_only", `${root.path} can't be written to, so music can't be added there.`);
+      // Planned afresh: a plan the app held on to may be out of date.
+      const plan = planFor(root.path, parsed.folders, parsed.overrides);
+      if (plan.collisions.length > 0) {
+        reply.code(409);
+        return {
+          error: "Some albums would land in the same folder. Rename or skip all but one.",
+          reason: "collisions",
+          collisions: plan.collisions,
+        };
+      }
+      const files = plan.albums
+        .filter((album) => !album.skip)
+        .flatMap((album) =>
+          album.files
+            .filter((file) => !file.onServer)
+            .map((file) => ({ folder: album.folder, path: file.path, target: file.target, size: file.size })),
+        );
+      const bytes = files.reduce((sum, file) => sum + file.size, 0);
+      const free = freeBytes(root.path);
+      if (free !== null && bytes + FREE_SPACE_HEADROOM_BYTES > free) {
+        reply.code(507);
+        return { error: `This needs ${bytes} bytes, and the library's disk has ${free} free.`, reason: "not_enough_space", bytes, free };
+      }
+      sweep();
+      while (sessions.size >= MAX_SESSIONS) {
+        // The one idle longest makes room; one still receiving a file stays.
+        const oldest = [...sessions.values()].filter((s) => s.inFlight.size === 0).sort((a, b) => a.lastActivity - b.lastActivity)[0];
+        if (!oldest) return refuse(reply, 429, "too_many_sessions", "Too many imports are running at once. Try again when one finishes.");
+        oldest.closed = true;
+        sessions.delete(oldest.id);
+      }
+      const session = newSession(
+        root.id,
+        root.path,
+        files.map(({ target, size }) => ({ target, size })),
+        now(),
+      );
+      sessions.set(session.id, session);
+      return { sessionId: session.id, bytes, files: files.map((file, n) => ({ n, ...file })) };
+    });
+
+    app.put<{ Params: { id: string; n: string } }>("/import/sessions/:id/files/:n", async (request, reply) => {
+      const checked = checkRequest(db, request, reply);
+      if ("refusal" in checked) return checked.refusal;
+      const session = sessionFor(request.params.id, reply);
+      if ("refusal" in session) return session.refusal;
+      const n = Number(request.params.n);
+      if (!Number.isInteger(n) || n < 0) return refuse(reply, 404, "no_such_file", `This session has no file ${request.params.n}.`);
+      const length = Number(request.headers["content-length"]);
+      const mtimeHeader = Number(request.headers["x-legato-mtime"]);
+      const mtimeMs =
+        Number.isFinite(mtimeHeader) && mtimeHeader >= EARLIEST_MTIME && mtimeHeader <= now() + 86_400_000 ? mtimeHeader : null;
+      const body = request.body as Readable | undefined;
+      if (!body || typeof (body as Readable).pipe !== "function") {
+        return refuse(reply, 415, "bad_request", "Send the file's bytes as application/octet-stream.");
+      }
+      try {
+        const status = await writeSessionFile(session, n, body, { contentLength: Number.isFinite(length) ? length : null, mtimeMs });
+        return { status };
+      } catch (err) {
+        if (err instanceof ImportFileError) {
+          body.resume();
+          return refuse(reply, err.status, err.reason, err.message);
         }
-        const body = (request.body ?? {}) as PlanBody;
-        const rootId = body.libraryRootId;
-        if (typeof rootId !== "number" || !Number.isInteger(rootId))
-          return refuse(reply, 400, "bad_request", "Name the library folder to add to (libraryRootId).");
-        const root = db.prepare("SELECT id, path, enabled FROM library_roots WHERE id = ?").get(rootId) as
-          { id: number; path: string; enabled: number } | undefined;
-        if (!root || !root.enabled) return refuse(reply, 404, "no_such_root", "That library folder isn't one of this server's.");
-        let rootIsFolder = false;
-        try {
-          rootIsFolder = statSync(root.path).isDirectory();
-        } catch {}
-        if (!rootIsFolder) {
-          return refuse(
-            reply,
-            409,
-            "root_unreachable",
-            `${root.path} isn't there right now. If it's on a drive, check the drive is connected.`,
-          );
-        }
-        let folders: ChosenFolder[];
-        let overrides: Override[];
-        try {
-          folders = readFolders(body);
-          overrides = readOverrides(body, folders.length);
-        } catch (err) {
-          if (err instanceof BadRequest) return refuse(reply, 400, "bad_request", err.message);
-          throw err;
-        }
-        return { root: { id: root.id, path: root.path, writable: isWritable(root.path) }, ...planFor(root.path, folders, overrides) };
-      },
-    );
+        throw err;
+      }
+    });
+
+    app.post<{ Params: { id: string } }>("/import/sessions/:id/finish", async (request, reply) => {
+      const checked = checkRequest(db, request, reply);
+      if ("refusal" in checked) return checked.refusal;
+      const session = sessionFor(request.params.id, reply);
+      if ("refusal" in session) return session.refusal;
+      if (session.inFlight.size > 0) return refuse(reply, 409, "in_progress", "Some files are still arriving; finish once they're in.");
+      session.closed = true;
+      sessions.delete(session.id);
+      const result = summary(session);
+      if (result.copied === 0) return { ...result, scanJobId: null };
+      // Always a scan, even when a watcher saw every file land: the watcher
+      // reads each file but never recomputes, and only a recompute gives
+      // new albums the positions /nodes needs to list them. An incremental
+      // scan reads whatever the watcher hasn't yet, always recomputes, and
+      // ends with the scan:done the map and the library view refetch on.
+      const jobId = createScanJob(db, session.rootId, "incremental");
+      triggerBackgroundScan(db, { id: session.rootId, path: session.rootPath, enabled: 1 }, jobId, "incremental");
+      return { ...result, scanJobId: jobId };
+    });
+
+    app.delete<{ Params: { id: string } }>("/import/sessions/:id", async (request, reply) => {
+      const checked = checkRequest(db, request, reply);
+      if ("refusal" in checked) return checked.refusal;
+      const session = sessionFor(request.params.id, reply);
+      if ("refusal" in session) return session.refusal;
+      session.closed = true;
+      sessions.delete(session.id);
+      return summary(session);
+    });
   };
 }
