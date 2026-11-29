@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Database } from "../sqlite.js";
 import { openDb } from "../db.js";
+import * as ws from "../ws.js";
 import { unwatchLibraryRoot, watchLibraryRoot } from "./watcher.js";
 
 type LibraryRootRow = { watch_status: string; watch_fallback_reason: string | null };
@@ -261,5 +262,89 @@ describe("periodic rescan timer", () => {
     // should have been cleared — so nothing should have scanned this file.
     const row = db.prepare("SELECT id FROM files WHERE file_path = ?").get(secondFile);
     expect(row).toBeUndefined();
+  });
+});
+
+// Issue #533: files the watcher reads or marks missing reach the map only
+// through a recompute, run once each burst goes quiet.
+describe("recompute after the watcher's changes", () => {
+  function watchWithRecompute(quietMs = 60) {
+    const fake = new FakeWatcher();
+    const calls: number[] = [];
+    watchLibraryRoot(db, libraryRootId, dir, {
+      watch: fakeWatchFactory(fake),
+      maxUserWatches: () => null,
+      unlinkBurstWindowMs: 20,
+      recomputeQuietMs: quietMs,
+      recompute: async () => {
+        calls.push(Date.now());
+      },
+    });
+    return { fake, calls };
+  }
+
+  function fileRow(filePath: string) {
+    return db.prepare("SELECT id, missing_since FROM files WHERE file_path = ?").get(filePath) as
+      { id: number; missing_since: string | null } | undefined;
+  }
+
+  it("recomputes once after a burst of new files goes quiet, then sends scan:done", async () => {
+    const broadcasts = spyOn(ws, "broadcast");
+    try {
+      const { fake, calls } = watchWithRecompute();
+      const paths = [1, 2, 3, 4, 5].map((n) => path.join(dir, `0${n}.flac`));
+      for (const filePath of paths) {
+        writeFileSync(filePath, "x");
+        fake.emit("add", filePath);
+      }
+      await waitUntil(() => paths.every((p) => fileRow(p) !== undefined));
+      await waitUntil(() => calls.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(calls).toHaveLength(1);
+      await waitUntil(() => broadcasts.mock.calls.some(([event]) => event === "scan:done"));
+      expect(broadcasts.mock.calls.find(([event]) => event === "scan:done")?.[1]).toEqual({ jobId: null, libraryRootId });
+    } finally {
+      broadcasts.mockRestore();
+    }
+  });
+
+  it("recomputes after files are marked missing", async () => {
+    const { fake, calls } = watchWithRecompute();
+    // Three files, one removed: removing a root's every file reads as a
+    // drive gone (flushUnlinks), which marks nothing missing.
+    const paths = ["keep-1.flac", "keep-2.flac", "gone.flac"].map((name) => path.join(dir, name));
+    for (const p of paths) {
+      writeFileSync(p, "x");
+      fake.emit("add", p);
+    }
+    await waitUntil(() => calls.length === 1);
+    const filePath = paths[2]!;
+    rmSync(filePath);
+    fake.emit("unlink", filePath);
+    await waitUntil(() => fileRow(filePath)?.missing_since != null);
+    await waitUntil(() => calls.length === 2);
+  });
+
+  it("doesn't recompute for a file that didn't change, or for a file that isn't audio", async () => {
+    const { fake, calls } = watchWithRecompute(30);
+    const filePath = path.join(dir, "same.flac");
+    writeFileSync(filePath, "x");
+    fake.emit("add", filePath);
+    await waitUntil(() => calls.length === 1);
+    fake.emit("change", filePath);
+    fake.emit("add", path.join(dir, "cover.jpg"));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(calls).toHaveLength(1);
+  });
+
+  it("drops a recompute still waiting when the root stops being watched", async () => {
+    const { fake, calls } = watchWithRecompute(100);
+    const filePath = path.join(dir, "late.flac");
+    writeFileSync(filePath, "x");
+    fake.emit("add", filePath);
+    await waitUntil(() => fileRow(filePath) !== undefined);
+    unwatchLibraryRoot(libraryRootId);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(calls).toHaveLength(0);
   });
 });
