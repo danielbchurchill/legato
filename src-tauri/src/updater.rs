@@ -176,6 +176,17 @@ impl CheckState {
     let pending = self.latest_version.as_deref().and_then(|v| Version::parse(v).ok()).is_some_and(|v| v > *current);
     !recent || (launching && pending)
   }
+
+  /// What to remember after a check. An answer, newer release or not, is
+  /// the day's check. A check that got no answer (offline, GitHub down, or
+  /// no latest.json yet while a release is still uploading, #536) changes
+  /// nothing, so the next hourly wake asks again rather than a day later.
+  pub fn after_check(&self, now: u64, outcome: Result<Option<String>, String>) -> Option<CheckState> {
+    match outcome {
+      Ok(latest_version) => Some(CheckState { checked_at: now, latest_version }),
+      Err(_) => None,
+    }
+  }
 }
 
 struct Ready {
@@ -296,17 +307,14 @@ pub fn start(app: &AppHandle) {
         let previous = CheckState::load(&file);
         let now = unix_now();
         if previous.is_due(now, &current, launching) {
-          let latest_version = match tauri::async_runtime::block_on(check(&app, &source)) {
-            Ok(found) => found,
-            // Offline, GitHub down, or no latest.json yet while a release is
-            // still uploading. Keep what the last answer said.
-            Err(e) => {
-              log::warn!("[updater] {e}");
-              previous.latest_version
+          let outcome = tauri::async_runtime::block_on(check(&app, &source));
+          if let Err(e) = &outcome {
+            log::warn!("[updater] {e}");
+          }
+          if let Some(next) = previous.after_check(now, outcome) {
+            if let Err(e) = next.save(&file) {
+              log::error!("[updater] {e}");
             }
-          };
-          if let Err(e) = (CheckState { checked_at: now, latest_version }).save(&file) {
-            log::error!("[updater] {e}");
           }
         }
         launching = false;
@@ -597,6 +605,20 @@ mod tests {
 
     let yesterday = CheckState { checked_at: NOW - DAY, latest_version: None };
     assert!(yesterday.is_due(NOW, &v("0.2.0"), false));
+  }
+
+  #[test]
+  fn an_answer_is_the_days_check_and_no_answer_asks_again_within_the_hour() {
+    let yesterday = CheckState { checked_at: NOW - DAY, latest_version: None };
+    // An answer, newer release or not, holds the next check off for a day.
+    let answered = yesterday.after_check(NOW, Ok(Some("0.5.0".into()))).unwrap();
+    assert_eq!(answered, CheckState { checked_at: NOW, latest_version: Some("0.5.0".into()) });
+    let nothing_newer = yesterday.after_check(NOW, Ok(None)).unwrap();
+    assert!(!nothing_newer.is_due(NOW + 3600, &v("0.4.0"), false));
+    // #536: no answer (no latest.json yet while a release uploads) leaves the
+    // state as it was, so the next hourly wake is still due.
+    assert_eq!(yesterday.after_check(NOW, Err("404 latest.json".into())), None);
+    assert!(yesterday.is_due(NOW + 3600, &v("0.4.0"), false));
   }
 
   #[test]
