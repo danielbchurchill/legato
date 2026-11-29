@@ -86,6 +86,17 @@ While the app uses another server, the server it carries keeps running. Your pho
 
 Open **Account** and click **change server**, then **use this computer's server** at the bottom of the connect screen. You're still signed in there, so it opens straight away.
 
+## Adding music from this computer
+
+The app can copy music from the computer it's running on into a library folder on the server it's using, including a server on another machine. Only the server's owner can, and only over the home network: not through legato.fm.
+
+1. Open **Settings → library** and click **add music…**, or drop folders of music onto Legato's window.
+2. Choose one or more folders. A folder can be one album, an artist's folder of albums, or a downloads folder holding several. Legato reads each album's tags and shows where it will go: one folder per artist on the server, and one per album inside it, holding the album as it was, disc folders and cover art included.
+3. Check the list. Lines that say a name came from a folder name are worth a look. **rename** fixes an album's artist or title, and its checkbox leaves it out. An album already in the library goes into its existing folder, whatever the tags' spelling.
+4. Click **copy**. Keep Legato open until it's done. The server never replaces a file that's already there, so adding the same folders again after an interruption sends only what's missing. When the copy is done, the server scans the new folders, and the albums appear on the map.
+
+Legato reads FLAC, MP3, M4A (AAC and ALAC), Ogg, WAV and APE. Zip files aren't opened: unzip them first (double-click one in Finder or Explorer), then add the folder. Audio in other formats, such as AIFF or WMA, is copied along with its album but doesn't count as tracks yet, and the list says so. If the library folder can't be written to, as with Docker's default read-only mount, the list says that too: [docker.md](docker.md#tag-write-back-and-adding-music-need-a-read-write-library) has how to remount it read-write.
+
 ## Updates
 
 Legato asks GitHub whether there's a newer release when it starts, and then once a day. A newer one downloads in the background, then a note under the search bar says so, for example "Legato 0.4.1 is available — restart to update". Nothing restarts until you click it, because restarting stops the server that your phone or other devices may be playing from. The × hides that version until the next one comes out.

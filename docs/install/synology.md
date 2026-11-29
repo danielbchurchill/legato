@@ -102,7 +102,7 @@ Task Scheduler can run a one-off command as root and show you its output.
 
 While you're there, note the share's **path**. A share called `music` on Volume 1 is `/volume1/music` and the compose file needs that exact path. If your library lives in a subfolder (`/volume1/music/Library`), use the subfolder's full path instead.
 
-Read only is all Legato needs for scanning, playback, enrichment and the hygiene worklist. The one feature that writes to files, tag write-back, also needs Read/Write here *and* a change to the compose file. See [docker.md → Tag write-back](docker.md#tag-write-back-needs-a-read-write-library) before turning it on.
+Read only is all Legato needs for scanning, playback, enrichment and the hygiene worklist. The one feature that writes to files, tag write-back, also needs Read/Write here *and* a change to the compose file. See [docker.md → Tag write-back](docker.md#tag-write-back-and-adding-music-need-a-read-write-library) before turning it on.
 
 The `docker` share needs no change. The container starts as root just long enough to hand its own data folder to `PUID:PGID`, then drops to that user before the server starts.
 
