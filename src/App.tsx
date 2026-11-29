@@ -65,6 +65,7 @@ import { PhoneShell } from './phone/PhoneShell'
 import { closePhoneNode, openPhoneNode } from './phone/nodeDetail'
 import { useAwayNotice, useNoticeAnnouncement, useWhereaboutsFeed } from './connect/useAwayNotice'
 import { AwayNoticeDialog } from './connect/AwayNoticeDialog'
+import { ImportMusic } from './library/importMusic/ImportMusic'
 import { NoticeAnnouncer } from './connect/AwayNoticeParts'
 
 /* "Shuffle library" queues this many tracks at most. The whole library would
@@ -681,6 +682,9 @@ function Workspace({
         {/* #412: over the stage and panels too, under the player, which
          * stays playable inside its focus trap. */}
         {awayNotice && <AwayNoticeDialog view={awayNotice} />}
+
+        {/* #530: adding music, the desktop app's and only the owner's. */}
+        {IS_TAURI && account?.role === 'owner' && <ImportMusic />}
 
         {playerVisible ? (
           <Player

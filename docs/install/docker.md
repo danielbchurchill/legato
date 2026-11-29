@@ -125,7 +125,7 @@ To change the budget, set `LEGATO_STREAM_CACHE_MB` under `environment:`, in whol
 
 then `docker compose up -d`. A smaller budget takes effect on that start: the server trims the cache down to it and logs how much it removed. A value of 0, or one that isn't a whole number, is ignored with a warning in the log, and the cache keeps the 4 GB default. There's no unlimited setting.
 
-## Tag write-back needs a read-write library
+## Tag write-back and adding music need a read-write library
 
 The library is mounted `:ro`, so Legato can't change a single byte of your music, even by mistake. Scanning, playback, enrichment and the hygiene worklist all work read-only. Only the tag write-back feature writes to files: it saves corrected tags back into your FLACs. With the `:ro` mount, a write-back fails with a read-only filesystem error and leaves the file untouched.
 
