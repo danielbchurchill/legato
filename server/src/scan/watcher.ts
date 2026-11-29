@@ -4,6 +4,7 @@ import type { Database } from "../sqlite.js";
 import { broadcast } from "../ws.js";
 import { isSelfWrite } from "../tagwrite/guard.js";
 import { markMissing, runIncrementalScan, scanFile } from "./scanner.js";
+import { recomputeOffThread } from "../recompute.js";
 import { isAudioFile } from "./walk.js";
 import { CHOKIDAR_IGNORED } from "./junk.js";
 import {
@@ -162,7 +163,23 @@ type WatchLibraryRootDeps = {
   maxUserWatches?: () => number | null;
   unlinkBurstWindowMs?: number;
   reachability?: ReachabilityDeps;
+  recomputeQuietMs?: number;
+  recompute?: (db: Database) => Promise<void>;
 };
+
+// Issue #533: how long the watcher waits after the last file it read or
+// marked missing before recomputing. Long enough that a whole album, or a
+// whole import, copied in one burst ends in one recompute rather than one
+// per file; short enough that what was copied shows up while someone is
+// still looking for it.
+export const RECOMPUTE_QUIET_MS = 10_000;
+const recomputeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+function clearRecompute(libraryRootId: number): void {
+  const timer = recomputeTimers.get(libraryRootId);
+  if (timer) clearTimeout(timer);
+  recomputeTimers.delete(libraryRootId);
+}
 
 // Started once a library root's initial full scan completes. Reacts to a
 // single changed/added/removed path directly via scanFile()/markMissing()
@@ -178,6 +195,33 @@ export function watchLibraryRoot(
 
   const watch = deps.watch ?? chokidar.watch;
   const maxUserWatches = deps.maxUserWatches ?? readMaxUserWatches;
+  const recompute = deps.recompute ?? recomputeOffThread;
+  const recomputeQuietMs = deps.recomputeQuietMs ?? RECOMPUTE_QUIET_MS;
+
+  // Issue #533: scanFile and markMissing change files, recordings and
+  // albums, but only a recompute gives a new album the positions /nodes
+  // lists it by, rewrites the albums table the library view reads, and
+  // drops what's gone from both. A scan job recomputes in its layout
+  // stage; the watcher used to never do it, so music copied into a watched
+  // folder sat in the database, off the map, until something else did. So
+  // once a burst of changes goes quiet, one recompute, through the shared
+  // queue (a scan's or another root's recompute meanwhile is shared with
+  // it), then the scan:done the map and the library view refetch on.
+  const scheduleRecompute = () => {
+    clearRecompute(libraryRootId);
+    const timer = setTimeout(() => {
+      recomputeTimers.delete(libraryRootId);
+      if (!activeWatchers.has(libraryRootId) && !fallbackTimers.has(libraryRootId)) return; // torn down meanwhile
+      recompute(db)
+        .then(() => broadcast("scan:done", { jobId: null, libraryRootId }))
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          broadcast("scan:error", { libraryRootId, error: message });
+        });
+    }, recomputeQuietMs);
+    timer.unref?.();
+    recomputeTimers.set(libraryRootId, timer);
+  };
 
   // A stray fallback timer from before this call must not keep polling
   // alongside the live watcher this call is about to start — otherwise
@@ -239,6 +283,7 @@ export function watchLibraryRoot(
       }
       const outcome = await scanFile(db, libraryRootId, filePath);
       broadcast("scan:file", { libraryRootId, filePath, outcome });
+      if (outcome === "added" || outcome === "updated") scheduleRecompute();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       broadcast("scan:error", { libraryRootId, filePath, error: message });
@@ -281,6 +326,7 @@ export function watchLibraryRoot(
       markMissing(db, filePath);
       broadcast("scan:file", { libraryRootId, filePath, outcome: "missing" });
     }
+    if (paths.length > 0) scheduleRecompute();
   };
 
   const scheduleFlush = (filePath?: string) => {
@@ -337,6 +383,7 @@ export function watchLibraryRoot(
 
 export function unwatchLibraryRoot(libraryRootId: number): void {
   clearUnlinkBatch(libraryRootId);
+  clearRecompute(libraryRootId);
   forgetRoot(libraryRootId);
   const watcher = activeWatchers.get(libraryRootId);
   if (watcher) {
