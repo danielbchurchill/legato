@@ -28,8 +28,16 @@ name: release
 #
 # Issue #129 adds the desktop app: `desktop` builds it for macOS arm64 and
 # x64, Windows x64 and Linux x64 and arm64 through desktop.yml (the same
-# workflow build.yml runs on every pull request), and `desktop-publish`
-# attaches the bundles and the updater's latest.json to this release.
+# workflow build.yml runs on every pull request), and `publish` attaches
+# the bundles and the updater's latest.json to this release.
+#
+# Issue #536: `release` creates the release as a draft, and only `publish`
+# publishes it, once latest.json is attached. GitHub's releases/latest
+# never names a draft, so everything that reads it (the desktop updater,
+# install.sh, the site's download link) sees the previous release until
+# the new one is whole. The server's update check skips drafts as well
+# (server/src/update/check.ts).
+#
 # `preflight` runs first and fails the tag before anything is published if
 # a desktop signing secret is missing: a release never ships an unsigned
 # Mac app, or a desktop app with no updates.
@@ -142,17 +150,22 @@ jobs:
       - name: package per-target archives + SHA256SUMS
         run: node scripts/package-release.mjs "${{ steps.version.outputs.value }}"
 
+      # A draft, which `publish` publishes once the desktop app and
+      # latest.json are attached (#536). Published here, the release became
+      # releases/latest about half an hour before latest.json existed, and
+      # an app checking in that window got a 404.
+      #
       # A pre-release tag (v1.0.0-rc.1) is marked as one, so GitHub's
       # "latest release" stays the newest stable one. The desktop app's
       # updater reads latest.json from there (#129), and the Homebrew job
       # below already leaves these tags alone.
-      - name: publish release
+      - name: create the release as a draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           prerelease=""
           case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" $prerelease \
+          gh release create "$GITHUB_REF_NAME" --draft $prerelease \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \
             dist-release/*.tar.gz dist-release/*.zip dist-release/SHA256SUMS
@@ -167,11 +180,15 @@ jobs:
     permissions:
       contents: read
 
-  # The bundles first and latest.json last, so an app that finds the new
-  # latest.json always finds the file it names. Until then the latest
-  # release has no latest.json, which the app's check reads as a failed
-  # check and tries again the next day.
-  desktop-publish:
+  # The bundles first and latest.json last, then the release is published.
+  # Until that last step it's a draft, so releases/latest still names the
+  # previous release, with that release's latest.json, and no app ever
+  # finds a latest release without one (#536).
+  #
+  # If a desktop build fails, this job doesn't run and the release stays a
+  # draft holding the server archives. "Re-run failed jobs" finishes it.
+  # The Docker image doesn't wait for this job, so it's already pushed.
+  publish:
     needs: [release, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -194,6 +211,18 @@ jobs:
           # what's there rather than failing on it.
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist-desktop/!(latest.json|*.updater.json)
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber dist-desktop/latest.json
+
+      # --latest for a stable tag says outright what GitHub does anyway for a
+      # newly published release. A pre-release can't be latest, so it doesn't
+      # get the flag. Publishing a release that's already published changes
+      # nothing, so a re-run of this job after this step is safe too.
+      - name: publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          latest="--latest"
+          case "$GITHUB_REF_NAME" in *-*) latest="" ;; esac
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false $latest
 
   docker:
     # After `release`, not beside it: that job's migration boot check is the
@@ -264,11 +293,12 @@ jobs:
             LEGATO_GIT_SHA=${{ github.sha }}
 
   homebrew:
-    # After `release`, because the formula's sha256s come from the
-    # SHA256SUMS that job publishes. Reading the published asset, rather
-    # than rebuilding it here, means the checksums are those of the exact
-    # files brew will download.
-    needs: release
+    # After `publish`, because the formula's sha256s come from the
+    # SHA256SUMS that `release` attaches, and its download urls answer only
+    # once the release is published, not while it's a draft (#536). Reading
+    # the published asset, rather than rebuilding it here, means the
+    # checksums are those of the exact files brew will download.
+    needs: publish
     # Off until danielbchurchill/homebrew-legato exists. To turn it on:
     #   1. Move packaging/homebrew/legato.rb to Formula/legato.rb in the tap
     #      (packaging/homebrew/README.md has the steps).
