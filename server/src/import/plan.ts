@@ -99,6 +99,8 @@ function ancestors(folder: string): string[] {
 
 // Characters that break a folder name on some filesystem the library might
 // end up on. ':' becomes '_', as it already has for names in real libraries.
+// Control characters are among them, so the range is meant.
+// oxlint-disable-next-line no-control-regex
 const UNSAFE_CHARACTERS = /[/\\:*?"<>|\u0000-\u001f]/g;
 const TYPOGRAPHIC: Record<string, string> = { "‘": "'", "’": "'", "“": '"', "”": '"', "‐": "-", "–": "-" };
 // ext4 allows 255 bytes per name; this leaves room for a temporary suffix.
