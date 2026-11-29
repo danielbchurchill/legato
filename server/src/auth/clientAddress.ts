@@ -25,6 +25,11 @@ export const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1
 
 const TUNNEL = "tunnel";
 
+/** Whether an address from clientAddress() is one legato.fm's tunnel brought. */
+export function isTunnelAddress(address: string): boolean {
+  return address === TUNNEL || address.startsWith(`${TUNNEL}:`);
+}
+
 export function clientAddress(request: Pick<FastifyRequest, "headers" | "socket">): string {
   const peer = request.socket?.remoteAddress ?? "";
   const mark = request.headers[TUNNEL_HEADER];
