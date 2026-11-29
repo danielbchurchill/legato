@@ -7,6 +7,7 @@ import { Checkbox } from '../../ui/Checkbox'
 import { Dialog } from '../../ui/Dialog'
 import { Progress } from '../../ui/Progress'
 import { ScrollArea } from '../../ui/ScrollArea'
+import { Select } from '../../ui/Select'
 import { Spinner } from '../../ui/Spinner'
 import { TextField } from '../../ui/TextField'
 import { API_BASE } from '../../config/serverHost'
@@ -282,25 +283,20 @@ export function ImportMusic() {
     >
       <div className="flex flex-col gap-[var(--spacing-sm)]">
         {roots.length > 1 && (step.kind === 'choose' || step.kind === 'review') && (
-          <label className="flex items-center gap-[var(--spacing-sm)] text-[length:var(--text-sm)] text-[var(--color-ink-2)]">
+          <div className="flex items-center gap-[var(--spacing-sm)] text-[length:var(--text-sm)] text-[var(--color-ink-2)]">
             add to
-            <select
-              aria-label="Library folder to add to"
-              value={rootId ?? ''}
-              onChange={(e) => {
-                const id = Number(e.target.value)
+            <Select
+              label="Library folder to add to"
+              monospace
+              value={String(rootId ?? '')}
+              options={roots.map((r) => ({ value: String(r.id), label: r.path }))}
+              onChange={(value) => {
+                const id = Number(value)
                 setRootId(id)
                 if (folders.length) void replan(id, folders, overrides)
               }}
-              className={`${MONO} rounded-[var(--radius-control)] border border-[var(--color-hairline)] bg-[var(--color-inset)] px-[8px] py-[4px] text-[var(--color-ink)]`}
-            >
-              {roots.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.path}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
         )}
 
         {step.kind === 'choose' && (
