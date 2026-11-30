@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { download, downloadFromFirst, fetchText } from "./release-fetch.mjs";
+import { download, downloadFromFirst, fetchText, githubApiHeaders } from "./release-fetch.mjs";
 
 // Issue #443: johnvansickle.com answered a release runner with HTTP 200 and
 // an HTML page for both the .md5 and the archive. A local server plays each
@@ -217,5 +217,48 @@ describe("a copy of our own, then the source's host", () => {
       /^no source had it\.\n {2}our copy: GET \S+ -> HTTP 404\n {2}osxexperts\.net: GET \S+ -> HTTP 502$/,
     );
     expect(requests.get("/host/ffmpeg9arm.zip")).toBe(3);
+  });
+});
+
+// An unsigned request to GitHub's API shares 60 an hour with everything else
+// on the runner's address, and answered 403 to a pull request's build and to
+// v0.5.1's release run on the same day.
+describe("a request to GitHub's API", () => {
+  const env = { GITHUB_TOKEN: "ghs_example" };
+
+  it("carries the workflow's token", () => {
+    expect(githubApiHeaders("https://api.github.com/repos/acoustid/chromaprint/releases/latest", env)).toEqual({
+      authorization: "Bearer ghs_example",
+      "x-github-api-version": "2022-11-28",
+    });
+  });
+
+  it("goes unsigned when the step was given no token", () => {
+    expect(githubApiHeaders("https://api.github.com/repos/acoustid/chromaprint/releases/latest", {})).toEqual({});
+    expect(githubApiHeaders("https://api.github.com/repos/acoustid/chromaprint/releases/latest", { GITHUB_TOKEN: "  " })).toEqual({});
+  });
+
+  it("never hands the token to another host, a release asset's included", () => {
+    for (const url of [
+      "https://github.com/acoustid/chromaprint/releases/download/v1.6.0/chromaprint-fpcalc-1.6.0-linux-x86_64.tar.gz",
+      "https://objects.githubusercontent.com/github-production-release-asset/1",
+      "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz",
+      "https://api.github.com.example.org/repos/x/y",
+    ]) {
+      expect(githubApiHeaders(url, env)).toEqual({});
+    }
+  });
+
+  it("sends nothing extra to the local server these specs use", async () => {
+    answers.set("/plain", [{ type: "text/plain", body: "ok\n" }]);
+    const seen = [];
+    server.prependOnceListener("request", (req) => seen.push(req.headers.authorization));
+    process.env.GITHUB_TOKEN = "ghs_example";
+    try {
+      expect(await fetchText(`${base}/plain`, NO_WAIT)).toBe("ok\n");
+    } finally {
+      delete process.env.GITHUB_TOKEN;
+    }
+    expect(seen).toEqual([undefined]);
   });
 });

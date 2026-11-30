@@ -75,6 +75,11 @@ jobs:
           node-version-file: '.nvmrc'
 
       - name: fetch ffmpeg + fpcalc for all five targets
+        # The script asks api.github.com for chromaprint's latest release.
+        # Unsigned, that shares 60 requests an hour with the runner's whole
+        # address and has answered 403 (scripts/release-fetch.mjs).
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/fetch-release-media-binaries.mjs
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
