@@ -2,6 +2,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { gateCopy } from './gateCopy'
 import { linkLaterHint, OwnerGate } from './OwnerGate'
 import type { AuthStatus } from './useAuth'
 import type { ClaimView } from './useSetupCode'
@@ -44,13 +45,13 @@ function serve(claim: ClaimView, owner: (body: Record<string, unknown>) => Respo
   return posted
 }
 
-async function render() {
+async function render(props: { mode?: 'create-owner' | 'sign-in'; status?: AuthStatus; ownApp?: boolean } = {}) {
   const onSession = vi.fn()
   const container = document.createElement('div')
   document.body.appendChild(container)
   await act(async () => {
     root = createRoot(container)
-    root.render(createElement(OwnerGate, { mode: 'create-owner', status: STATUS, theme: 'dark', onSession }))
+    root.render(createElement(OwnerGate, { mode: 'create-owner', status: STATUS, theme: 'dark', onSession, ...props }))
   })
   return { container, onSession }
 }
@@ -184,5 +185,51 @@ describe('OwnerGate on /setup, before a claim', () => {
     const { container } = await render()
     expect(container.textContent).toContain(text)
     expect(container.querySelector('svg[aria-label^="QR code"]')).not.toBeNull()
+  })
+})
+
+/* The desktop app on the server it carries is where someone who has never
+ * heard of a server meets this screen, so it asks for a password in those
+ * words. /setup and a remote server keep "owner", which the install guides
+ * and the claim's wording name. */
+describe("OwnerGate in the desktop app, on the app's own server", () => {
+  const OWN: AuthStatus = { ...STATUS, setupCodeRequired: false }
+
+  it('asks for a password, and says what it is for, without "owner" or "server"', async () => {
+    const { container } = await render({ status: OWN, ownApp: true })
+    const text = container.textContent ?? ''
+    expect(text).toContain('Choose a password for Legato.')
+    expect(text).toContain("Your phone and your other devices sign in to this computer's music with it.")
+    expect(text).not.toMatch(/owner|server/i)
+    expect(button(container, 'continue')).toBeTruthy()
+  })
+
+  it('still creates the owner, with the name and the password', async () => {
+    const posted = serve({ state: 'waiting' } as ClaimView)
+    const { container, onSession } = await render({ status: OWN, ownApp: true })
+    await act(async () => {
+      type(container.querySelector<HTMLInputElement>('[aria-label="Your name"]')!, 'Rowan')
+    })
+    await fillPasswords(container)
+    await act(async () => {
+      button(container, 'continue').click()
+    })
+    expect(posted).toEqual([{ password: 'correct horse battery', displayName: 'Rowan' }])
+    expect(onSession).toHaveBeenCalledWith(SESSION)
+  })
+
+  it('asks a returning person for their Legato password', async () => {
+    const { container } = await render({ mode: 'sign-in', status: { ...OWN, ownerExists: true }, ownApp: true })
+    const text = container.textContent ?? ''
+    expect(text).toContain('Enter your Legato password, the one you chose when you set Legato up on this computer.')
+    expect(text).not.toMatch(/owner|server/i)
+  })
+
+  it('keeps "owner" on /setup and on a server somewhere else', async () => {
+    serve({ state: 'waiting' } as ClaimView)
+    const { container } = await render()
+    expect(container.textContent).toContain('Create the owner for this server.')
+    expect(button(container, 'create owner')).toBeTruthy()
+    expect(gateCopy(false).signIn).toBe("Sign in with this server's owner password.")
   })
 })

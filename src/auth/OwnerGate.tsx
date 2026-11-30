@@ -8,6 +8,7 @@ import { IS_TAURI } from '../config/runtime'
 import { usePhoneLayout } from '../phone/phoneLayout'
 import type { ResolvedTheme } from '../hooks/useTheme'
 import type { AuthStatus, SessionResponse } from './useAuth'
+import { gateCopy, OWN_APP } from './gateCopy'
 import { QrCode } from './QrCode'
 import { formatCountdown, useSetupCode, type ClaimAccount, type ClaimView } from './useSetupCode'
 
@@ -89,12 +90,16 @@ export function OwnerGate({
   status,
   theme,
   onSession,
+  ownApp = OWN_APP,
 }: {
   mode: Mode
   status: AuthStatus
   theme: ResolvedTheme
   onSession: (session: SessionResponse) => void
+  /** The desktop app on the server it carries (gateCopy). Only a spec passes it. */
+  ownApp?: boolean
 }) {
+  const copy = gateCopy(ownApp)
   const phone = usePhoneLayout()
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
@@ -206,11 +211,8 @@ export function OwnerGate({
       <form onSubmit={(e) => void submit(e)} className="flex w-full max-w-[360px] flex-col items-stretch gap-[12px]">
         {creating ? (
           <>
-            <p className="text-[length:var(--text-base)] text-[var(--color-ink)]">Create the owner for this server.</p>
-            <p className="text-[length:var(--text-base)] text-[var(--color-muted)]">
-              This server needs an owner account before it can be used. Your library and settings aren't touched.
-              The password stays on this server and works without an internet connection.
-            </p>
+            <p className="text-[length:var(--text-base)] text-[var(--color-ink)]">{copy.createTitle}</p>
+            <p className="text-[length:var(--text-base)] text-[var(--color-muted)]">{copy.createBody}</p>
             <input
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
@@ -221,9 +223,7 @@ export function OwnerGate({
             />
           </>
         ) : (
-          <p className="text-[length:var(--text-base)] text-[var(--color-muted)]">
-            Sign in with this server's owner password.
-          </p>
+          <p className="text-[length:var(--text-base)] text-[var(--color-muted)]">{copy.signIn}</p>
         )}
 
         <input
@@ -304,7 +304,7 @@ export function OwnerGate({
 
         <div className="flex flex-wrap justify-center gap-x-[24px] gap-y-[8px]">
           <Button type="submit" disabled={busy || !password || (needsCode && setupCodeState.kind === 'loading')}>
-            {creating ? 'create owner' : 'sign in'}
+            {creating ? copy.createButton : 'sign in'}
           </Button>
           {claimed && (
             <Button disabled={busy || !password} onClick={() => void submit(undefined, claimed.id)}>
