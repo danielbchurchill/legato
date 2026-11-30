@@ -102,7 +102,7 @@ const DEFAULT_THEME_COLORS: ThemeColors = {
   canvas: '#0f1214',
   ink: '#f2efe9',
   ink2: '#a9adaf',
-  ink3: '#74797c',
+  ink3: '#7e8386',
   halo: '#0f1214',
   glowAlpha: 0.16,
 }

@@ -4,6 +4,7 @@ import type { Database } from "../sqlite.js";
 import { openDb } from "../db.js";
 import {
   getGapAlbums,
+  getGapAlbumCounts,
   getGapCounts,
   getGapFiles,
   getGapTracks,
@@ -150,6 +151,36 @@ describe("getGapCounts", () => {
 
   it("answers zeros for an empty library", () => {
     expect(getGapCounts(db)).toEqual({ unmatched: 0, label: 0, release_date: 0, release_type: 0, bpm: 0 });
+  });
+});
+
+// Library health's rows. Counted by track, a label missing from one album
+// read as a dozen things to fix.
+describe("getGapAlbumCounts", () => {
+  it("counts an album once, however many of its tracks lack the field", () => {
+    const beatles = node("artist", "The Beatles");
+    const abbey = node("release", "Abbey Road");
+    const revolver = node("release", "Revolver");
+    for (const title of ["Come Together", "Something", "Octopus's Garden"]) track(title, beatles, abbey, { label: null });
+    track("Taxman", beatles, revolver, { label: null, release_type: null });
+    track("Eleanor Rigby", beatles, revolver);
+
+    expect(getGapCounts(db).label).toBe(4);
+    expect(getGapAlbumCounts(db)).toEqual({ label: 2, release_date: 0, release_type: 1 });
+  });
+
+  it("leaves out tracks on no album, which aren't one", () => {
+    track("Loose", null, null, { label: null });
+    expect(getGapAlbumCounts(db)).toEqual({ label: 0, release_date: 0, release_type: 0 });
+  });
+
+  it("counts only an artist's albums when there's a search", () => {
+    const beatles = node("artist", "The Beatles");
+    const stones = node("artist", "The Rolling Stones");
+    track("A", beatles, node("release", "Help!"), { label: null });
+    track("B", stones, node("release", "Aftermath"), { label: null });
+    expect(getGapAlbumCounts(db, "beat").label).toBe(1);
+    expect(getGapAlbumCounts(db).label).toBe(2);
   });
 });
 
@@ -423,6 +454,15 @@ describe("routes", () => {
       release_type: 0,
       bpm: 0,
     });
+  });
+
+  it("GET /tag-manager/counts?albums=1 adds the albums, and without it answers as it always did", async () => {
+    track("1", null, node("release", "An Album"), { label: null });
+    track("2", null, null, { label: null });
+    const withAlbums = (await get("/tag-manager/counts?albums=1")).json();
+    expect(withAlbums.label).toBe(2);
+    expect(withAlbums.albums).toEqual({ label: 1, release_date: 0, release_type: 0 });
+    expect((await get("/tag-manager/counts")).json().albums).toBeUndefined();
   });
 
   it("GET /tag-manager/albums pages, sorting by most gaps by default", async () => {

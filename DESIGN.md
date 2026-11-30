@@ -22,7 +22,7 @@ The idea is unchanged: the graph runs edge to edge and everything floats over it
 
 - **Surfaces:** `canvas`, `surface` (glass, always behind `blur(22px) saturate(140%)` — the `glass` utility in `index.css`), `solid` (the search palette, and glass's no-blur fallback), `raised` (an active segment), `sunken` (a segmented track, an input well).
 - **Lines and washes:** `line` (hairlines, panel borders), `line-strong` (chip borders), `wash` (hover, cards), `wash-2` (selected, secondary buttons).
-- **Text:** `ink`, `ink-2`, `ink-3`, each clearing WCAG AA on canvas in both themes. Text is never alpha-muted: a quieter line is `ink-2` or `ink-3`.
+- **Text:** `ink`, `ink-2`, `ink-3`, each clearing WCAG AA (4.5:1) on canvas and on a panel in both themes. `ink-3` is the one that's close: 4.9:1 on canvas and 4.5:1 on the solid surface on ink, 4.5:1 and 5.4:1 on paper. Until 2026-11-30 it was `#74797c` and `#7d766d`, which its comment called 4.5:1 and which measured 4.3:1 on canvas and 3.9:1 on a panel on ink, and 3.6:1 on paper's canvas. Text is never alpha-muted: a quieter line is `ink-2` or `ink-3`.
 - **Accent:** `accent` is solid (accent text, rings, focus, the map's selection ring). `--accent-fill` is the legato.fm gradient (primary buttons, play, a switch that's on, progress). Text on the gradient is always the dark `on-accent`; white fails contrast on its blue end. Paper darkens the solid accent to `#7d38b0`, because `#bf68eb` can't carry text on paper.
 - **Status:** `ok`, `warn`, `bad`. The only place hue carries meaning outside the map, and always next to words that say the same thing.
 - **Map:** `edge` (every unfocused edge), `node-artist/release/recording/credit`, `halo` (the stroke behind a map label), `--map-glow`.

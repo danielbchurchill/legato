@@ -25,6 +25,7 @@ import {
   useWorklist,
   type GapField,
   type GapView,
+  gapRow,
   lookupsLine,
   useLookups,
 } from './healthData'
@@ -84,7 +85,7 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
   const snapshot = useDbSnapshot()
   const { data: worklist } = useWorklist()
   const { data: tagWrites } = useTagWrites()
-  const gaps = useGapCounts('', useGapRevision())
+  const gaps = useGapCounts('', useGapRevision(), { albums: true })
   const scan = useScanStatus()
   // A scan ends and the lookups it queued go on, for hours on a new
   // library. The card said "Up to date" throughout.
@@ -194,7 +195,7 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
           <ul className="-mx-[8px] mt-[4px]">
             {/* BPM is left out (#469): the list still has it as a chip. */}
             {GAP_FIELDS.filter((g) => g.field !== 'bpm').map((gap) => (
-              <HealthRow key={gap.field} label={gap.row} count={gaps[gap.field]} onClick={() => onOpen('gaps', gap.field)} />
+              <HealthRow key={gap.field} {...gapRow(gap, gaps)} onClick={() => onOpen('gaps', gap.field)} />
             ))}
           </ul>
         </section>

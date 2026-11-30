@@ -194,6 +194,37 @@ export function getGapCounts(db: Database, artist?: string | null): GapCounts {
   return row;
 }
 
+/** The kinds that are an album's own fact: a label, a date and a type
+ *  belong to the release, and a tag on each of its tracks only repeats it. */
+export const ALBUM_GAP_KINDS = ["label", "release_date", "release_type"] as const;
+export type GapAlbumCounts = Record<(typeof ALBUM_GAP_KINDS)[number], number>;
+
+/** How many albums each album-level kind of gap is on: an album counts once
+ *  however many of its tracks lack the field. Library health's rows read
+ *  these: counted by track, a 92-album library showed 745 missing labels and
+ *  1,074 missing release types, for what was a few dozen albums to fix.
+ *  Tracks with no album aren't an album and aren't counted. It looks up
+ *  each gap track's album, so it's asked for only where it's shown
+ *  (`?albums=1`), and getGapCounts stays the one cheap pass it was (#469). */
+export function getGapAlbumCounts(db: Database, artist?: string | null): GapAlbumCounts {
+  const cte = trackGapsCte(artist);
+  const row = db
+    .prepare(
+      `WITH ${cte.sql},
+       gap_albums AS (
+         SELECT ${albumOf("t.rec")} AS album, t.label, t.release_date, t.release_type
+         FROM track_gaps t
+         WHERE t.label + t.release_date + t.release_type > 0
+       )
+       SELECT COUNT(DISTINCT CASE WHEN label THEN album END) AS label,
+              COUNT(DISTINCT CASE WHEN release_date THEN album END) AS release_date,
+              COUNT(DISTINCT CASE WHEN release_type THEN album END) AS release_type
+       FROM gap_albums`,
+    )
+    .get(...cte.params) as GapAlbumCounts;
+  return row;
+}
+
 function orderBy(sort: GapSort, dir: SortDir): string {
   const d = dir === "desc" ? "DESC" : "ASC";
   // The tracks with no album always come last, whatever the order: they're
@@ -462,9 +493,12 @@ export function tagManagerRoutes(db: Database) {
       return getMissingField(db, field);
     });
 
-    app.get<{ Querystring: { artist?: string } }>("/tag-manager/counts", async (request) =>
-      getGapCounts(db, request.query.artist),
-    );
+    app.get<{ Querystring: { artist?: string; albums?: string } }>("/tag-manager/counts", async (request) => {
+      const counts = getGapCounts(db, request.query.artist);
+      // An older client asks without `albums` and gets what it always did.
+      if (request.query.albums == null) return counts;
+      return { ...counts, albums: getGapAlbumCounts(db, request.query.artist) };
+    });
 
     app.get<{ Querystring: GapQuery }>("/tag-manager/albums", async (request, reply) => {
       const { artist, sort = "gaps", dir } = request.query;

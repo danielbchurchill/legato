@@ -45,13 +45,22 @@ export type GapField = 'bpm' | 'unmatched' | 'label' | 'release_date' | 'release
 /* The kinds of gap, in the chips' order. BPM is last and off by default
  * (#469): a tempo is a track's own, rarely tagged, and it buried the gaps
  * that matter under thousands of rows. */
-export const GAP_FIELDS: { field: GapField; chip: string; row: string }[] = [
+export const GAP_FIELDS: { field: GapField; chip: string; row: string; albumRow?: string }[] = [
   { field: 'unmatched', chip: 'unmatched', row: 'Unmatched tracks' },
-  { field: 'label', chip: 'label', row: 'Missing label' },
-  { field: 'release_date', chip: 'release date', row: 'Missing release date' },
-  { field: 'release_type', chip: 'type', row: 'Missing release type' },
+  { field: 'label', chip: 'label', row: 'Missing label', albumRow: 'Albums missing a label' },
+  { field: 'release_date', chip: 'release date', row: 'Missing release date', albumRow: 'Albums missing a release date' },
+  { field: 'release_type', chip: 'type', row: 'Missing release type', albumRow: 'Albums missing a release type' },
   { field: 'bpm', chip: 'bpm', row: 'Missing bpm' },
 ]
+
+/* One of Library health's gap rows. A label, a date and a type are an
+ * album's own facts, so those rows count albums and say so: by track, a
+ * 92-album library read "Missing label 745". A server too old to count
+ * albums gets the row it always had. */
+export function gapRow(gap: (typeof GAP_FIELDS)[number], counts: GapCounts): { label: string; count: number } {
+  const albums = gap.albumRow ? counts.albums?.[gap.field] : undefined
+  return albums != null && gap.albumRow ? { label: gap.albumRow, count: albums } : { label: gap.row, count: counts[gap.field] }
+}
 export const DEFAULT_GAP_KINDS: GapField[] = ['unmatched', 'label', 'release_date', 'release_type']
 /* What one value can fill for a whole album: the album's own facts. */
 export const ALBUM_FILL_FIELDS: GapField[] = ['label', 'release_date', 'release_type']
@@ -63,7 +72,9 @@ export type GapSortDir = 'asc' | 'desc'
 export type GapView = { kinds: GapField[]; sort: GapSort; dir: GapSortDir; artist: string }
 export const DEFAULT_GAP_VIEW: GapView = { kinds: DEFAULT_GAP_KINDS, sort: 'gaps', dir: 'desc', artist: '' }
 
-export type GapCounts = Record<GapField, number>
+/** `albums` is how many albums each album-level kind is on, when it was
+ * asked for and the server is new enough to say. */
+export type GapCounts = Record<GapField, number> & { albums?: Partial<Record<GapField, number>> }
 /* Mirrors server/src/routes/tag-manager.ts's GapAlbum, GapTrack and GapFile. */
 export type GapAlbum = {
   id: number | null
@@ -218,8 +229,13 @@ export function useGapRevision(): number {
 /** How many tracks each kind of gap is on, from one query (#469), for an
  * artist's tracks when there's a search. Fetched again on each `revision`
  * (useGapRevision). */
-export function useGapCounts(artist: string, revision: number): GapCounts | null {
-  const query = artist.trim() ? `?${new URLSearchParams({ artist: artist.trim() })}` : ''
+export function useGapCounts(artist: string, revision: number, { albums = false }: { albums?: boolean } = {}): GapCounts | null {
+  const params = new URLSearchParams()
+  if (artist.trim()) params.set('artist', artist.trim())
+  // The albums cost a lookup per track with a gap, so only the rows that
+  // show them ask (server/src/routes/tag-manager.ts's getGapAlbumCounts).
+  if (albums) params.set('albums', '1')
+  const query = params.size > 0 ? `?${params}` : ''
   return useFetched<GapCounts>(`/tag-manager/counts${query}`, [], { revision, keep: true }).data
 }
 
