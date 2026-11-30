@@ -59,7 +59,7 @@ beforeEach(() => {
   nodeFetches.length = 0
   handlers.clear()
   invokeMock.mockReset()
-  invokeMock.mockImplementation(async (cmd: string) => (cmd === 'queue_status' ? { volume: 1 } : undefined))
+  invokeMock.mockImplementation(async (cmd: string) => (cmd === 'queue_status' ? { volume: 1 } : cmd === 'queue_enqueue' ? [] : undefined))
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {

@@ -43,7 +43,7 @@ const SHUFFLED = [
 
 beforeEach(() => {
   invokeMock.mockReset()
-  invokeMock.mockImplementation(async (cmd: string) => (cmd === 'queue_status' ? { volume: 1 } : undefined))
+  invokeMock.mockImplementation(async (cmd: string) => (cmd === 'queue_status' ? { volume: 1 } : cmd === 'queue_enqueue' ? [] : undefined))
   // POST /queue/resolve is the only request a library shuffle makes, and it
   // returns no titles.
   vi.stubGlobal(
@@ -131,6 +131,40 @@ describe('Shuffle library in a browser', () => {
 
     expect(result.current!.currentTitle).toBe('Girl from the North Country')
     expect(result.current!.upNext.map((e) => e.title)).toEqual(['Tangled Up in Blue'])
+    unmount()
+  })
+})
+
+// #270: a 500-track shuffle made 500 queue_enqueue round trips before
+// queue_play, so the player said playing only once all of them were back.
+// It's one call now, every track in it in the shuffled order, then
+// queue_play with how long each step took, for the start's log line.
+describe('Shuffle library of 500 tracks in the desktop app', () => {
+  it('hands Rust the whole queue in one call, then plays', async () => {
+    const { result, unmount } = await renderPlaybackHook(true)
+    invokeMock.mockClear()
+    const tracks = Array.from({ length: 500 }, (_, i) => ({ id: 1000 + ((i * 7919) % 500), title: `Track ${i}` }))
+
+    await act(async () => {
+      await result.current!.playLibrary(tracks)
+    })
+
+    const calls = invokeMock.mock.calls.filter(([cmd]) => cmd !== 'queue_set_repeat')
+    expect(calls.map(([cmd]) => cmd)).toEqual(['queue_stop', 'queue_enqueue', 'queue_play'])
+    const enqueued = (calls[1][1] as { tracks: { recording_node_id: number }[] }).tracks
+    expect(enqueued.map((t) => t.recording_node_id)).toEqual(tracks.map((t) => t.id))
+    expect(calls[2][1]).toEqual({
+      timing: {
+        tracks: 500,
+        waited_ms: expect.any(Number),
+        resolve_ms: expect.any(Number),
+        titles_ms: expect.any(Number),
+        stop_ms: expect.any(Number),
+        enqueue_ms: expect.any(Number),
+      },
+    })
+    expect(result.current!.status.playing).toBe(true)
+    expect(result.current!.upNext).toHaveLength(499)
     unmount()
   })
 })
