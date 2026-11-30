@@ -693,6 +693,17 @@ function finalizeInterrupted(db: Database, jobId: number, signal: "pause" | "can
   }
 }
 
+// Issue #551: told each time a scan finishes with status 'done', whatever
+// started it (a route, an import, the watcher's fallback rescans). The
+// cover cache's sweep listens (cover/sweepSchedule.ts). A listener that
+// throws doesn't fail the scan.
+const scanDoneListeners = new Set<() => void>();
+
+export function onScanDone(listener: () => void): () => void {
+  scanDoneListeners.add(listener);
+  return () => scanDoneListeners.delete(listener);
+}
+
 // Split in two so an HTTP caller can get a job id back immediately instead
 // of blocking the request for however long the whole walk takes:
 // createScanJob() is a single fast synchronous insert, executeScan() is the
@@ -956,6 +967,13 @@ export async function executeScan(
 
     db.prepare("UPDATE scan_jobs SET status = 'done', finished_at = datetime('now') WHERE id = ?").run(jobId);
     cleanupScanRunFiles(db, jobId);
+    for (const listener of scanDoneListeners) {
+      try {
+        listener();
+      } catch {
+        // Not the scan's to fail over.
+      }
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     db.prepare(

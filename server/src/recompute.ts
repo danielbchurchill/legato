@@ -122,6 +122,12 @@ export type RecomputeResult = { ok: true } | { ok: false; message: string };
 let running: Promise<void> | null = null;
 let queued: Promise<void> | null = null;
 
+/** Whether a recompute is running or queued. Issue #551's cover sweep waits
+ *  for it (cover/sweepSchedule.ts). */
+export function recomputeBusy(): boolean {
+  return running !== null || queued !== null;
+}
+
 export function recomputeOffThread(db: Database): Promise<void> {
   if (queued) return queued;
   if (running) {
