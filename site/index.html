@@ -535,8 +535,9 @@
         <div class="section-body">
           <p>
             Legato's phone app is its web app. With Legato running on your computer or your home
-            server, open its address in Safari or Chrome on your phone, such as
-            <span class="inline-path">http://192.168.1.20:8899</span>, and sign in. It keeps
+            server, open its address in Safari or Chrome on your phone and sign in. On a computer,
+            Legato shows that address in Settings, under serving, with a code you can scan with
+            your phone's camera; a home server prints it when it's installed. It keeps
             playing with the phone locked, answers your headphones' buttons, and lets you drag
             the queue into a new order.
           </p>
@@ -758,14 +759,13 @@
         <article class="card news-card news-card-lead">
           <div class="card-head">
             <p class="eyebrow eyebrow-accent">v{{version}} · {{date-short}}</p>
-            <h3>A better first hour</h3>
+            <h3>Your phone, and closing the window</h3>
           </div>
           <ul class="marks">
-            <li><span class="mark-dot" aria-hidden="true"></span><span>A new map shows more from the start: the producers, engineers and players who join your artists, lines coloured by what they mean, and a key to the colours in the map options.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>The map stays in view while it takes shape, where it used to drift half off the window for its first ten seconds.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Library health says when Legato is still looking things up after a scan, and how many lookups are left.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Plainer words throughout. The desktop app's first screen asks you to choose a password, and the map talks about people, lines and dots.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Fixes: a first scan's library shows without a restart, music copied into a watched folder reaches the map, and a phone on legato.fm's relay gets back in after a night away.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Settings, under serving, shows the address to open on your phone, with a code to scan with its camera. It's the address on your home network, never one a phone there can't reach.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>The first time you close the window, Legato says it's still running so your phone can keep playing, where its icon is on your computer, and offers to quit instead.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Shuffle library hands its whole queue to the player at once, which was most of the wait before it said it was playing.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Cover images nothing uses any more are cleared away on their own after each scan. A library that had piled them up gets the space back the first time the new version starts.</span></li>
           </ul>
           <div class="news-foot">
             <a class="hit" href="https://github.com/danielbchurchill/legato/releases" target="_blank" rel="noopener">Release notes on GitHub →</a>
@@ -773,13 +773,13 @@
         </article>
         <article class="card news-card">
           <div class="card-head">
-            <p class="eyebrow">v0.5.0 · 29 nov 2026</p>
+            <p class="eyebrow">v0.5.0 – v0.5.2 · 29–30 nov 2026</p>
             <h3>Before that</h3>
           </div>
           <ul class="marks">
+            <li><span class="mark-dot" aria-hidden="true"></span><span>A better first hour: a new map that shows the people between your artists and stays in view while it settles, Library health counting its lookups down, and plainer words throughout.</span></li>
             <li><span class="mark-dot" aria-hidden="true"></span><span>Add music from the desktop app. Choose folders or drop them on the window, check where each album will go, and copy. It works for a server on another computer too.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>A phone that reaches home over Tailscale is told when it has left home and is still streaming original files, with roughly what that uses, and can switch to standard quality while it's away.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>A switch in Settings turns the desktop app's update check off.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>A phone that reaches home over Tailscale is told when it has left home and is still streaming original files, and can switch to standard quality while it's away.</span></li>
             <li><span class="mark-dot" aria-hidden="true"></span><span>The desktop app itself, since v0.4.0: it carries its own server, plays your files gaplessly, answers media keys, and offers each update in the app.</span></li>
           </ul>
         </article>
