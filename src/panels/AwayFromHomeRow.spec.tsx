@@ -32,7 +32,10 @@ afterEach(() => {
 })
 
 // A fresh module graph per test, so the store reads this test's storage.
-async function render() {
+// The row is for a device the server has placed at home or away (#553), so
+// each test starts as one unless it says otherwise.
+async function render({ seen = true }: { seen?: boolean } = {}) {
+  if (seen) localStorage.setItem('legato:away-seen', 'true')
   vi.resetModules()
   const { AwayFromHomeRow } = await import('./AwayFromHomeRow')
   const { awayFromHome } = await import('../connect/awayFromHome')
@@ -72,6 +75,32 @@ describe('AwayFromHomeRow', () => {
     const { select, awayFromHome } = await render()
     expect(select().textContent).toContain('same as home')
     act(() => awayFromHome.setQuality('standard'))
+    expect(select().textContent).toContain('standard · 160 kbps')
+  })
+
+  // #553: to someone who doesn't use Tailscale it was a setting about
+  // something they've never heard of.
+  it("isn't shown on a device the server has never placed at home or away", async () => {
+    const { container, awayFromHome } = await render({ seen: false })
+    expect(container.textContent).toBe('')
+    // "Don't know" is what every device off the tailnet is told.
+    act(() => awayFromHome.setWhereabouts('unknown'))
+    expect(container.textContent).toBe('')
+  })
+
+  it('appears once the server places the device, and is there on the next visit', async () => {
+    const { container, awayFromHome } = await render({ seen: false })
+    act(() => awayFromHome.setWhereabouts('home'))
+    expect(container.textContent).toContain('Away from home')
+    expect(localStorage.getItem('legato:away-seen')).toBe('true')
+    // The next launch starts at "don't know" until the socket answers.
+    act(() => awayFromHome.setWhereabouts('unknown'))
+    expect(container.textContent).toContain('Away from home')
+  })
+
+  it('stays for a device that already chose, whatever the server says of it now', async () => {
+    localStorage.setItem('legato:away-quality', 'standard')
+    const { select } = await render({ seen: false })
     expect(select().textContent).toContain('standard · 160 kbps')
   })
 })
