@@ -130,6 +130,23 @@ type CachedTrack = {
   facts: FileFacts
 }
 
+// #270: what enqueueTauri's calls took, and how long each step of a start
+// took, which queue_play logs with what the session's own start took
+// (describe_start in playback.rs). Snake case, as Rust reads it.
+type EnqueueTiming = { firstMs: number; restMs: number; restCalls: number }
+type StartTiming = {
+  tracks: number
+  waited_ms: number
+  resolve_ms: number
+  titles_ms: number
+  stop_ms: number
+  first_ms: number
+  rest_ms: number
+  rest_calls: number
+}
+
+const msSince = (from: number, to = performance.now()) => Math.max(0, Math.round(to - from))
+
 async function resolveTracks(recordingNodeIds: number[]): Promise<ResolvedTrack[]> {
   const res = await fetch(`${API}/queue/resolve`, {
     method: 'POST',
@@ -703,10 +720,11 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   // from playSequence instead (one missing file shouldn't stop the rest of
   // an album) so up-next keeps showing only what will really play.
   const enqueueTauri = useCallback(
-    async (entries: QueueEntry[], startIndex: number): Promise<{ error: unknown } | null> => {
+    async (entries: QueueEntry[], startIndex: number, timing?: EnqueueTiming): Promise<{ error: unknown } | null> => {
       const unplayable = new Set<number>()
       for (const [i, entry] of entries.entries()) {
         const info = trackInfo.current.get(entry.recordingNodeId)!
+        const called = performance.now()
         try {
           await invoke('queue_enqueue', {
             track: {
@@ -725,6 +743,11 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
         } catch (error) {
           if (i === 0) return { error }
           unplayable.add(entry.recordingNodeId)
+        }
+        if (timing && i === 0) timing.firstMs = performance.now() - called
+        else if (timing) {
+          timing.restMs += performance.now() - called
+          timing.restCalls += 1
         }
       }
       if (unplayable.size > 0) {
@@ -817,10 +840,14 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   // block without deadlocking (re-entering `serialized` while already
   // running inside it would wait on a promise chain that can't resolve
   // until the very call doing the waiting returns).
+  // `requestedAt` is when the play was asked for, before it waited its turn
+  // behind other queue operations, for queue_play's account of the start.
   const playTracksCore = useCallback(
-    async (list: TrackToPlay[], startIndex: number) => {
+    async (list: TrackToPlay[], startIndex: number, requestedAt = performance.now()) => {
+      const began = performance.now()
       const recordingNodeIds = list.map((t) => t.id)
       const tracks = await resolveTracks(recordingNodeIds)
+      const resolved = performance.now()
       if (tracks.length === 0) return
       cacheTracks(tracks)
 
@@ -832,6 +859,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
       const playable = list.filter((t) => resolvedIds.has(t.id))
       if (playable.length === 0) return
       await titleTracks(playable)
+      const titled = performance.now()
       const sequence: QueueEntry[] = playable.map((t) => ({
         recordingNodeId: t.id,
         title: titleCache.current.get(t.id) ?? '',
@@ -860,12 +888,24 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
 
       finalizeCurrentPlay()
       await invoke('queue_stop')
-      const failure = await enqueueTauri(toPlay, resolvedStartIndex)
+      const stopped = performance.now()
+      const enqueued: EnqueueTiming = { firstMs: 0, restMs: 0, restCalls: 0 }
+      const failure = await enqueueTauri(toPlay, resolvedStartIndex, enqueued)
       if (failure) {
         await showStartFailure(resolvedStartIndex, failure.error)
         return
       }
-      await invoke('queue_play')
+      const timing: StartTiming = {
+        tracks: toPlay.length,
+        waited_ms: msSince(requestedAt, began),
+        resolve_ms: msSince(began, resolved),
+        titles_ms: msSince(resolved, titled),
+        stop_ms: msSince(titled, stopped),
+        first_ms: Math.round(enqueued.firstMs),
+        rest_ms: Math.round(enqueued.restMs),
+        rest_calls: enqueued.restCalls,
+      }
+      await invoke('queue_play', { timing })
       clearStartFailure()
       const startEntry = toPlay[0]
       const startInfo = trackInfo.current.get(startEntry.recordingNodeId)!
@@ -885,7 +925,8 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   const playTracks = useCallback(
     (tracks: TrackToPlay[], startIndex: number, source: QueueSource | null = null) => {
       setQueueSource(source)
-      return serialized(() => playTracksCore(tracks, startIndex))
+      const requestedAt = performance.now()
+      return serialized(() => playTracksCore(tracks, startIndex, requestedAt))
     },
     [playTracksCore, serialized],
   )

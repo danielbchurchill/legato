@@ -4,7 +4,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, TryLockError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::cpal::StreamError;
@@ -754,6 +754,67 @@ struct Session {
   // has no way to know about (see usePlayback.ts's playSequence, which
   // this module never sees past whatever's actually been enqueued).
   full_order: Vec<QueueTrack>,
+  start: StartTimes,
+}
+
+// What a session's own start took (#270), for queue_play to log with the
+// steps usePlayback timed before it.
+#[derive(Debug, Default)]
+struct StartTimes {
+  // Opening the output, saved device lookup included.
+  output: Duration,
+  // Opening and probing each track queue_enqueue opened itself, in order.
+  // The monitor's opens come after the start, so they aren't here.
+  opens: Vec<Duration>,
+  // From the arrival of the queue_enqueue that made the session to the
+  // first track's audio going into the player: sound, from then on.
+  sound: Option<Duration>,
+}
+
+/// How long each step of a start took in usePlayback.ts (#270), as the
+/// webview timed it: the wait behind other queue operations, POST
+/// /queue/resolve, the titles it looked up, queue_stop, the queue_enqueue
+/// call that opened the first track, and any calls after it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StartTiming {
+  tracks: usize,
+  waited_ms: u64,
+  resolve_ms: u64,
+  titles_ms: u64,
+  stop_ms: u64,
+  first_ms: u64,
+  rest_ms: u64,
+  rest_calls: usize,
+}
+
+fn ms(duration: Duration) -> u128 {
+  duration.as_millis()
+}
+
+// The one line a start logs (#270). "Sound" is when the first track's audio
+// went into the player, which is when an output starts playing it; that
+// leaves out only the first queue_enqueue's trip into Rust. "Playing" is
+// when queue_play was done, which is when the transport says so.
+fn describe_start(timing: &StartTiming, start: &StartTimes, play: Duration) -> String {
+  let before_enqueue = u128::from(timing.waited_ms + timing.resolve_ms + timing.titles_ms + timing.stop_ms);
+  let sound = start.sound.map_or_else(|| "no sound".to_string(), |sound| format!("sound after {} ms", before_enqueue + ms(sound)));
+  let playing = before_enqueue + u128::from(timing.first_ms + timing.rest_ms) + ms(play);
+  let opens = start.opens.iter().map(|open| format!("{} ms", ms(*open))).collect::<Vec<_>>().join(", ");
+  format!(
+    "[playback] started {} tracks: {sound}, playing after {playing} ms. Waiting for the queue {} ms, resolve {} ms, titles {} ms, \
+     queue_stop {} ms, first queue_enqueue {} ms (output {} ms, opening and probing {}), {} more queue_enqueue calls {} ms, queue_play {} ms",
+    timing.tracks,
+    timing.waited_ms,
+    timing.resolve_ms,
+    timing.titles_ms,
+    timing.stop_ms,
+    timing.first_ms,
+    ms(start.output),
+    if opens.is_empty() { "nothing".to_string() } else { opens },
+    timing.rest_calls,
+    timing.rest_ms,
+    ms(play),
+  )
 }
 
 // A session that ends abandons its open tracks' readers before its output is
@@ -1123,10 +1184,9 @@ where
     })
 }
 
-fn ensure_session<'a>(
-  app: &AppHandle,
-  state: &'a PlaybackState,
-) -> Result<std::sync::MutexGuard<'a, Option<Session>>, PlaybackError> {
+// `emit` is how the session's monitor tells the frontend what's playing:
+// the app's events, or a test's recorder.
+fn ensure_session(state: &PlaybackState, emit: impl FnOnce() -> Emit) -> Result<MutexGuard<'_, Option<Session>>, PlaybackError> {
   let mut guard = state.session.lock().unwrap();
   if guard.is_none() {
     let device_name = state.device_name.lock().unwrap().clone();
@@ -1134,8 +1194,10 @@ fn ensure_session<'a>(
     let feed = Arc::new(Feed::new(mix));
     // open_stream already fell back to the system default, so a failure
     // here means there is nowhere at all to send audio.
+    let opening = Instant::now();
     let output =
       open_output(&*state.open_output, &device_name, &feed).map_err(|detail| PlaybackError::NoOutputDevice { detail })?;
+    let start = StartTimes { output: opening.elapsed(), ..StartTimes::default() };
     sink.set_volume(*state.volume.lock().unwrap());
     let generation = state.next_generation.fetch_add(1, Ordering::Relaxed);
     *guard = Some(Session {
@@ -1151,8 +1213,9 @@ fn ensure_session<'a>(
       // rebuild re-announces the track that was already playing.
       announce_owed: true,
       full_order: Vec::new(),
+      start,
     });
-    spawn_monitor(state, emit_to(app.clone()), generation);
+    spawn_monitor(state, emit(), generation);
   }
   Ok(guard)
 }
@@ -1194,7 +1257,8 @@ pub fn queue_set_device(state: State<PlaybackState>, name: Option<String>) -> Re
 /// whole window for that second, once per track.
 #[tauri::command(async)]
 pub fn queue_enqueue(app: AppHandle, state: State<PlaybackState>, track: QueueTrack) -> Result<(), PlaybackError> {
-  let mut guard = ensure_session(&app, &state)?;
+  let arrived = Instant::now();
+  let mut guard = ensure_session(&state, || emit_to(app.clone()))?;
   let session = guard.as_mut().unwrap();
   let generation = session.generation;
 
@@ -1206,7 +1270,9 @@ pub fn queue_enqueue(app: AppHandle, state: State<PlaybackState>, track: QueueTr
 
   session.opening = true;
   drop(guard);
+  let opening = Instant::now();
   let opened = open_source(&track);
+  let open_took = opening.elapsed();
   let mut guard = state.session.lock().unwrap();
   // Stopped or replaced while the file was opening: whoever did that has
   // moved on from this track, and dropping `opened` cancels its download.
@@ -1219,6 +1285,8 @@ pub fn queue_enqueue(app: AppHandle, state: State<PlaybackState>, track: QueueTr
     Ok(opened) => {
       session.full_order.push(track.clone());
       append_opened(session, track, opened);
+      session.start.opens.push(open_took);
+      session.start.sound.get_or_insert(arrived.elapsed());
       Ok(())
     }
     Err(err) => {
@@ -1247,9 +1315,20 @@ pub fn queue_set_repeat(state: State<PlaybackState>, mode: RepeatMode) -> Result
 
 /// After an output that stopped couldn't be replaced (#426), play opens one
 /// first, and says NoOutputDevice if there's still none.
+///
+/// `timing` comes with the play that starts a new queue (#270): how long
+/// each step before it took, which this logs in one line with what the
+/// session's own start took.
 #[tauri::command]
-pub fn queue_play(state: State<PlaybackState>) -> Result<(), PlaybackError> {
-  state.play()
+pub fn queue_play(state: State<PlaybackState>, timing: Option<StartTiming>) -> Result<(), PlaybackError> {
+  let began = Instant::now();
+  state.play()?;
+  if let Some(timing) = timing {
+    if let Some(session) = state.session.lock().unwrap().as_ref() {
+      log::info!("{}", describe_start(&timing, &session.start, began.elapsed()));
+    }
+  }
+  Ok(())
 }
 
 #[tauri::command]
@@ -2118,6 +2197,7 @@ mod tests {
       opening: false,
       announce_owed: false,
       full_order: Vec::new(),
+      start: StartTimes::default(),
     }
   }
 
@@ -2498,6 +2578,36 @@ mod tests {
     assert_eq!(
       serde_json::to_value(PlaybackError::NoOutputDevice { detail: "none".into() }).unwrap(),
       serde_json::json!({ "kind": "no_output_device", "detail": "none" })
+    );
+  }
+
+  // #270: the line a start logs adds the webview's steps to the session's
+  // own, so it says when sound began and when the transport said playing.
+  #[test]
+  fn a_start_is_logged_step_by_step() {
+    let timing = StartTiming {
+      tracks: 500,
+      waited_ms: 3,
+      resolve_ms: 40,
+      titles_ms: 0,
+      stop_ms: 2,
+      first_ms: 120,
+      rest_ms: 900,
+      rest_calls: 499,
+    };
+    let start = StartTimes {
+      output: Duration::from_millis(80),
+      opens: vec![Duration::from_millis(30), Duration::from_millis(5)],
+      sound: Some(Duration::from_millis(115)),
+    };
+
+    let line = describe_start(&timing, &start, Duration::from_millis(1));
+
+    assert_eq!(
+      line,
+      "[playback] started 500 tracks: sound after 160 ms, playing after 1066 ms. Waiting for the queue 3 ms, resolve 40 ms, \
+       titles 0 ms, queue_stop 2 ms, first queue_enqueue 120 ms (output 80 ms, opening and probing 30 ms, 5 ms), \
+       499 more queue_enqueue calls 900 ms, queue_play 1 ms"
     );
   }
 
