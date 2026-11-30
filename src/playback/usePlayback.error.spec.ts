@@ -51,7 +51,7 @@ function unmounted(path: string): NativePlaybackError {
   }
 }
 
-// File paths whose queue_enqueue should reject. Cleared per test.
+// File paths that won't open. Cleared per test.
 let unreachablePaths = new Set<string>()
 let healthRoots: { libraryRootId: number; path: string; reachable: boolean | null }[] = []
 
@@ -59,11 +59,14 @@ beforeEach(() => {
   unreachablePaths = new Set()
   healthRoots = [{ libraryRootId: 1, path: '/mnt/music', reachable: true }]
   invokeMock.mockReset()
-  invokeMock.mockImplementation(async (cmd: string, args?: { track?: { file_path: string } }) => {
+  // As playback.rs answers: a first track that won't open fails the call,
+  // and a later one is left out and its id sent back.
+  invokeMock.mockImplementation(async (cmd: string, args?: { tracks?: { file_path: string; recording_node_id: number }[] }) => {
     if (cmd === 'queue_status') return { volume: 1 }
-    const path = args?.track?.file_path
-    if (cmd === 'queue_enqueue' && path && unreachablePaths.has(path)) throw unmounted(path)
-    return undefined
+    if (cmd !== 'queue_enqueue') return undefined
+    const [first, ...rest] = args?.tracks ?? []
+    if (first && unreachablePaths.has(first.file_path)) throw unmounted(first.file_path)
+    return rest.filter((t) => unreachablePaths.has(t.file_path)).map((t) => t.recording_node_id)
   })
 
   vi.stubGlobal(
@@ -126,8 +129,9 @@ describe('usePlayback when native playback cannot open a file', () => {
       detail: 'Nothing is at /mnt/music, where “Song” should be. Reconnect or mount the drive, then try again.',
       action: 'retry',
     })
-    // Stopped at the first failure: no point opening every other file on a
-    // mount that isn't there, and no queue_play for a track that never loaded.
+    // One call, which Rust fails at the first track without opening any
+    // other file on a mount that isn't there (playback.rs's own tests), and
+    // no queue_play for a track that never loaded.
     expect(commands().filter((c) => c === 'queue_enqueue')).toHaveLength(1)
     expect(commands()).not.toContain('queue_play')
 
@@ -162,7 +166,7 @@ describe('usePlayback when native playback cannot open a file', () => {
       await result.current!.resume()
     })
 
-    expect(commands()).toEqual(['queue_stop', 'queue_enqueue', 'queue_enqueue', 'queue_play'])
+    expect(commands()).toEqual(['queue_stop', 'queue_enqueue', 'queue_play'])
     expect(result.current!.problem).toBeNull()
     expect(result.current!.status.playing).toBe(true)
     expect(result.current!.status.currentRecordingNodeId).toBe(10)

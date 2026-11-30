@@ -60,6 +60,7 @@ beforeEach(() => {
     if (cmd === 'queue_status') return { volume: 1 }
     if (cmd === 'queue_play' && playRejects) throw playRejects
     if (cmd === 'queue_seek' && seekRejects) throw seekRejects
+    if (cmd === 'queue_enqueue') return []
     return undefined
   })
   vi.stubGlobal(

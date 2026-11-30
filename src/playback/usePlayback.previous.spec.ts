@@ -82,7 +82,7 @@ beforeEach(() => {
   plays.length = 0
   FakeAudio.made = []
   invokeMock.mockReset()
-  invokeMock.mockImplementation(async (cmd: string) => (cmd === 'queue_status' ? { volume: 1 } : undefined))
+  invokeMock.mockImplementation(async (cmd: string) => (cmd === 'queue_status' ? { volume: 1 } : cmd === 'queue_enqueue' ? [] : undefined))
   vi.stubGlobal('Audio', FakeAudio)
   vi.stubGlobal(
     'fetch',
@@ -171,8 +171,6 @@ describe('previous on native playback (#438)', () => {
     expect(calls()).toEqual([
       ['queue_stop', undefined],
       ['queue_enqueue', undefined],
-      ['queue_enqueue', undefined],
-      ['queue_enqueue', undefined],
       ['queue_play', undefined],
     ])
     expect(playback.current.status.currentRecordingNodeId).toBe(1)
@@ -200,7 +198,7 @@ describe('previous on native playback (#438)', () => {
       await playback.current.previous()
     })
 
-    expect(calls().map(([cmd]) => cmd)).toEqual(['queue_seek', 'queue_stop', 'queue_enqueue', 'queue_enqueue', 'queue_play'])
+    expect(calls().map(([cmd]) => cmd)).toEqual(['queue_seek', 'queue_stop', 'queue_enqueue', 'queue_play'])
     expect(playback.current.status.currentRecordingNodeId).toBe(2)
   })
 
@@ -211,7 +209,7 @@ describe('previous on native playback (#438)', () => {
       await Promise.all([playback.current.previous(), playback.current.previous()])
     })
 
-    expect(calls().map(([cmd]) => cmd)).toEqual(['queue_seek', 'queue_stop', 'queue_enqueue', 'queue_enqueue', 'queue_play'])
+    expect(calls().map(([cmd]) => cmd)).toEqual(['queue_seek', 'queue_stop', 'queue_enqueue', 'queue_play'])
     expect(playback.current.status.currentRecordingNodeId).toBe(2)
   })
 })

@@ -130,6 +130,20 @@ type CachedTrack = {
   facts: FileFacts
 }
 
+// #270: how long each step of a start took, which queue_play logs with
+// what the session's own start took (describe_start in playback.rs). Snake
+// case, as Rust reads it.
+type StartTiming = {
+  tracks: number
+  waited_ms: number
+  resolve_ms: number
+  titles_ms: number
+  stop_ms: number
+  enqueue_ms: number
+}
+
+const msSince = (from: number, to = performance.now()) => Math.max(0, Math.round(to - from))
+
 async function resolveTracks(recordingNodeIds: number[]): Promise<ResolvedTrack[]> {
   const res = await fetch(`${API}/queue/resolve`, {
     method: 'POST',
@@ -308,7 +322,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   // resume) so a click fired while a previous one is still in flight runs
   // strictly after it instead of interleaving with it. Each of those reads
   // currentIndex.current/playSequence.current, then runs a chain of sequential `await
-  // invoke(...)` Tauri calls (queue_stop, a loop of queue_enqueue,
+  // invoke(...)` Tauri calls (queue_stop, queue_enqueue,
   // queue_play) before writing its own update back to those refs — without
   // this, a second call's queue_stop can land mid-rebuild of the first
   // call's sequence (Rust's ensure_session spins up a fresh, empty session
@@ -697,37 +711,38 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   }, [finalizeCurrentPlay, noteOutputLost])
 
   // Hands playSequence[startIndex..] (or the slice of it a caller chose) to
-  // Rust in order. The first entry is the track about to play: if it can't
-  // open, nothing started, so enqueuing stops there and its error comes
-  // back for showStartFailure. A later entry that can't open is dropped
-  // from playSequence instead (one missing file shouldn't stop the rest of
-  // an album) so up-next keeps showing only what will really play.
+  // Rust in order, in one call (#270): a call per track had a 500-track
+  // shuffle wait on 500 round trips before queue_play. The first entry is
+  // the track about to play: if it can't open, nothing started, so Rust
+  // enqueues nothing after it and its error comes back for
+  // showStartFailure. A later entry that can't open comes back by id and is
+  // dropped from playSequence instead (one missing file shouldn't stop the
+  // rest of an album) so up-next keeps showing only what will really play.
   const enqueueTauri = useCallback(
     async (entries: QueueEntry[], startIndex: number): Promise<{ error: unknown } | null> => {
-      const unplayable = new Set<number>()
-      for (const [i, entry] of entries.entries()) {
+      const tracks = entries.map((entry) => {
         const info = trackInfo.current.get(entry.recordingNodeId)!
-        try {
-          await invoke('queue_enqueue', {
-            track: {
-              file_path: info.filePath,
-              recording_node_id: entry.recordingNodeId,
-              // Rust just applies whatever dB value arrives here — the mode
-              // selection (track/album/off) is entirely a frontend decision
-              // about *which* precomputed gain to send, not something the
-              // audio engine needs to know about.
-              replaygain_track_gain: gainForMode(info, replaygainMode),
-              // Only fetched if file_path won't open on this machine (#185).
-              // Built now, so each rebuild carries the current media ticket.
-              stream_url: nativeStreamUrl(info.fileId),
-            },
-          })
-        } catch (error) {
-          if (i === 0) return { error }
-          unplayable.add(entry.recordingNodeId)
+        return {
+          file_path: info.filePath,
+          recording_node_id: entry.recordingNodeId,
+          // Rust just applies whatever dB value arrives here — the mode
+          // selection (track/album/off) is entirely a frontend decision
+          // about *which* precomputed gain to send, not something the
+          // audio engine needs to know about.
+          replaygain_track_gain: gainForMode(info, replaygainMode),
+          // Only fetched if file_path won't open on this machine (#185).
+          // Built now, so each rebuild carries the current media ticket.
+          stream_url: nativeStreamUrl(info.fileId),
         }
+      })
+      let leftOut: number[]
+      try {
+        leftOut = await invoke<number[]>('queue_enqueue', { tracks })
+      } catch (error) {
+        return { error }
       }
-      if (unplayable.size > 0) {
+      if (leftOut.length > 0) {
+        const unplayable = new Set(leftOut)
         playSequence.current = [
           ...playSequence.current.slice(0, startIndex + 1),
           ...playSequence.current.slice(startIndex + 1).filter((e) => !unplayable.has(e.recordingNodeId)),
@@ -803,7 +818,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   //
   // #81 persisted past PR #94: that PR put pause/resume behind `serialized`
   // but never touched this function, which runs the exact same
-  // queue_stop -> queue_enqueue... -> queue_play shape every other
+  // queue_stop -> queue_enqueue -> queue_play shape every other
   // serialized operation does. Every "click a track/album to play it"
   // button in the app (PlayNodeButton, NodeCard's canvas card, the
   // MetadataActions play icon, NowPlayingPanel's quick-play, Playlists) goes
@@ -817,10 +832,14 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   // block without deadlocking (re-entering `serialized` while already
   // running inside it would wait on a promise chain that can't resolve
   // until the very call doing the waiting returns).
+  // `requestedAt` is when the play was asked for, before it waited its turn
+  // behind other queue operations, for queue_play's account of the start.
   const playTracksCore = useCallback(
-    async (list: TrackToPlay[], startIndex: number) => {
+    async (list: TrackToPlay[], startIndex: number, requestedAt = performance.now()) => {
+      const began = performance.now()
       const recordingNodeIds = list.map((t) => t.id)
       const tracks = await resolveTracks(recordingNodeIds)
+      const resolved = performance.now()
       if (tracks.length === 0) return
       cacheTracks(tracks)
 
@@ -832,6 +851,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
       const playable = list.filter((t) => resolvedIds.has(t.id))
       if (playable.length === 0) return
       await titleTracks(playable)
+      const titled = performance.now()
       const sequence: QueueEntry[] = playable.map((t) => ({
         recordingNodeId: t.id,
         title: titleCache.current.get(t.id) ?? '',
@@ -860,12 +880,21 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
 
       finalizeCurrentPlay()
       await invoke('queue_stop')
+      const stopped = performance.now()
       const failure = await enqueueTauri(toPlay, resolvedStartIndex)
       if (failure) {
         await showStartFailure(resolvedStartIndex, failure.error)
         return
       }
-      await invoke('queue_play')
+      const timing: StartTiming = {
+        tracks: toPlay.length,
+        waited_ms: msSince(requestedAt, began),
+        resolve_ms: msSince(began, resolved),
+        titles_ms: msSince(resolved, titled),
+        stop_ms: msSince(titled, stopped),
+        enqueue_ms: msSince(stopped),
+      }
+      await invoke('queue_play', { timing })
       clearStartFailure()
       const startEntry = toPlay[0]
       const startInfo = trackInfo.current.get(startEntry.recordingNodeId)!
@@ -885,7 +914,8 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   const playTracks = useCallback(
     (tracks: TrackToPlay[], startIndex: number, source: QueueSource | null = null) => {
       setQueueSource(source)
-      return serialized(() => playTracksCore(tracks, startIndex))
+      const requestedAt = performance.now()
+      return serialized(() => playTracksCore(tracks, startIndex, requestedAt))
     },
     [playTracksCore, serialized],
   )
@@ -1186,7 +1216,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
   // #81: pause/resume used to run outside `serialized`, the one queue-
   // mutating operation that did — a click here could fire its single
   // queue_pause/queue_play invoke() in the middle of another operation's
-  // queue_stop -> queue_enqueue... -> queue_play rebuild sequence (previous/
+  // queue_stop -> queue_enqueue -> queue_play rebuild sequence (previous/
   // toggleShuffle/reorderQueue/etc.), landing before that rebuild's own
   // trailing queue_play (or queue_pause, when the rebuild has to restore a
   // paused state) and getting silently overwritten by it. That reproduces

@@ -44,7 +44,7 @@ function makeTrack(id: number) {
 beforeEach(() => {
   handlers.clear()
   invokeMock.mockReset()
-  invokeMock.mockImplementation(async (cmd: string) => (cmd === 'queue_status' ? { volume: 1 } : undefined))
+  invokeMock.mockImplementation(async (cmd: string) => (cmd === 'queue_status' ? { volume: 1 } : cmd === 'queue_enqueue' ? [] : undefined))
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -100,7 +100,7 @@ describe('native playback of a file that may not be here (#185)', () => {
       await result.current!.playTracks(titled(1, 2), 0)
     })
 
-    const enqueued = invokeMock.mock.calls.filter(([cmd]) => cmd === 'queue_enqueue').map(([, args]) => args.track)
+    const enqueued = invokeMock.mock.calls.filter(([cmd]) => cmd === 'queue_enqueue').flatMap(([, args]) => args.tracks)
     expect(enqueued).toHaveLength(2)
     expect(enqueued[0]).toMatchObject({ file_path: '/music/Album/1.flac', recording_node_id: 1, replaygain_track_gain: -6.5 })
     const url = new URL(enqueued[0].stream_url)

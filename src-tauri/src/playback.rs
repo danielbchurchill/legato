@@ -4,7 +4,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, TryLockError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::cpal::StreamError;
@@ -754,6 +754,72 @@ struct Session {
   // has no way to know about (see usePlayback.ts's playSequence, which
   // this module never sees past whatever's actually been enqueued).
   full_order: Vec<QueueTrack>,
+  start: StartTimes,
+}
+
+// What a session's own start took (#270), for queue_play to log with the
+// steps usePlayback timed before it.
+#[derive(Debug, Default)]
+struct StartTimes {
+  // Opening the output, saved device lookup included.
+  output: Duration,
+  // Opening and probing each track queue_enqueue opened itself, in order.
+  // The monitor's opens come after the start, so they aren't here.
+  opens: Vec<Duration>,
+  // From the arrival of the queue_enqueue that made the session to the
+  // first track's audio going into the player: sound, from then on.
+  sound: Option<Duration>,
+  // The whole of that queue_enqueue, inside Rust.
+  enqueue: Option<Duration>,
+}
+
+/// How long each step of a start took in usePlayback.ts (#270), as the
+/// webview timed it: the wait behind other queue operations, POST
+/// /queue/resolve, the titles it looked up, queue_stop and queue_enqueue.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StartTiming {
+  tracks: usize,
+  waited_ms: u64,
+  resolve_ms: u64,
+  titles_ms: u64,
+  stop_ms: u64,
+  enqueue_ms: u64,
+}
+
+fn ms(duration: Duration) -> u128 {
+  duration.as_millis()
+}
+
+// The one line a start logs (#270). "Sound" is when the first track's audio
+// went into the player, which is when an output starts playing it; that
+// leaves out only queue_enqueue's trip into Rust. "Playing" is when
+// queue_play was done, which is when the transport says so. What's left of
+// queue_enqueue once Rust's part is taken out is the call's trip there and
+// back, its 500 tracks' JSON included.
+fn describe_start(timing: &StartTiming, start: &StartTimes, play: Duration) -> String {
+  let before_enqueue = u128::from(timing.waited_ms + timing.resolve_ms + timing.titles_ms + timing.stop_ms);
+  let sound = start.sound.map_or_else(|| "no sound".to_string(), |sound| format!("sound after {} ms", before_enqueue + ms(sound)));
+  let playing = before_enqueue + u128::from(timing.enqueue_ms) + ms(play);
+  let opened: Duration = start.opens.iter().sum();
+  let in_rust = start.enqueue.unwrap_or_default();
+  let opens = start.opens.iter().map(|open| format!("{} ms", ms(*open))).collect::<Vec<_>>().join(", ");
+  format!(
+    "[playback] started {} tracks: {sound}, playing after {playing} ms. Waiting for the queue {} ms, resolve {} ms, titles {} ms, \
+     queue_stop {} ms, queue_enqueue {} ms (output {} ms, opening and probing {}, the other {} tracks {} ms, the call there and back {} ms), \
+     queue_play {} ms",
+    timing.tracks,
+    timing.waited_ms,
+    timing.resolve_ms,
+    timing.titles_ms,
+    timing.stop_ms,
+    timing.enqueue_ms,
+    ms(start.output),
+    if opens.is_empty() { "nothing".to_string() } else { opens },
+    timing.tracks.saturating_sub(start.opens.len()),
+    ms(in_rust.saturating_sub(start.output + opened)),
+    u128::from(timing.enqueue_ms).saturating_sub(ms(in_rust)),
+    ms(play),
+  )
 }
 
 // A session that ends abandons its open tracks' readers before its output is
@@ -1123,10 +1189,9 @@ where
     })
 }
 
-fn ensure_session<'a>(
-  app: &AppHandle,
-  state: &'a PlaybackState,
-) -> Result<std::sync::MutexGuard<'a, Option<Session>>, PlaybackError> {
+// `emit` is how the session's monitor tells the frontend what's playing:
+// the app's events, or a test's recorder.
+fn ensure_session<'a>(state: &'a PlaybackState, emit: &Emit) -> Result<MutexGuard<'a, Option<Session>>, PlaybackError> {
   let mut guard = state.session.lock().unwrap();
   if guard.is_none() {
     let device_name = state.device_name.lock().unwrap().clone();
@@ -1134,8 +1199,10 @@ fn ensure_session<'a>(
     let feed = Arc::new(Feed::new(mix));
     // open_stream already fell back to the system default, so a failure
     // here means there is nowhere at all to send audio.
+    let opening = Instant::now();
     let output =
       open_output(&*state.open_output, &device_name, &feed).map_err(|detail| PlaybackError::NoOutputDevice { detail })?;
+    let start = StartTimes { output: opening.elapsed(), ..StartTimes::default() };
     sink.set_volume(*state.volume.lock().unwrap());
     let generation = state.next_generation.fetch_add(1, Ordering::Relaxed);
     *guard = Some(Session {
@@ -1151,8 +1218,9 @@ fn ensure_session<'a>(
       // rebuild re-announces the track that was already playing.
       announce_owed: true,
       full_order: Vec::new(),
+      start,
     });
-    spawn_monitor(state, emit_to(app.clone()), generation);
+    spawn_monitor(state, emit.clone(), generation);
   }
   Ok(guard)
 }
@@ -1183,55 +1251,25 @@ pub fn queue_set_device(state: State<PlaybackState>, name: Option<String>) -> Re
   Ok(())
 }
 
-/// Opens the track now if it's one of the first OPEN_AHEAD, so a first
-/// track that can't play comes back as this call's error for usePlayback's
-/// showStartFailure. Anything later goes to `pending` and returns at once;
-/// the monitor thread opens it when it's next up, and skips it if it won't
+/// Hands a queue's tracks to the player in order, making the session if
+/// there's none. One call for the whole queue (#270): a call per track had a
+/// 500-track shuffle wait on 500 round trips into Rust before queue_play.
+/// The first OPEN_AHEAD tracks are opened now. The rest go to `pending`, and
+/// the monitor thread opens each when it's next up, and skips one that won't
 /// open.
+///
+/// The first track is the one about to play. If it can't open, nothing
+/// started, so nothing after it is enqueued and its error is this call's,
+/// for usePlayback's showStartFailure. A later one that won't open is left
+/// out, and its recording id comes back for usePlayback to drop from up
+/// next.
 ///
 /// `async` so it runs off the main thread: Tauri runs a plain sync command
 /// on the main thread, and an open over NFS that takes a second froze the
-/// whole window for that second, once per track.
+/// whole window for that second.
 #[tauri::command(async)]
-pub fn queue_enqueue(app: AppHandle, state: State<PlaybackState>, track: QueueTrack) -> Result<(), PlaybackError> {
-  let mut guard = ensure_session(&app, &state)?;
-  let session = guard.as_mut().unwrap();
-  let generation = session.generation;
-
-  if session.opening || !session.pending.is_empty() || session.queue.len() >= OPEN_AHEAD {
-    session.full_order.push(track.clone());
-    session.pending.push_back(track);
-    return Ok(());
-  }
-
-  session.opening = true;
-  drop(guard);
-  let opened = open_source(&track);
-  let mut guard = state.session.lock().unwrap();
-  // Stopped or replaced while the file was opening: whoever did that has
-  // moved on from this track, and dropping `opened` cancels its download.
-  let Some(session) = guard.as_mut().filter(|s| s.generation == generation) else {
-    return Ok(());
-  };
-  session.opening = false;
-
-  match opened {
-    Ok(opened) => {
-      session.full_order.push(track.clone());
-      append_opened(session, track, opened);
-      Ok(())
-    }
-    Err(err) => {
-      // A session that never got a playable track would otherwise hold the
-      // output device open, and its monitor thread would announce
-      // track-changed(null) on its first tick, wiping the error usePlayback
-      // is about to show. Drop it, same as queue_stop.
-      if session.queue.is_empty() && session.pending.is_empty() {
-        *guard = None;
-      }
-      Err(err)
-    }
-  }
+pub fn queue_enqueue(app: AppHandle, state: State<PlaybackState>, tracks: Vec<QueueTrack>) -> Result<Vec<i64>, PlaybackError> {
+  state.enqueue(tracks, &emit_to(app))
 }
 
 /// #125's persisted player setting (see RepeatMode's doc comment) — applies
@@ -1247,9 +1285,31 @@ pub fn queue_set_repeat(state: State<PlaybackState>, mode: RepeatMode) -> Result
 
 /// After an output that stopped couldn't be replaced (#426), play opens one
 /// first, and says NoOutputDevice if there's still none.
+///
+/// `timing` comes with the play that starts a new queue (#270): how long
+/// each step before it took, which this logs in one line with what the
+/// session's own start took. The shell installs a logger only in debug
+/// builds, so a release build prints the line on stderr, which is where a
+/// packaged app started from a terminal shows it.
 #[tauri::command]
-pub fn queue_play(state: State<PlaybackState>) -> Result<(), PlaybackError> {
-  state.play()
+pub fn queue_play(state: State<PlaybackState>, timing: Option<StartTiming>) -> Result<(), PlaybackError> {
+  let began = Instant::now();
+  state.play()?;
+  let Some(timing) = timing else { return Ok(()) };
+  let Some(line) = state.session.lock().unwrap().as_ref().map(|session| describe_start(&timing, &session.start, began.elapsed())) else {
+    return Ok(());
+  };
+  if log::log_enabled!(log::Level::Info) {
+    log::info!("{line}");
+  } else {
+    // Not eprintln!, which panics when the write fails, here on the main
+    // thread: stderr piped to a program that has exited (EPIPE, since Rust
+    // ignores SIGPIPE), or a journal socket whose journald restarted. A
+    // diagnostic line must never be what stops playback.
+    use io::Write;
+    let _ = writeln!(io::stderr(), "{line}");
+  }
+  Ok(())
 }
 
 #[tauri::command]
@@ -1302,6 +1362,70 @@ const SEEK_LIMIT: Duration = Duration::from_secs(5);
 
 // The transport commands' bodies, apart from Tauri so tests can drive them.
 impl PlaybackState {
+  // queue_enqueue's body. Each open runs with the session lock released, so
+  // play, pause and the monitor don't wait on a slow mount.
+  fn enqueue(&self, tracks: Vec<QueueTrack>, emit: &Emit) -> Result<Vec<i64>, PlaybackError> {
+    let arrived = Instant::now();
+    // The session these tracks go to, once the first has found or made it.
+    let mut generation = None;
+    let mut left_out = Vec::new();
+    for track in tracks {
+      let first = generation.is_none();
+      let mut guard = if first { ensure_session(self, emit)? } else { self.session.lock().unwrap() };
+      // Stopped or replaced partway through: whoever did that has moved on
+      // from these tracks, and the rest mustn't start a session of their own.
+      let Some(session) = guard.as_mut().filter(|s| !generation.is_some_and(|g| g != s.generation)) else {
+        break;
+      };
+      generation = Some(session.generation);
+
+      if session.opening || !session.pending.is_empty() || session.queue.len() >= OPEN_AHEAD {
+        session.full_order.push(track.clone());
+        session.pending.push_back(track);
+        continue;
+      }
+
+      session.opening = true;
+      drop(guard);
+      let opening = Instant::now();
+      let opened = open_source(&track);
+      let open_took = opening.elapsed();
+      let mut guard = self.session.lock().unwrap();
+      // Dropping `opened` here cancels its download.
+      let Some(session) = guard.as_mut().filter(|s| Some(s.generation) == generation) else {
+        break;
+      };
+      session.opening = false;
+
+      match opened {
+        Ok(opened) => {
+          session.full_order.push(track.clone());
+          append_opened(session, track, opened);
+          session.start.opens.push(open_took);
+          session.start.sound.get_or_insert(arrived.elapsed());
+        }
+        Err(err) if first => {
+          // A session that never got a playable track would otherwise hold
+          // the output device open, and its monitor thread would announce
+          // track-changed(null) on its first tick, wiping the error
+          // usePlayback is about to show. Drop it, same as queue_stop.
+          if session.queue.is_empty() && session.pending.is_empty() {
+            *guard = None;
+          }
+          return Err(err);
+        }
+        Err(err) => {
+          log::warn!("[playback] leaving out a track that won't open: {err:?}");
+          left_out.push(track.recording_node_id);
+        }
+      }
+    }
+    if let Some(session) = self.session.lock().unwrap().as_mut().filter(|s| Some(s.generation) == generation) {
+      session.start.enqueue.get_or_insert(arrived.elapsed());
+    }
+    Ok(left_out)
+  }
+
   fn play(&self) -> Result<(), PlaybackError> {
     let mut guard = self.session.lock().unwrap();
     let Some(session) = guard.as_mut() else { return Ok(()) };
@@ -2118,6 +2242,7 @@ mod tests {
       opening: false,
       announce_owed: false,
       full_order: Vec::new(),
+      start: StartTimes::default(),
     }
   }
 
@@ -2499,6 +2624,108 @@ mod tests {
       serde_json::to_value(PlaybackError::NoOutputDevice { detail: "none".into() }).unwrap(),
       serde_json::json!({ "kind": "no_output_device", "detail": "none" })
     );
+  }
+
+  // #270: the line a start logs adds the webview's steps to the session's
+  // own, so it says when sound began and when the transport said playing.
+  #[test]
+  fn a_start_is_logged_step_by_step() {
+    let timing = StartTiming { tracks: 500, waited_ms: 3, resolve_ms: 40, titles_ms: 0, stop_ms: 2, enqueue_ms: 130 };
+    let start = StartTimes {
+      output: Duration::from_millis(80),
+      opens: vec![Duration::from_millis(30), Duration::from_millis(5)],
+      sound: Some(Duration::from_millis(115)),
+      enqueue: Some(Duration::from_millis(120)),
+    };
+
+    let line = describe_start(&timing, &start, Duration::from_millis(1));
+
+    assert_eq!(
+      line,
+      "[playback] started 500 tracks: sound after 160 ms, playing after 176 ms. Waiting for the queue 3 ms, resolve 40 ms, \
+       titles 0 ms, queue_stop 2 ms, queue_enqueue 130 ms (output 80 ms, opening and probing 30 ms, 5 ms, the other 498 tracks \
+       5 ms, the call there and back 10 ms), queue_play 1 ms"
+    );
+  }
+
+  // A PlaybackState on FakeDevices, and the folder its tracks are in.
+  fn enqueueing(name: &str) -> (Arc<PlaybackState>, std::path::PathBuf) {
+    let devices = Arc::new(FakeDevices::default());
+    let dir = scratch_dir(name);
+    std::fs::write(dir.join("01.wav"), wav_bytes(30)).unwrap();
+    (Arc::new(PlaybackState::with_outputs(devices.opener())), dir)
+  }
+
+  fn numbered_track(id: i64, path: &Path) -> QueueTrack {
+    QueueTrack { recording_node_id: id, ..at_path(path) }
+  }
+
+  fn quiet() -> Emit {
+    Arc::new(|_| {})
+  }
+
+  // #270: a 500-track shuffle used to make 500 queue_enqueue calls before
+  // queue_play. One call hands the whole queue over: the first OPEN_AHEAD
+  // opened and playing, the rest pending in order, and repeat-all's
+  // full_order the queue as it was given.
+  #[test]
+  fn a_whole_queue_is_handed_over_in_one_call() {
+    let (state, dir) = enqueueing("enqueue-all");
+    let path = dir.join("01.wav");
+    let tracks: Vec<QueueTrack> = (1..=500).map(|id| numbered_track(id, &path)).collect();
+
+    let left_out = state.enqueue(tracks, &quiet());
+
+    assert_eq!(left_out, Ok(vec![]));
+    {
+      let guard = state.session.lock().unwrap();
+      let session = guard.as_ref().expect("no session");
+      assert_eq!(ids(&Vec::from(session.queue.clone())), vec![1, 2]);
+      assert_eq!(ids(&Vec::from(session.pending.clone())), (3..=500).collect::<Vec<_>>());
+      assert_eq!(ids(&session.full_order), (1..=500).collect::<Vec<_>>());
+      assert_eq!(session.sink.len(), OPEN_AHEAD);
+      assert_eq!(session.start.opens.len(), OPEN_AHEAD);
+      assert!(session.start.sound.is_some() && session.start.enqueue.is_some());
+    }
+    state.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  // The first track is the one about to play: if it won't open, nothing
+  // after it is enqueued, the call fails with why, and no session is left
+  // holding the output.
+  #[test]
+  fn a_first_track_that_wont_open_fails_the_call_and_enqueues_nothing() {
+    let (state, dir) = enqueueing("enqueue-first-missing");
+    let tracks = vec![numbered_track(1, &dir.join("gone.wav")), numbered_track(2, &dir.join("01.wav")), numbered_track(3, &dir.join("01.wav"))];
+
+    let err = state.enqueue(tracks, &quiet()).unwrap_err();
+
+    assert!(matches!(err, PlaybackError::FileUnreachable { .. }), "{err:?}");
+    assert!(state.session.lock().unwrap().is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  // A later track that won't open is left out and said by id, for up next
+  // to drop, and the next one opens in its place.
+  #[test]
+  fn a_later_track_that_wont_open_is_left_out_and_said() {
+    let (state, dir) = enqueueing("enqueue-later-missing");
+    let path = dir.join("01.wav");
+    let tracks = vec![numbered_track(1, &path), numbered_track(2, &dir.join("gone.wav")), numbered_track(3, &path), numbered_track(4, &path)];
+
+    let left_out = state.enqueue(tracks, &quiet());
+
+    assert_eq!(left_out, Ok(vec![2]));
+    {
+      let guard = state.session.lock().unwrap();
+      let session = guard.as_ref().expect("no session");
+      assert_eq!(ids(&Vec::from(session.queue.clone())), vec![1, 3]);
+      assert_eq!(ids(&Vec::from(session.pending.clone())), vec![4]);
+      assert_eq!(ids(&session.full_order), vec![1, 3, 4]);
+    }
+    state.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 
   #[test]

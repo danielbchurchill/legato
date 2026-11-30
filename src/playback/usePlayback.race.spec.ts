@@ -79,6 +79,8 @@ beforeEach(() => {
     // Resolved on the mount effect's queue_status call — not part of any
     // call sequence under test, so it doesn't need the artificial delay.
     if (cmd === 'queue_status') return Promise.resolve({ volume: 1 })
+    // Every track opened: nothing left out.
+    if (cmd === 'queue_enqueue') return delay(INVOKE_DELAY_MS).then(() => [])
     return delay(INVOKE_DELAY_MS)
   })
 
@@ -126,13 +128,14 @@ function renderPlaybackHook() {
 }
 
 // Reduces an invoke() call log to just what these tests care about —
-// command name, and (for queue_enqueue) which recording node it enqueued —
+// command name, and (for queue_enqueue) which recording nodes it enqueued,
+// one entry each, in order (#270 made it one call for the whole queue) —
 // so the ordering assertions below aren't tangled up with file paths and
 // ReplayGain values that are already covered by reading the source.
 function summarizeCalls(calls: unknown[][]): { cmd: string; recordingNodeId?: number }[] {
-  return calls.map(([cmd, args]) => {
-    const track = (args as { track?: { recording_node_id: number } } | undefined)?.track
-    return track ? { cmd: cmd as string, recordingNodeId: track.recording_node_id } : { cmd: cmd as string }
+  return calls.flatMap(([cmd, args]) => {
+    const tracks = (args as { tracks?: { recording_node_id: number }[] } | undefined)?.tracks
+    return tracks ? tracks.map((t) => ({ cmd: cmd as string, recordingNodeId: t.recording_node_id })) : [{ cmd: cmd as string }]
   })
 }
 
@@ -389,7 +392,7 @@ describe('usePlayback Tauri queue-operation serialization', () => {
     })
     invokeMock.mockClear()
 
-    // Hold previous()'s first queue_enqueue open until the repeat change
+    // Hold previous()'s queue_enqueue open until the repeat change
     // has been issued, so "mid-enqueue" is a fact of the test rather than
     // a timing window it hopes to hit.
     let enqueueStarted!: () => void
@@ -400,7 +403,7 @@ describe('usePlayback Tauri queue-operation serialization', () => {
     invokeMock.mockImplementationOnce((cmd: string) => defaultInvoke(cmd))
     invokeMock.mockImplementationOnce(() => {
       enqueueStarted()
-      return enqueueGate
+      return enqueueGate.then(() => [])
     })
 
     let p1: Promise<void> = Promise.resolve()
