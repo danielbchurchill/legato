@@ -1,28 +1,60 @@
-import { sweepCoverCache } from "../cover/evict.js";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { DATA_DIR } from "../config.js";
+import { describeCoverSweep, sweepCoverCache } from "../cover/evict.js";
 import { openDb } from "../db.js";
+import { openSqlite, type Database } from "../sqlite.js";
 import { sweepStreamCache } from "../stream/evict.js";
-import type { SweepReport } from "./evict.js";
+import { formatBytes, type SweepReport } from "./evict.js";
 
 // One-off entry point: `npm --prefix server run sweep:caches` (report only)
-// or `npm --prefix server run sweep:caches -- --apply` (actually delete).
+// or `npm --prefix server run sweep:caches -- --apply` (actually delete),
+// against LEGATO_DATA_DIR like the server.
 //
 // Dry run by default, matching this project's stated caution around
 // destructive operations elsewhere (tagwrite's mandatory diff before any
 // write): report what would be removed, delete only when explicitly told
-// to. Not wired to run automatically anywhere — a human runs this.
+// to. A dry run opens the database with writes refused (query_only), so it
+// neither migrates nor backs up the database it's pointed at, and it's safe
+// beside a running server or on a copy of a data dir. Not a read-only open:
+// SQLite can't read a WAL database that way without its -shm file, which a
+// copy made with `.backup` doesn't have.
+//
+// The server sweeps the cover cache on its own, shortly after it starts and
+// after each scan (cover/sweepSchedule.ts, #551), by the same rules as this.
+// The stream cache has a size budget instead (stream/budget.ts, #423); its
+// orphans are only removed here. --apply beside a running server can't see
+// that server's covers being written (cover/store.ts's hold), only their
+// rows and files' ages, so stop the server first.
 const apply = process.argv.includes("--apply");
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
+function openForDryRun(): Database {
+  const dbPath = path.join(DATA_DIR, "legato.db");
+  if (!existsSync(dbPath)) {
+    console.error(`no database at ${dbPath}: set LEGATO_DATA_DIR to the data dir to look at`);
+    process.exit(1);
   }
-  return `${value.toFixed(1)} ${units[unit]}`;
+  const db = openSqlite(dbPath);
+  db.exec("PRAGMA query_only = ON");
+  return db;
 }
+
+const db = apply ? openDb() : openForDryRun();
+
+const verb = apply ? "deleted" : "orphan";
+
+console.log(`data dir: ${DATA_DIR}`);
+console.log("\ncovers:");
+const covers = await sweepCoverCache(db, {
+  dryRun: !apply,
+  onRemoved: (file) => console.log(`  ${verb}  ${file.path}  (${formatBytes(file.bytes)})`),
+});
+console.log(
+  `covers: ${covers.liveHashes} live hash(es); ${covers.removed} orphan file(s), ${formatBytes(covers.removedBytes)}, ` +
+    `${apply ? "deleted" : "would be deleted"}; kept ${covers.kept} in use, ${covers.inUse} stored while it ran, ` +
+    `${covers.recent} changed in the last hour and ${covers.other} that aren't covers`,
+);
+if (covers.refused || covers.error) console.log(describeCoverSweep(covers)!.message);
 
 function report(label: string, sweep: SweepReport): void {
   console.log(
@@ -30,13 +62,10 @@ function report(label: string, sweep: SweepReport): void {
       `${formatBytes(sweep.orphanBytes)}`,
   );
   for (const orphan of sweep.orphans) {
-    console.log(`  ${apply ? "deleted" : "orphan"}  ${orphan.path}  (${formatBytes(orphan.bytes)})`);
+    console.log(`  ${verb}  ${orphan.path}  (${formatBytes(orphan.bytes)})`);
   }
 }
 
-const db = openDb();
-
-report("covers", await sweepCoverCache(db, { dryRun: !apply }));
 report("streams", await sweepStreamCache(db, { dryRun: !apply }));
 
 console.log(
