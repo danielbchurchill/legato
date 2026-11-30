@@ -12,7 +12,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MIN_SERVER_SCHEMA_VERSION } from '../config/serverVersion'
 import { HEALTH_TIMEOUT_MS } from '../connect/unreachable'
 import { noteLatestScan, reconnectEpoch, SERVER_ANSWERED_EVENT, SERVER_BACK_EVENT } from '../connect/reconnect'
+import { createRelayRecovery, RENEW_BACKOFF_MS, type RelayRecovery } from '../connect/relayRecovery'
 import { readServerVersion, useServerReady, type ServerStatus } from './useServerReady'
+
+// #540: the relay tests below give the hook a recovery of their own, built
+// by the real createRelayRecovery around a fake renewal. Everything else
+// gets the page's, which does nothing on a page that isn't on the relay.
+const relay = vi.hoisted(() => ({ recover: null as null | ((res: Response) => Promise<RelayRecovery>) }))
+vi.mock('../connect/relayRecovery', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../connect/relayRecovery')>()
+  return { ...actual, recoverRelayTicket: (res: Response) => (relay.recover ?? actual.recoverRelayTicket)(res) }
+})
 
 describe('readServerVersion', () => {
   it('a current server is not out of date', () => {
@@ -663,5 +673,116 @@ describe('useServerReady when the server goes away', () => {
     mode = 'ok'
     await advance(300)
     expect(result.current?.everConnected).toBe(true)
+  })
+})
+
+// Issue #540: through legato.fm's relay, the health check is the first
+// request the relay refuses once the device's twelve-hour ticket has run
+// out, and nothing else renews the ticket before the check has had an
+// answer. An installed app that opened in the morning polled a 401 all day.
+describe('useServerReady through legato.fm, with a relay ticket that ran out', () => {
+  let root: Root | null = null
+  let ticketGood = false
+  let canRenew = true
+  let healthChecks = 0
+  let renewals = 0
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse('2026-11-29T12:00:00Z'))
+    localStorage.clear()
+    ticketGood = false
+    canRenew = true
+    healthChecks = 0
+    renewals = 0
+    relay.recover = createRelayRecovery({
+      relayed: () => true,
+      renew: async () => {
+        renewals++
+        if (canRenew) ticketGood = true
+        return canRenew
+      },
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        healthChecks++
+        if (ticketGood) {
+          const body = { status: 'ok', name: 'raspberrypi', bootId: 'boot-1', schemaVersion: MIN_SERVER_SCHEMA_VERSION }
+          return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        // relay/src/routes/relay.ts's refusal.
+        return new Response(JSON.stringify({ error: 'Sign in to legato.fm first.', reason: 'relay_signed_out' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        })
+      }),
+    )
+  })
+
+  afterEach(() => {
+    act(() => root?.unmount())
+    root = null
+    relay.recover = null
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms)
+    })
+  }
+
+  async function mount() {
+    const result: { current: ServerStatus | null } = { current: null }
+    function Harness() {
+      result.current = useServerReady()
+      return null
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    await act(async () => {
+      root = createRoot(container)
+      root.render(createElement(Harness))
+    })
+    await advance(0)
+    return result
+  }
+
+  it('renews the ticket and opens on the first check', async () => {
+    const result = await mount()
+
+    expect(renewals).toBe(1)
+    expect(healthChecks).toBe(2) // refused, then answered on the new ticket
+    expect(result.current?.ready).toBe(true)
+    expect(result.current?.everConnected).toBe(true)
+    expect(result.current?.name).toBe('raspberrypi')
+    expect(result.current?.outage).toBeNull()
+  })
+
+  it('says legato.fm turned it away when no ticket can be had, asking for one only every so often', async () => {
+    canRenew = false
+    const result = await mount()
+    await advance(3000)
+
+    expect(result.current?.ready).toBe(false)
+    expect(result.current?.everConnected).toBe(false)
+    expect(result.current?.outage?.failure).toEqual({ kind: 'relay-refused' })
+
+    // Polling goes on as for any outage, but legato.fm is asked for a ticket
+    // once per RENEW_BACKOFF_MS, not on every check.
+    const checksBefore = healthChecks
+    await advance(RENEW_BACKOFF_MS)
+    expect(healthChecks - checksBefore).toBeGreaterThan(20)
+    expect(renewals).toBe(2)
+
+    // Signed in again (here: a renewal that works from now on), and the
+    // next renewal opens the app without a reload.
+    canRenew = true
+    await advance(RENEW_BACKOFF_MS)
+    expect(renewals).toBe(3)
+    expect(result.current?.ready).toBe(true)
+    expect(result.current?.outage).toBeNull()
   })
 })

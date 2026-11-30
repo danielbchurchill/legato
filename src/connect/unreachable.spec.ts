@@ -60,6 +60,14 @@ describe('outageFailure', () => {
     expect(outageFailure(proxy, refused)).toEqual(proxy)
     expect(outageFailure(proxy, silence)).toEqual(silence)
   })
+
+  // #540: true until someone signs in to legato.fm again, whatever else
+  // fails meanwhile.
+  it('keeps legato.fm turning this device away over every other failure', () => {
+    const relayRefused = { kind: 'relay-refused' } as const
+    expect(outageFailure(silence, relayRefused)).toEqual(relayRefused)
+    for (const latest of [refused, silence, proxy]) expect(outageFailure(relayRefused, latest)).toEqual(relayRefused)
+  })
 })
 
 describe('inferReason', () => {
@@ -89,6 +97,17 @@ describe('inferReason', () => {
     expect(inferReason(facts({ networkChangedAt: NOW - MINUTE }), NOW)).toBe('network-changed')
     expect(inferReason(facts({ networkChangedAt: NOW - MINUTE, failure: { kind: 'refused' } }), NOW)).toBe('network-changed')
     expect(inferReason(facts({ path: 'custom', networkChangedAt: NOW - MINUTE }), NOW)).toBe('network-changed')
+  })
+
+  // #540: a 401 from legato.fm's relay once no ticket could be had. It used
+  // to read as a bad status, so "up, but Legato isn't answering".
+  it('says legato.fm turned this device away, which no change of network explains', () => {
+    const relayRefused = { kind: 'relay-refused' } as const
+    expect(inferReason(facts({ path: 'relay', failure: relayRefused }), NOW)).toBe('relay-signed-out')
+    expect(inferReason(facts({ path: 'relay', failure: relayRefused, lastSeenAt: null }), NOW)).toBe('relay-signed-out')
+    expect(inferReason(facts({ path: 'relay', failure: relayRefused, networkChangedAt: NOW - MINUTE }), NOW)).toBe('relay-signed-out')
+    // Offline now, though: nothing reaches legato.fm until that's fixed.
+    expect(inferReason(facts({ path: 'relay', failure: relayRefused, deviceOnline: false }), NOW)).toBe('device-offline')
   })
 
   it("doesn't blame a network change the server answered after", () => {
@@ -125,7 +144,15 @@ describe('describeOutage', () => {
   })
 
   it('gives every reason on every path a sentence of its own', () => {
-    const reasons: UnreachableReason[] = ['device-offline', 'network-changed', 'stopped', 'not-responding', 'asleep', 'offline']
+    const reasons: UnreachableReason[] = [
+      'device-offline',
+      'network-changed',
+      'relay-signed-out',
+      'stopped',
+      'not-responding',
+      'asleep',
+      'offline',
+    ]
     const paths: ServerPath[] = ['embedded', 'this-device', 'home', 'relay', 'custom']
     for (const reason of reasons) {
       for (const path of paths) {
@@ -145,6 +172,16 @@ describe('describeOutage', () => {
     expect(describeOutage('offline', { ...ctx, lastSeenAt: null }).why).toBe(
       "musicbox hasn't answered this device yet. Check that it's switched on and on this network.",
     )
+  })
+
+  it('says legato.fm turned this device away, and where to sign in again, never that the server stopped', () => {
+    const copy = describeOutage('relay-signed-out', { ...ctx, path: 'relay', name: 'raspberrypi' })
+    expect(copy.title).toBe("Can't reach raspberrypi")
+    expect(copy.why).toContain('legato.fm turned this device away')
+    expect(copy.why).toContain("raspberrypi isn't linked to your account")
+    expect(copy.why).not.toContain("isn't answering")
+    expect(copy.hint).toContain('connect to a different server')
+    expect(copy.hint).toContain('home network')
   })
 
   it("points a sleeping server's owner at keep-awake", () => {
