@@ -28,9 +28,12 @@ if (!binaryPath) {
 
 // A native build answers in about a second, so this only decides how long
 // a broken one takes to fail. The Intel Mac app's server, checked under
-// Rosetta on an Apple Silicon runner, took 15 to 21 seconds to answer once
-// it was signed (#129): Rosetta translates every newly signed binary afresh.
-const BOOT_TIMEOUT_MS = 60_000;
+// Rosetta on an Apple Silicon runner, is the slow one: Rosetta translates
+// every newly signed binary afresh. It took 15 to 21 seconds once it was
+// signed (#129), 33 on main and 55 in v0.5.0's release, and went past the
+// 60 this allowed in v0.5.1's, which failed a release over a server that
+// was fine. Three minutes is three times the slowest start that passed.
+const BOOT_TIMEOUT_MS = 180_000;
 const POLL_INTERVAL_MS = 200;
 
 async function waitForHealth(port: number, deadline: number): Promise<void> {

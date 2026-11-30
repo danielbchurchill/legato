@@ -145,6 +145,11 @@ jobs:
       # stalls rather than refusing would otherwise wait out the job.
       - name: fetch ffmpeg + fpcalc for all five targets
         timeout-minutes: 10
+        # The script asks api.github.com for chromaprint's latest release.
+        # Unsigned, that shares 60 requests an hour with the runner's whole
+        # address and has answered 403 (scripts/release-fetch.mjs).
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/fetch-release-media-binaries.mjs
 
       - name: package per-target archives + SHA256SUMS

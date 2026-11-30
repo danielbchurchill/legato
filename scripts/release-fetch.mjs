@@ -19,6 +19,12 @@
 //     and v0.4.0's release (run 42655142420) each gave up after four
 //     ETIMEDOUTs over two minutes. So its zips now come from a copy of our
 //     own first, with osxexperts.net after it (downloadFromFirst, #513).
+//   * api.github.com answered HTTP 403 to the question of chromaprint's
+//     latest release: a pull request's build and then v0.5.1's release run,
+//     both on 2026-11-30. Unsigned requests share a limit of 60 an hour per
+//     address, and a runner's address is shared. So a request to
+//     api.github.com carries the workflow's token when there is one
+//     (githubApiHeaders), which has a limit of its own.
 // No checksum, archive or API answer starts with "<", and no source labels
 // one text/html (checked against all four on 2026-11-08), so either means a
 // web page. A 429, a 5xx, a web page or a request that got no answer is
@@ -64,13 +70,23 @@ function webPageError(url, tries) {
   );
 }
 
+// The headers for a request to GitHub's API: the workflow's token when the
+// step was given one (GITHUB_TOKEN), and nothing for any other host. The
+// token is for api.github.com alone. An archive's own host, or the address a
+// release asset redirects to, never sees it.
+export function githubApiHeaders(url, env = process.env) {
+  const token = env.GITHUB_TOKEN?.trim();
+  if (!token || new URL(url).host !== "api.github.com") return {};
+  return { authorization: `Bearer ${token}`, "x-github-api-version": "2022-11-28" };
+}
+
 // `read` takes an answer that came back 2xx and returns what it holds, or
 // WEB_PAGE to have it asked for again.
 async function fetchWithRetry(url, retryDelaysMs, read) {
   for (let attempt = 0; ; attempt++) {
     let res;
     try {
-      res = await fetch(url);
+      res = await fetch(url, { headers: githubApiHeaders(url) });
     } catch (err) {
       if (attempt >= retryDelaysMs.length) throw err;
       const cause = err.cause?.code ?? err.cause?.message ?? err.message;
