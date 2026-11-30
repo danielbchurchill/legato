@@ -27,7 +27,7 @@
   <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/images/search-dark-1440.webp" /><img src="site/public/images/search-light-1440.webp" alt="Search open over the library with a partial query: Bob Dylan as the top result, then a matching album and tracks." width="49%" /></picture>
 </p>
 
-**Library health.** It flags missing and conflicting tags, and fixes them in place. Tag write-back is FLAC only for now.
+**Library health.** It flags missing and conflicting tags, and fixes them in place. Tag write-back covers FLAC, MP3 and M4A files.
 
 <p>
   <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/images/health-checklist-dark-1440.webp" /><img src="site/public/images/health-checklist-light-1440.webp" alt="The Library health panel: the last scan, library totals, what needs attention, metadata gaps and match quality." width="49%" /></picture>
@@ -64,7 +64,7 @@ To install the web app on a phone, the server needs an https address in front of
 
 ## Privacy
 
-Your music, its metadata, your playlists and your play history stay on your own hardware. To fill in details, your server looks things up directly in MusicBrainz, the Cover Art Archive, LRCLIB, Deezer and Wikipedia/Wikidata. It also checks GitHub once a day for a new release; you can turn that off. The desktop app also checks GitHub daily for a new version of itself, which has no switch yet. Nothing about your library is sent to us. The full details are at [legato.fm/privacy](https://legato.fm/privacy).
+Your music, its metadata, your playlists and your play history stay on your own hardware. To fill in details, your server looks things up directly in MusicBrainz, the Cover Art Archive, LRCLIB, Deezer and Wikipedia/Wikidata. It also checks GitHub once a day for a new release; you can turn that off. The desktop app checks GitHub for a new version of itself when it starts, and then once a day; a switch in its Settings turns that off. Nothing about your library is sent to us. The full details are at [legato.fm/privacy](https://legato.fm/privacy).
 
 ## Building from source
 
