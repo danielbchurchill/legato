@@ -107,6 +107,21 @@ function isTypingTarget(el: Element | null): boolean {
   return (el as HTMLElement).isContentEditable
 }
 
+// Whether the server has a music folder: true or false from a list, null
+// from anything else. A 401 or a 500 answers with an error object, and
+// taking that for "no folders" would put "Add your music" over a real
+// library.
+async function readHasLibrary(): Promise<boolean | null> {
+  const roots: unknown = await fetch(`${API_BASE}/library-roots`)
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null)
+  return Array.isArray(roots) ? roots.length > 0 : null
+}
+
+// Every way a scan reports itself. Adding a folder starts one, so any of
+// these says there's a folder now, whatever became of its scan.
+const SCAN_EVENTS = ['scan:progress', 'scan:done', 'scan:error', 'scan:paused', 'scan:canceled']
+
 // The shell is the front door, first run included: with no music folder
 // yet, its stage asks for one.
 function MainApp() {
@@ -124,23 +139,17 @@ function MainApp() {
     let cancelled = false
     let retry: ReturnType<typeof setTimeout> | undefined
     const load = () => {
-      void fetch(`${API_BASE}/library-roots`)
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null)
-        .then((roots: unknown) => {
-          if (cancelled) return
-          // Only a list says whether there's a library. A 401 or a 500
-          // answers with an error object, and taking that for "no folders"
-          // would put "Add your music" over a real library.
-          if (Array.isArray(roots)) {
-            known.current = true
-            setHasLibrary(roots.length > 0)
-          } else if (!known.current) {
-            // Nothing to show until it's known: ask again, rather than leave
-            // "loading library…" up for good.
-            retry = setTimeout(load, LIBRARY_ROOTS_RETRY_MS)
-          }
-        })
+      void readHasLibrary().then((has) => {
+        if (cancelled) return
+        if (has !== null) {
+          known.current = true
+          setHasLibrary(has)
+        } else if (!known.current) {
+          // Nothing to show until it's known: ask again, rather than leave
+          // "loading library…" up for good.
+          retry = setTimeout(load, LIBRARY_ROOTS_RETRY_MS)
+        }
+      })
     }
     load()
     return () => {
@@ -148,6 +157,24 @@ function MainApp() {
       clearTimeout(retry)
     }
   }, [reconnects])
+
+  // #528: the stage's own "Add your music" button was the only thing that
+  // told this there's a library now. A first folder added from Settings,
+  // which sits open beside that button, or from another device, said
+  // nothing here. The graph still arrived, so search found the tracks and
+  // they played, while the stage went on asking for music until a restart.
+  // So while there's no library, a scan event means ask again. With one,
+  // this listens for nothing and holds no socket.
+  const asking = useRef(false)
+  useWsEvent(hasLibrary === false ? SCAN_EVENTS : [], () => {
+    // Progress comes many times a second; one answer is enough.
+    if (asking.current) return
+    asking.current = true
+    void readHasLibrary().then((has) => {
+      asking.current = false
+      if (has) setHasLibrary(true)
+    })
+  })
 
   if (hasLibrary === null) return <Centered>loading library…</Centered>
 

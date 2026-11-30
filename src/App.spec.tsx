@@ -282,6 +282,58 @@ describe('App across an outage', () => {
     }
   })
 
+  // #528: the stage's own "Add your music" button was the only thing that
+  // told App there was a library. A first folder added from Settings, or
+  // from another device, left the stage asking for music over a library
+  // whose graph had already arrived, until the app was restarted.
+  it('leaves first run when a scan reports a folder that was added somewhere else', async () => {
+    type Listener = ((message: { data: string }) => void) | null
+    const sockets: Array<{ onmessage: Listener }> = []
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        static CLOSED = 3
+        readyState = 1
+        onmessage: Listener = null
+        constructor() {
+          sockets.push(this)
+        }
+        // A closed socket delivers nothing more.
+        close() {
+          this.onmessage = null
+        }
+      },
+    )
+    const serverSays = async (event: string) => {
+      await act(async () => {
+        for (const socket of sockets) socket.onmessage?.({ data: JSON.stringify({ event, payload: { libraryRootId: 1 } }) })
+      })
+      await settle()
+    }
+    const rootsRequests = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/library-roots')).length
+
+    libraryRoots = { status: 200, body: [] }
+    await mount()
+    expect(container.textContent).toContain('Add your music')
+
+    // A scan event with still no folder on the server changes nothing.
+    await serverSays('scan:done')
+    expect(container.textContent).toContain('Add your music')
+
+    // Settings adds the folder. The stage's button isn't what did it, so
+    // the scan's own events are all this hears of it.
+    libraryRoots = { status: 200, body: [{ id: 1, path: '/music' }] }
+    graphNodes = [{ id: 1, type: 'recording', title: 'Harbour Lights' }]
+    await serverSays('scan:progress')
+    expect(container.textContent).not.toContain('Add your music')
+
+    // With a library, scan events are no longer a reason to ask.
+    const asked = rootsRequests()
+    await serverSays('scan:progress')
+    await serverSays('scan:done')
+    expect(rootsRequests()).toBe(asked)
+  })
+
   const press = (init: KeyboardEventInit) =>
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
