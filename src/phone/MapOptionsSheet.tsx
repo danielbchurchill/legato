@@ -9,7 +9,7 @@ import { TouchLayoutContext } from '../ui/touchLayout'
 import type { MapPresetId } from '../canvas/mapPresets'
 import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
-import { MAP_LAYOUTS, MAP_SLIDERS, MAP_SWITCHES, mapOptionDefaults } from '../panels/mapOptionSettings'
+import { MAP_LAYOUTS, MAP_LINES, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOptionDefaults } from '../panels/mapOptionSettings'
 import { SHOW, isOn } from '../panels/mapShow'
 
 /* The map options on the phone (#467): everything the desktop's popover
@@ -97,6 +97,22 @@ export function MapOptionsBody({ settings, updateSettings, mapPresets }: MapOpti
               </div>
             ))}
           </div>
+        </Group>
+
+        {/* The key to the line colours, as the desktop's popover has it. */}
+        <Group label="a track's lines lead to its">
+          <ul className="grid grid-cols-2 gap-x-[12px] gap-y-[10px]">
+            {MAP_LINES.map((line) => (
+              <li key={line.label} className="flex items-center gap-[10px] text-[15px] leading-[20px] text-[var(--color-ink-2)]">
+                <span
+                  aria-hidden="true"
+                  className="h-[3px] w-[16px] shrink-0 rounded-full"
+                  style={{ background: mapLineColour(settings, line) }}
+                />
+                {line.label}
+              </li>
+            ))}
+          </ul>
         </Group>
 
         <Group label="forces and sizes">

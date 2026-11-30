@@ -35,8 +35,10 @@ describe('MapControls', () => {
     expect(chip('artists').getAttribute('aria-pressed')).toBe('true')
     expect(chip('albums').getAttribute('aria-pressed')).toBe('true')
     expect(chip('tracks').getAttribute('aria-pressed')).toBe('true')
-    // Producers and engineers are opt-in on the desktop too (#24).
-    expect(chip('credits').getAttribute('aria-pressed')).toBe('false')
+    // Producers and engineers are on the map until switched off, as on
+    // the desktop.
+    expect(chip('credits').getAttribute('aria-pressed')).toBe('true')
+    expect(render({ showCreditNodes: 'false' }).chip('credits').getAttribute('aria-pressed')).toBe('false')
   })
 
   it('toggles the same settings the map options do', () => {

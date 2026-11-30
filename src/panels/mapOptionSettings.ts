@@ -9,7 +9,7 @@ import {
 import { nodeSizeScale, nodeSizeSettings } from '../canvas/nodeTypes'
 import { EDGE_WIDTH_SCALE_DEFAULT, EDGE_WIDTH_SCALE_KEY, resolveEdgeWidthScale } from '../canvas/edgeWidth'
 import { EDGE_COLOR_SETTING_PREFIX } from '../canvas/edgeTypes'
-import { SHOW } from './mapShow'
+import { SHOW, isOn } from './mapShow'
 
 /* What the map options hold, apart from how they're drawn: the desktop's
  * popover (MapOptions.tsx) and the phone's sheet (phone/MapOptionsSheet.tsx)
@@ -27,9 +27,48 @@ export const MAP_SWITCHES = [
   // #467: producer and engineer nodes with their names off. On by default,
   // as their labels always were.
   { key: 'showCreditLabels', label: 'Producer labels', defaultOn: true },
-  { key: 'colourEdgesByType', label: 'Colour edges by type', defaultOn: false },
+  // On by default: without it every line is the same faint grey until
+  // something is selected, and a first map doesn't show what joins what.
+  { key: 'colourEdgesByType', label: 'Colour edges by type', defaultOn: true },
   { key: 'nodePositionsLocked', label: 'Lock layout', defaultOn: false },
 ] as const
+
+export type MapSwitchKey = (typeof MAP_SWITCHES)[number]['key']
+
+/** A map switch's saved value, or its default before it's ever been set. */
+export function mapSwitchOn(settings: Settings, key: MapSwitchKey): boolean {
+  return isOn(settings, key, MAP_SWITCHES.find((item) => item.key === key)!.defaultOn)
+}
+
+/* What each line colour on the map means, for the key in the map options.
+ * Nothing else says: the colours are on the map from the first visit, and
+ * a selected cluster's lines take them even with the switch off.
+ *
+ * One row per colour the map draws, not per link type. A band member's
+ * line borrows a guest's green, and mixers and session players have no
+ * colour of their own yet, so both draw in the fallback (Canvas.tsx's
+ * FOCUS_EDGE_TOKEN and edgeHue). Links to labels and years aren't here:
+ * the map has no dot for either, so it never draws them.
+ *
+ * `token` is the CSS colour, so the key follows the theme. `type` is the
+ * link whose saved colour, from the old map settings' picker, wins over it,
+ * as it does on the map. */
+export const MAP_LINES = [
+  { type: 'performed_by', label: 'artist', token: '--color-edge-performed-by' },
+  { type: 'appears_on', label: 'album', token: '--color-edge-appears-on' },
+  { type: 'featured_artist', label: 'guest or bandmate', token: '--color-edge-featured-artist' },
+  { type: 'produced_by', label: 'producer', token: '--color-edge-produced-by' },
+  { type: 'engineered_by', label: 'engineer', token: '--color-edge-engineered-by' },
+  // The map draws these in its faint fallback, which a swatch this small
+  // couldn't show. The key's grey says "no colour of its own".
+  { type: null, label: 'mixer or player', token: '--color-ink-3' },
+] as const
+
+/** The colour of one row of the key: the library's own, if it has one. */
+export function mapLineColour(settings: Settings, line: (typeof MAP_LINES)[number]): string {
+  const saved = line.type === null ? undefined : settings[`${EDGE_COLOR_SETTING_PREFIX}${line.type}`]
+  return saved ?? `var(${line.token})`
+}
 
 export type MapSlider = {
   key: string

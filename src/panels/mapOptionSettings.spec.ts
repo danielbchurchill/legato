@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { BALANCED_FORCE_SETTINGS, MAP_PRESETS, matchPreset, forceSettingsFromSettings } from '../canvas/mapPresets'
 import { NODE_TYPES, nodeSizeSettingKey, resolveNodeSizeMultipliers } from '../canvas/nodeTypes'
 import { resolveEdgeWidthScale } from '../canvas/edgeWidth'
-import { MAP_SLIDERS, MAP_SWITCHES, isSharedMapSetting, mapOptionDefaults } from './mapOptionSettings'
-import { isOn } from './mapShow'
+import { MAP_LINES, MAP_SLIDERS, MAP_SWITCHES, isSharedMapSetting, mapLineColour, mapOptionDefaults, mapSwitchOn } from './mapOptionSettings'
+import { edgeTypes } from '../canvas/edgeTypes'
+import { isOn, mapDraws } from './mapShow'
 
 const slider = (label: string) => MAP_SLIDERS.find((s) => s.label === label)!
 
@@ -71,10 +72,35 @@ describe('the map options (#467)', () => {
     expect(matchPreset(forceSettingsFromSettings(restored))).toBe('balanced')
     expect(restored).toMatchObject({
       showArtists: 'true',
-      showCreditNodes: 'false',
+      showCreditNodes: 'true',
       showArtistLabels: 'true',
+      colourEdgesByType: 'true',
       nodePositionsLocked: 'false',
     })
+  })
+
+  // A first map shows what joins its artists, in colour, without anyone
+  // having to find the options: producers drawn, and lines coloured by kind.
+  it('draws producers and colours the lines until someone turns either off', () => {
+    expect(mapDraws({}, 'credit')).toBe(true)
+    expect(mapSwitchOn({}, 'colourEdgesByType')).toBe(true)
+    expect(mapDraws({ showCreditNodes: 'false' }, 'credit')).toBe(false)
+    expect(mapSwitchOn({ colourEdgesByType: 'false' }, 'colourEdgesByType')).toBe(false)
+    expect(mapSwitchOn({}, 'nodePositionsLocked')).toBe(false)
+  })
+
+  it('keys every line colour the map draws, and follows a colour the library saved', () => {
+    expect(MAP_LINES.map((line) => line.label)).toEqual(['artist', 'album', 'guest or bandmate', 'producer', 'engineer', 'mixer or player'])
+    const producer = MAP_LINES.find((line) => line.type === 'produced_by')!
+    expect(mapLineColour({}, producer)).toBe('var(--color-edge-produced-by)')
+    expect(mapLineColour({ 'edgeColor:produced_by': '#7766ea' }, producer)).toBe('#7766ea')
+    // Every curated colour the map can draw has a row: the links to labels
+    // and years aside, which it never draws.
+    const keyed = new Set<string>(MAP_LINES.flatMap((line) => (line.type ? [line.type] : [])))
+    for (const { type } of edgeTypes()) {
+      if (type === 'released_in' || type === 'released_on') continue
+      expect(keyed.has(type), type).toBe(true)
+    }
   })
 
   it("shares the map's settings live, and nothing else", () => {

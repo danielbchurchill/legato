@@ -84,6 +84,10 @@ afterEach(() => {
 
 /** The panel, with the nodes in `onMap` on the map, or `nodes` and
  * `edges` as the map's graph, and the map options in `settings`. */
+// The map draws producers unless they're switched off (mapShow.ts), so a case
+// about a hidden one says so.
+const producersHidden = { showCreditNodes: 'false' }
+
 async function render(
   options: {
     onMap?: number[]
@@ -266,7 +270,7 @@ describe('InsightsPanel', () => {
     it('leaves the steps through a hidden producer and a label unlit, and says which', async () => {
       answer = ready({ pathSuggestion: { from: harbour, to: towers } })
       path = throughBoth
-      const { container, onShowOnMap } = await render(map)
+      const { container, onShowOnMap } = await render({ ...map, settings: producersHidden })
       expect(card(container).textContent).toContain(
         "The map doesn't draw Mara Quinn, producer, or Iron Coast Records, label, so those parts of the way aren't lit.",
       )
@@ -304,7 +308,7 @@ describe('InsightsPanel', () => {
     it('names a hidden producer on the phone too, as a pill', async () => {
       answer = ready({ pathSuggestion: { from: harbour, to: velvet } })
       path = { nodes: [harbour, quinn, velvet], links: throughBoth.links.slice(0, 2), focus: [71, 75, 78, 11, 12] }
-      const { container } = await render({ ...map, phone: true })
+      const { container } = await render({ ...map, settings: producersHidden, phone: true })
       expect(card(container).textContent).toContain("The map doesn't draw Mara Quinn, producer, so that part of the way isn't lit.")
       const names = [...card(container).querySelectorAll('p button')].filter((b) => b.textContent === 'Mara Quinn')
       expect(names).toHaveLength(1)
@@ -372,7 +376,7 @@ describe('InsightsPanel', () => {
 
     it('lights a bridge through a hidden producer as its artists, with no track hanging off either', async () => {
       answer = rows
-      const { container, onShowOnMap } = await render(map)
+      const { container, onShowOnMap } = await render({ ...map, settings: producersHidden })
       showRow(container, 'Bridges', 'Mara Quinn links')
       expect(onShowOnMap).toHaveBeenLastCalledWith([71, 78])
       showRow(container, 'Bridges', 'Ana Ruiz links')
@@ -392,7 +396,7 @@ describe('InsightsPanel', () => {
 
     it('lights shared producers by the same rule', async () => {
       answer = rows
-      const hidden = await render(map)
+      const hidden = await render({ ...map, settings: producersHidden })
       showRow(hidden.container, 'Shared producers', 'share Mara Quinn')
       expect(hidden.onShowOnMap).toHaveBeenLastCalledWith([71, 78])
       const shown = await render({ ...map, settings: producersShown })
@@ -461,7 +465,7 @@ describe('InsightsPanel', () => {
     it('names an arranger the map hides as hidden, not as a missing line', async () => {
       answer = ready({ pathSuggestion: { from: statics, to: towers } })
       path = throughArranger
-      const { container, onShowOnMap } = await render(map)
+      const { container, onShowOnMap } = await render({ ...map, settings: producersHidden })
       const text = card(container).textContent
       expect(text).toContain("The map doesn't draw Ana Ruiz, arranger, producer, so that part of the way isn't lit.")
       expect(text).not.toContain('a line to')
