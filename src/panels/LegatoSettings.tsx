@@ -578,6 +578,16 @@ export function LegatoSettings({
           </p>
         )}
         {error && <p className="text-small text-[var(--color-bad)]">{error}</p>}
+        {/* With the folders, not under "map & motion" where it was: it's what
+         * fills the library in, and switching it off is a choice about the
+         * library. */}
+        <SettingsRow label="Look up metadata online">
+          <Switch
+            checked={enrichmentEnabled}
+            onChange={(v) => void updateSettings({ enrichmentEnabled: v ? 'true' : 'false' })}
+            accessibilityLabel="Look up MusicBrainz metadata and cover art automatically"
+          />
+        </SettingsRow>
         {/* Was an inline sentence swapped into the folder's own row; an
          * AlertDialog since the gpui-kit port — removing a watched folder is
          * the kind of question gpui-kit asks in one. The sentence is
@@ -653,13 +663,6 @@ export function LegatoSettings({
             checked={reducedMotionForced}
             onChange={(v) => void updateSettings({ reducedMotionForced: v ? 'true' : 'false' })}
             accessibilityLabel="Reduce motion, whatever the system setting"
-          />
-        </SettingsRow>
-        <SettingsRow label="Look up metadata online">
-          <Switch
-            checked={enrichmentEnabled}
-            onChange={(v) => void updateSettings({ enrichmentEnabled: v ? 'true' : 'false' })}
-            accessibilityLabel="Look up MusicBrainz metadata and cover art automatically"
           />
         </SettingsRow>
         <div className="pt-[2px]">
