@@ -1,13 +1,13 @@
 {
-  "version": "0.5.2",
+  "version": "0.5.3",
   "published": "2026-11-30",
   "bytes": {
-    "mac-arm64": 74526227,
-    "mac-x64": 82486704,
-    "windows-x64": 79350023,
-    "linux-x64-appimage": 167004664,
-    "linux-x64-deb": 96421992,
-    "linux-arm64-appimage": 159939080,
-    "linux-arm64-deb": 92601918
+    "mac-arm64": 74560535,
+    "mac-x64": 82517800,
+    "windows-x64": 79352410,
+    "linux-x64-appimage": 167062008,
+    "linux-x64-deb": 96450186,
+    "linux-arm64-appimage": 159955464,
+    "linux-arm64-deb": 92628962
   }
 }
