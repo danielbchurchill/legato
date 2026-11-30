@@ -1374,7 +1374,7 @@ impl PlaybackState {
       let mut guard = if first { ensure_session(self, emit)? } else { self.session.lock().unwrap() };
       // Stopped or replaced partway through: whoever did that has moved on
       // from these tracks, and the rest mustn't start a session of their own.
-      let Some(session) = guard.as_mut().filter(|s| generation.is_none_or(|g| g == s.generation)) else {
+      let Some(session) = guard.as_mut().filter(|s| !generation.is_some_and(|g| g != s.generation)) else {
         break;
       };
       generation = Some(session.generation);
