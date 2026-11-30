@@ -2,7 +2,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { lookupsLine, useLookups, type Lookups } from './healthData'
+import { GAP_FIELDS, gapRow, lookupsLine, useLookups, type Lookups } from './healthData'
 
 /* Library health's status card said "Up to date" for the hours a new
  * library's lookups took. It reads the count now, and keeps reading it for
@@ -81,5 +81,22 @@ describe('the lookup count', () => {
   it('says how many are left, and one as one', () => {
     expect(lookupsLine(4449)).toBe('4,449 lookups to go. Credits, covers and band members fill in as they finish.')
     expect(lookupsLine(1)).toContain('1 lookup to go')
+  })
+})
+
+describe("Library health's gap rows", () => {
+  const counts = { unmatched: 202, label: 745, release_date: 36, release_type: 1074, bpm: 0 }
+  const gap = (field: string) => GAP_FIELDS.find((g) => g.field === field)!
+
+  it("counts an album's own facts by album, and says albums", () => {
+    const withAlbums = { ...counts, albums: { label: 58, release_date: 4, release_type: 80 } }
+    expect(gapRow(gap('label'), withAlbums)).toEqual({ label: 'Albums missing a label', count: 58 })
+    expect(gapRow(gap('release_type'), withAlbums)).toEqual({ label: 'Albums missing a release type', count: 80 })
+    // A match is a track's own.
+    expect(gapRow(gap('unmatched'), withAlbums)).toEqual({ label: 'Unmatched tracks', count: 202 })
+  })
+
+  it('keeps the rows it had on a server too old to count albums', () => {
+    expect(gapRow(gap('label'), counts)).toEqual({ label: 'Missing label', count: 745 })
   })
 })

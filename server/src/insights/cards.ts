@@ -37,6 +37,38 @@ const DESK_KINDS: ReadonlySet<LinkKind> = new Set(["producer", "engineer", "mixe
  *  Bridges. */
 const MAX_PAIRS_FANOUT = 200;
 
+/** Whether an artist is this person's own act: "George Martin and His
+ *  Orchestra" for George Martin, "The Jimi Hendrix Experience" for Jimi
+ *  Hendrix. Someone doesn't link an artist to themselves, and a real
+ *  library's Bridges led with exactly that. The person's whole name has to
+ *  appear in the artist's as words of its own, so "Dan" isn't the Dan in
+ *  "Steely Dan" unless that's all of his name, and a one-word name of three
+ *  letters or fewer never counts. */
+export function ownAct(person: string, artist: string): boolean {
+  const words = (s: string) =>
+    s
+      .normalize("NFKD")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  const p = words(person);
+  const a = words(artist);
+  if (p.length < 4 || p === a) return false;
+  return ` ${a} `.includes(` ${p} `);
+}
+
+/** A group you own nothing by, with more listed members than this, is a
+ *  cast rather than a band, and doesn't make a family. MusicBrainz lists a
+ *  charity single's line-up as a group ("We Are Family Collective", 134
+ *  people; "Various Artists for Children's Promise", 48), and an all-star
+ *  touring band or a session orchestra the same way. Each has a member or
+ *  two of yours, and between them they joined ten unrelated artists of a
+ *  31-artist library into its largest "family". A band of yours joins its
+ *  members whatever its size: Blood, Sweat & Tears lists 125. The cost is a
+ *  real band this large that you own nothing by, with two of your artists
+ *  in it; the Traveling Wilburys are five. */
+export const MAX_OUTSIDE_BAND = 15;
+
 const capped = (ids: Iterable<number | null>): number[] =>
   [...new Set([...ids].filter((id): id is number => id != null))].slice(0, FOCUS_CAP);
 
@@ -66,8 +98,10 @@ export function bridges(model: Model): BridgeRow[] {
     for (const [via, links] of model.byVia) {
       const tied = new Map<number, { weight: number; witness: number | null }>();
       const roles = new Set<LinkKind>();
+      const person = ref(model, via)!.title;
       for (const l of links) {
         if (!BRIDGE_KINDS.has(l.kind) || l.artist === via) continue;
+        if (ownAct(person, model.artists.get(l.artist)!.title)) continue;
         roles.add(l.kind);
         const had = tied.get(l.artist);
         if (had) had.weight += l.weight;
@@ -102,8 +136,10 @@ export function sharedPeople(model: Model): SharedPeopleRow[] {
     const pairs = new Map<string, Pair>();
     for (const [via, links] of model.byVia) {
       const desk = new Map<number, { kinds: Set<LinkKind>; weight: number; witness: number | null }>();
+      const person = ref(model, via)!.title;
       for (const l of links) {
         if (!DESK_KINDS.has(l.kind) || l.artist === via) continue;
+        if (ownAct(person, model.artists.get(l.artist)!.title)) continue;
         const had = desk.get(l.artist) ?? { kinds: new Set<LinkKind>(), weight: 0, witness: l.witness };
         had.kinds.add(l.kind);
         had.weight += l.weight;
@@ -223,7 +259,10 @@ export function bandFamilies(model: Model): FamilyRow[] {
   return memo(model, "bandFamilies", () => {
     const uf = new UnionFind();
     const degree = new Map<number, Set<number>>();
+    const listed = new Map<number, number>();
+    for (const { group } of model.memberEdges) listed.set(group, (listed.get(group) ?? 0) + 1);
     for (const { member, group } of model.memberEdges) {
+      if (!model.artists.has(group) && listed.get(group)! > MAX_OUTSIDE_BAND) continue;
       uf.union(member, group);
       degree.set(member, (degree.get(member) ?? new Set()).add(group));
       degree.set(group, (degree.get(group) ?? new Set()).add(member));

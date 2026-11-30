@@ -5,6 +5,8 @@ import { libraryChanged } from "../libraryRevision.js";
 import {
   bandFamilies,
   bridges,
+  MAX_OUTSIDE_BAND,
+  ownAct,
   connect,
   findArtists,
   islands,
@@ -268,6 +270,89 @@ describe("Band families", () => {
     const [family] = bandFamilies(loadModel(db));
     expect(titles(family!.artists).sort()).toEqual(["Bob Dylan", "Tom Petty"]);
     expect(titles(family!.through)).toEqual(["Traveling Wilburys"]);
+  });
+
+  // A real library's largest "family" was ten unrelated artists, joined by
+  // the line-ups of four charity singles.
+  it("doesn't take a charity single's cast for a band", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Fiona Apple", "Tidal");
+    lib.album("Jackson Browne", "The Pretender");
+    lib.member("Fiona Apple", "We Are Family Collective");
+    lib.member("Jackson Browne", "We Are Family Collective");
+    for (let i = 0; i < MAX_OUTSIDE_BAND - 1; i++) lib.member(`Guest ${i}`, "We Are Family Collective");
+    lib.aggregate();
+    recomputeInsights(db);
+    libraryChanged();
+    expect(bandFamilies(loadModel(db))).toEqual([]);
+  });
+
+  it("still joins the members of a big band when the band is yours", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Blood, Sweat & Tears", "Blood, Sweat & Tears");
+    lib.album("Al Kooper", "I Stand Alone");
+    lib.member("Al Kooper", "Blood, Sweat & Tears");
+    for (let i = 0; i < MAX_OUTSIDE_BAND + 20; i++) lib.member(`Player ${i}`, "Blood, Sweat & Tears");
+    lib.aggregate();
+    recomputeInsights(db);
+    libraryChanged();
+    const [family] = bandFamilies(loadModel(db));
+    expect(titles(family!.artists).sort()).toEqual(["Al Kooper", "Blood, Sweat & Tears"]);
+  });
+
+  it("keeps a band of exactly the limit that isn't yours", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Bob Dylan", "Blonde on Blonde");
+    lib.album("Tom Petty", "Full Moon Fever");
+    lib.member("Bob Dylan", "A Large Band");
+    lib.member("Tom Petty", "A Large Band");
+    for (let i = 0; i < MAX_OUTSIDE_BAND - 2; i++) lib.member(`Member ${i}`, "A Large Band");
+    lib.aggregate();
+    recomputeInsights(db);
+    libraryChanged();
+    expect(bandFamilies(loadModel(db))).toHaveLength(1);
+  });
+});
+
+describe("someone's own act", () => {
+  it("is an artist named for them", () => {
+    expect(ownAct("George Martin", "George Martin and His Orchestra")).toBe(true);
+    expect(ownAct("Jimi Hendrix", "The Jimi Hendrix Experience")).toBe(true);
+    expect(ownAct("Tom Petty", "Tom Petty and the Heartbreakers")).toBe(true);
+    expect(ownAct("Björk", "Björk Guðmundsdóttir & tríó Guðmundar Ingólfssonar")).toBe(true);
+  });
+
+  it("isn't the artist itself, a name inside another word, or a name too short to mean anything", () => {
+    expect(ownAct("George Martin", "George Martin")).toBe(false);
+    expect(ownAct("George Martin", "The Beatles")).toBe(false);
+    expect(ownAct("Dan Auerbach", "Steely Dan")).toBe(false);
+    expect(ownAct("Ann", "Ann Peebles")).toBe(false);
+    expect(ownAct("Cher", "Cherry Ghost")).toBe(false);
+  });
+
+  it("doesn't make them a bridge between an artist and their own orchestra", () => {
+    const lib = new TestLibrary(db);
+    lib.album("The Beatles", "Abbey Road", { credits: { produced_by: ["George Martin"] } });
+    lib.album("George Martin and His Orchestra", "Off the Beatle Track", { credits: { produced_by: ["George Martin"] } });
+    lib.aggregate();
+    recomputeInsights(db);
+    libraryChanged();
+    const model = loadModel(db);
+    expect(bridges(model).some((b) => b.person.title === "George Martin")).toBe(false);
+    expect(sharedPeople(model)).toEqual([]);
+  });
+
+  it("still makes them a bridge between two artists that aren't theirs", () => {
+    const lib = new TestLibrary(db);
+    lib.album("The Beatles", "Abbey Road", { credits: { produced_by: ["George Martin"] } });
+    lib.album("America", "Holiday", { credits: { produced_by: ["George Martin"] } });
+    lib.album("George Martin and His Orchestra", "Off the Beatle Track", { credits: { produced_by: ["George Martin"] } });
+    lib.aggregate();
+    recomputeInsights(db);
+    libraryChanged();
+    const martin = bridges(loadModel(db)).find((b) => b.person.title === "George Martin");
+    expect(titles(martin!.artists).sort()).toEqual(["America", "The Beatles"]);
+    expect(martin!.total).toBe(2);
   });
 });
 
