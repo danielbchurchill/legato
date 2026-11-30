@@ -12,6 +12,8 @@ import { computeClusters } from './clusters'
 import { boxOf, drawnKeys, hiddenByShow } from './drawnNodes'
 import { createForceSimulation, type ForceSimulationHandle, type SimNodeInput } from './forceSimulation'
 import { useScanStatus } from '../hooks/useScanStatus'
+import { FOLLOW_EASE_PER_TICK, FOLLOW_TARGET_EVERY_TICKS, cameraMoved, easeBBoxToward, type BBox } from './followBuild'
+import { useLoadingWait } from '../library/useLoadingWait'
 import { NodeCard } from './NodeCard'
 import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from './nodeCardGeometry'
 import { NodeHoverPlate } from './NodeHoverPlate'
@@ -775,6 +777,13 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   const savedPositionsRef = useRef(new Map<string, Point>())
   const { nodes, edges, loading, byId } = useGraph()
   const scanStatus = useScanStatus()
+  // A first scan is still adding to the map. Read by the renderer effect's
+  // followBuild, which mounts once and can't see props or state.
+  const buildingRef = useRef(false)
+  buildingRef.current = scanStatus.scanning && scanStatus.firstScan
+  // Set when a map first fills from seeds; cleared once it has settled, or
+  // the moment the camera is moved (see followBuild).
+  const followBuildRef = useRef<{ camera: CameraState } | null>(null)
   const layout = useShellLayout()
   const layoutRef = useRef(layout)
   const phoneLayout = usePhoneLayout()
@@ -1355,12 +1364,45 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     // repaint. Node identity is d3-force's own (forceSimulation.ts), so this
     // stays correct across drags, resyncs, and lock/unlock without this
     // effect ever re-running.
+    /* A new map is framed to its seeds the moment it arrives, and the
+     * physics then carries it somewhere else: on a real library it sat half
+     * off the window, well off centre, for the ten seconds or so before the
+     * settle-time refit below. On a first scan it never came back at all,
+     * since that refit runs once and the scan goes on adding artists after
+     * it. So until the map has settled, and for as long as a first scan is
+     * building it, the frame follows it.
+     *
+     * It stops for good the moment the camera moves: a pan, a zoom, a
+     * selection flying to a node or the fit button. Whoever moved it is
+     * looking at something. It never starts on a map that opened on its
+     * saved layout (#274), which was framed as it arrived. With reduced
+     * motion the frame holds still, and the refit at each settle places it
+     * in one step, as before. */
+    let followTicks = 0
+    let followTarget: BBox | null = null
+    const followBuild = () => {
+      const follow = followBuildRef.current
+      if (!follow) return
+      if (cameraMoved(follow.camera, renderer.getCamera().getState())) {
+        followBuildRef.current = null
+        return
+      }
+      if (osPrefersReducedMotion() || reducedMotionForcedRef.current) return
+      if (followTicks++ % FOLLOW_TARGET_EVERY_TICKS === 0 || !followTarget) {
+        const bbox = robustBBox(graph)
+        if (!bbox) return
+        followTarget = insetForShell(renderer, bbox, visibleArea(renderer))
+      }
+      renderer.setCustomBBox(easeBBoxToward(renderer.getCustomBBox() ?? renderer.getBBox(), followTarget, FOLLOW_EASE_PER_TICK))
+    }
+
     const sim = createForceSimulation(() => {
       for (const [key, simNode] of sim.nodesByKey) {
         if (!graph.hasNode(key)) continue
         graph.setNodeAttribute(key, 'x', simNode.x)
         graph.setNodeAttribute(key, 'y', simNode.y)
       }
+      followBuild()
       renderer.refresh()
     })
     simulationRef.current = sim
@@ -1398,8 +1440,19 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     // pre-reframe customBBox reframeToRobustBBox hasn't animated to yet.
     let justRanInitialFit = false
     sim.simulation.on('end.initialFit', () => {
-      if (hasFitAfterSettle || graph.order === 0) return
+      if (graph.order === 0) return
+      if (hasFitAfterSettle) {
+        // A first scan settles more than once as it adds to the map. While
+        // the frame is still following it (followBuild), each settle ends
+        // on a fit, and the one after the scan is the last.
+        if (!followBuildRef.current) return
+        if (!buildingRef.current) followBuildRef.current = null
+        justRanInitialFit = true
+        reframeToRobustBBox()
+        return
+      }
       hasFitAfterSettle = true
+      if (!buildingRef.current) followBuildRef.current = null
       // A map that opened on its saved layout (#274), even with a few new
       // nodes settling into it, was framed as it arrived. Refitting now
       // would shift the whole map on screen to follow one cluster.
@@ -2182,6 +2235,12 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     if (hadNoNodes) {
       const bbox = robustBBox(graph)
       if (bbox) renderer.setCustomBBox(insetForShell(renderer, bbox, visibleArea(renderer)))
+      // From here the frame follows the map until it has settled, unless it
+      // came back from a saved layout (followBuild, in the renderer effect).
+      if (bbox && !simulationRef.current?.openedOnSavedLayout()) {
+        const { x, y, ratio, angle } = renderer.getCamera().getState()
+        followBuildRef.current = { camera: { x, y, ratio, angle } }
+      }
     }
   }, [nodes, edges, loading, showCreditNodes, clusters, visibleArea])
 
@@ -2252,6 +2311,11 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   // back empty is the fallback.
   const showEmptyState = !loading && nodes.length === 0
   const building = scanStatus.scanning && scanStatus.firstScan
+  // "No music found" waits a moment before it's said. A scan's last event and
+  // the graph it built arrive on separate sockets, a beat apart, and in
+  // between the map is empty with nothing running: true of a library with
+  // nothing readable in it, and for an instant of every first scan.
+  const foundNothing = useLoadingWait(showEmptyState && !scanStatus.scanning && !scanStatus.error).visible
   // On a phone, the map's cards centre in the map the shell leaves showing.
   const insets = mapInsets ?? phoneInsets(layout)
   const noticePlacement = phone ? { top: `calc(50% + ${(insets.top - insets.bottom) / 2}px)` } : undefined
@@ -2327,10 +2391,17 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           actions={[{ label: 'Try again', onClick: scanStatus.retry, primary: true }]}
           phone={noticePlacement}
         />
-      ) : showEmptyState ? (
-        <MapNotice phone={noticePlacement} title={scanStatus.scanning ? 'Reading your library' : 'Nothing on the map yet'} body={
-          scanStatus.scanning ? 'Nodes appear here as tracks are matched.' : 'Add a music folder in Settings and Legato draws the map from it.'
-        } />
+      ) : showEmptyState && scanStatus.scanning ? (
+        <MapNotice phone={noticePlacement} title="Reading your library" body="Nodes appear here as tracks are matched." />
+      ) : foundNothing ? (
+        // The map only draws once there's a folder (App.tsx), so "add one"
+        // would be advice for something already done. The library list says
+        // the same of this state (LibraryView.tsx).
+        <MapNotice
+          phone={noticePlacement}
+          title="No music found"
+          body="Legato couldn't read anything in your folders. Check them in Settings."
+        />
       ) : mapOutOfView ? (
         <MapNotice
           phone={noticePlacement}

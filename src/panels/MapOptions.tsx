@@ -8,7 +8,7 @@ import type { MapPresetId } from '../canvas/mapPresets'
 import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
 import { SHOW, isOn } from './mapShow'
-import { MAP_LAYOUTS, MAP_SLIDERS, MAP_SWITCHES, mapOptionDefaults } from './mapOptionSettings'
+import { MAP_LAYOUTS, MAP_LINES, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOptionDefaults } from './mapOptionSettings'
 
 /* The map options popover, opened from the map toolbar. It replaces the
  * shipped Music Map settings panel with the choices that change how the
@@ -20,7 +20,10 @@ import { MAP_LAYOUTS, MAP_SLIDERS, MAP_SWITCHES, mapOptionDefaults } from './map
  *
  * Spacing and "pull of related music" are the presets' own axes: the repel
  * and link forces. Moving one, or gravity, off a preset leaves no preset
- * selected, rather than claiming a preset the map isn't in. */
+ * selected, rather than claiming a preset the map isn't in.
+ *
+ * Under the switches is the key to the line colours (MAP_LINES): what a
+ * track's lines lead to. It's the one place the app says what they mean. */
 
 type MapOptionsProps = {
   settings: Settings
@@ -74,6 +77,8 @@ export function MapOptions({ settings, updateSettings, mapPresets }: MapOptionsP
         ))}
       </div>
 
+      <MapLineKey settings={settings} />
+
       <div className="flex flex-col gap-[8px]">
         {MAP_SLIDERS.map((slider) => (
           <div key={slider.key} className="flex flex-col gap-[8px]">
@@ -95,5 +100,27 @@ export function MapOptions({ settings, updateSettings, mapPresets }: MapOptionsP
         Restore defaults
       </Button>
     </>
+  )
+}
+
+/* The key to the line colours, in two columns so six rows cost the popover
+ * three. Each swatch is a short line, as it is on the map. */
+function MapLineKey({ settings }: { settings: Settings }) {
+  return (
+    <div className="flex flex-col gap-[8px]">
+      <SectionLabel>a track's lines lead to its</SectionLabel>
+      <ul className="grid grid-cols-2 gap-x-[12px] gap-y-[6px]">
+        {MAP_LINES.map((line) => (
+          <li key={line.label} className="flex items-center gap-[8px] text-small text-[var(--color-ink-2)]">
+            <span
+              aria-hidden="true"
+              className="h-[2px] w-[14px] shrink-0 rounded-full"
+              style={{ background: mapLineColour(settings, line) }}
+            />
+            {line.label}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

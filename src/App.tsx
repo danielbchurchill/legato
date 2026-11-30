@@ -21,7 +21,7 @@ import { LeftPanel, RightPanel } from './shell/SidePanel'
 import { ShellLayoutContext, computeShellLayout, useWindowSize } from './shell/layout'
 import { railOwner, type DetailsTab, type LeftView, type NowPlayingTab, type RailItem, type RightView } from './shell/panels'
 import { MapOptions } from './panels/MapOptions'
-import { isSharedMapSetting } from './panels/mapOptionSettings'
+import { isSharedMapSetting, mapSwitchOn } from './panels/mapOptionSettings'
 import { CollectionsPanel } from './panels/CollectionsPanel'
 import { HealthPanel } from './panels/HealthPanel'
 import { InsightsPanel } from './panels/InsightsPanel'
@@ -297,11 +297,10 @@ function Workspace({
   const showArtists = settings.showArtists !== 'false'
   const showReleases = settings.showReleases !== 'false'
   const showTracks = settings.showTracks !== 'false'
-  // Producer/engineer credits are opt-in (#24): new to an already-tuned map.
-  const showCreditNodes = settings.showCreditNodes === 'true'
+  const showCreditNodes = mapDraws(settings, 'credit')
   const showArtistLabels = settings.showArtistLabels !== 'false'
   const showCreditLabels = settings.showCreditLabels !== 'false'
-  const colourEdgesByType = settings.colourEdgesByType === 'true'
+  const colourEdgesByType = mapSwitchOn(settings, 'colourEdgesByType')
   const edgeColorOverrides = useMemo(() => resolveEdgeColorOverrides(settings), [settings])
   const nodeSizeMultipliers = useMemo(() => resolveNodeSizeMultipliers(settings), [settings])
   const edgeWidthScale = resolveEdgeWidthScale(settings)
