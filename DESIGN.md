@@ -295,6 +295,26 @@ A screen reader hears it open as "Still streaming originals, dialog", then the b
 
 **New tokens.** `--radius-sheet` (28px): `Sheet.tsx` drew 28px as a literal, and this is the second surface to use it. `--color-modal-wash` (the canvas at 60%): `Dialog.tsx` and `ServerUnreachable.tsx` inlined the same mix, and this is the third use; all three read it now.
 
+### The first close (#552)
+
+Closing the desktop app's window only hides it, so phones and other computers can go on playing (#130). The first time a close is asked for on an install, the window stays and says so first: an in-window `Dialog`, not a system notification, which would need one more permission prompt on a Mac. It goes over the whole window rather than inside the shell, because it's about the app, not anything in it, and it has to show on any screen, the first run's password included (`src/shell/CloseNoticeDialog.tsx`).
+
+It's an alert in shape: a press on the wash answers nothing. **keep running** is the primary pill on the right and takes the focus, so Enter, Escape and a second close all give that answer; **quit Legato** is the secondary pill beside it. Either answer is remembered in the shell's `shell-settings.json` (`closeNoticeAnswered`), and every close after that hides without a word. If the page can't show it within a second, the window hides anyway and the notice waits for the next close (`src-tauri/src/close_notice.rs`). Quit from the tray and ⌘Q never show it.
+
+**Copy.** Every string is in `src/shell/closeNotice.ts`. The first line is Settings' serving paragraph, said to someone who just closed the window.
+
+| Where | Says |
+|---|---|
+| Title | Legato is still running |
+| Every platform | Closing the window keeps your library playing on your phone and other devices. |
+| macOS | Legato's icon is in the menu bar at the top of your screen. Click it to open the window again or to quit, or quit right here. |
+| Windows | Legato's icon is in the notification area, by the clock on the taskbar. If you can't see it, click the ^ arrow there. Click it to … |
+| Linux, a panel showing tray icons | Legato's icon is in your desktop's tray, with the small icons on its panel. Click it to … |
+| Linux, no tray host found | The same, then: If your desktop has no tray, open Legato again to get the window back. |
+| Buttons | quit Legato · keep running |
+
+On Linux the shell asks D-Bus whether a panel has registered to show tray icons (`IsStatusNotifierHostRegistered`, `src-tauri/src/tray.rs`). A no isn't proof there's no icon: on an X11 panel the icon library falls back to an older kind of tray icon that the question can't see, so that case says both.
+
 ### What v2 asked for that isn't built
 
 - **Hover previews.** The handoff assumes an existing preview path; the player has none. The map & motion card keeps the hover setting that exists — focus on hover — under its real name, rather than a switch that does nothing.

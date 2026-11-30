@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Centered } from './shell/Centered'
+import { CloseNotice } from './shell/CloseNoticeDialog'
 import { useServerReady, type ServerStatus } from './hooks/useServerReady'
 import { ServerUpdateNotice, UpdateOfferProvider } from './shell/ServerUpdateNotice'
 import { ToastProvider } from './ui/Toast'
@@ -934,6 +935,9 @@ export default function App() {
           <ConnectScreen theme={resolvedTheme} reason={connect.reason} onClose={connect.close} />
         </div>
       )}
+      {/* #552: what the desktop app's first close does, over whatever is
+       * showing, the first run and the sign-in included. */}
+      <CloseNotice />
     </UnreachableContext.Provider>
   )
 }
