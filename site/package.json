@@ -10,7 +10,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "dev:functions": "npm run build && wrangler pages dev dist",
-    "typecheck:functions": "tsc -p functions/tsconfig.json"
+    "typecheck:functions": "tsc -p functions/tsconfig.json",
+    "release-data": "node scripts/release-data.ts"
   },
   "dependencies": {
     "@fontsource-variable/rubik": "^5.3.0",

@@ -1,0 +1,13 @@
+{
+  "version": "0.5.0",
+  "published": "2026-11-29",
+  "bytes": {
+    "mac-arm64": 74517608,
+    "mac-x64": 82483600,
+    "windows-x64": 79340601,
+    "linux-x64-appimage": 167004664,
+    "linux-x64-deb": 96405116,
+    "linux-arm64-appimage": 159918600,
+    "linux-arm64-deb": 92575698
+  }
+}

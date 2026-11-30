@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Testing the beta · Legato</title>
+  <meta name="description" content="For people testing Legato's public beta: what testers are checking, the known issues, the tester guide, and where to send what you find." />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="128x128" href="/favicon-128.png" />
+  <script>
+    // Same theme bootstrap as index.html: a saved choice wins, otherwise the
+    // system setting. Set before first paint so paper readers see no flash.
+    (function () {
+      var theme = null;
+      try {
+        theme = localStorage.getItem('legato-site-theme');
+      } catch (e) {}
+      if (theme !== 'dark' && theme !== 'light') {
+        theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      }
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="row">
+      <a class="logo" href="/" aria-label="legato home"></a>
+      <nav class="nav-links">
+        <a href="/">legato.fm</a>
+        <a href="/#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- The home page used to carry all of this. It moved here so the front
+       page is for someone meeting Legato, and this one for someone testing it. -->
+  <main class="legal">
+    <article class="legal-body">
+      <p class="eyebrow">public beta</p>
+      <h1>Testing the beta</h1>
+      <p class="legal-updated">For v{{version}}, out {{date}}</p>
+
+      <p>
+        Legato is in public beta: people outside the project are installing it on their own
+        computers, NASes and phones, against their own libraries. What they find decides what
+        gets fixed before a wider release. If that's you, this page is the list to work from.
+      </p>
+
+      <h2>What testers are checking</h2>
+      <ul>
+        <li>The desktop app's first launch: Open Anyway on a Mac, Run anyway on Windows, and a real Linux desktop</li>
+        <li>The desktop app's in-app update: one restart, and it opens on the new version and plays</li>
+        <li>Adding music from the desktop app: the folders you chose arrive as one folder per artist and one per album</li>
+        <li>The first scan, and new albums showing up on their own</li>
+        <li>Whole albums without a stutter, and no gaps in Safari</li>
+        <li>The installed app on Android and iPhone: the lock screen, headphone buttons, half an hour locked</li>
+        <li>Playing away from home over Tailscale, on mobile data</li>
+        <li>Every Synology step, on real NAS hardware</li>
+        <li>Updating, with the library, account and playlists all still there afterwards</li>
+      </ul>
+
+      <h2>Known issues</h2>
+      <p>There's no need to report these.</p>
+      <ul>
+        <li>The desktop app isn't signed yet, so macOS and Windows warn the first time you open it. The <a href="/#download">download section</a> has the steps past the warning, and the <a href="https://github.com/danielbchurchill/legato/blob/main/docs/install/desktop.md" target="_blank" rel="noopener">install guide</a> has more.</li>
+        <li>iPhone: tapping the playing track on the lock screen can open a different home-screen web app. It's an iOS bug; open Legato from its icon.</li>
+        <li>Chrome and Android can leave a short gap between tracks. Gapless is Safari's and the desktop app's for now.</li>
+        <li>No AirPlay from the web app yet.</li>
+        <li>Fixing tags writes to FLAC, MP3 and M4A files only, and only if you give Legato write access.</li>
+      </ul>
+
+      <h2>The tester guide</h2>
+      <p>
+        <a href="/beta/legato-beta-tester-guide-v0.4.0.pdf" target="_blank" rel="noopener">The beta tester guide</a>
+        (PDF, 2.0 MB) is fourteen pages: the Synology setup step by step, the desktop app, the
+        phone app, what to try, and how to send what you find. It was written for v0.4.0, so
+        it doesn't cover adding music from the desktop app.
+      </p>
+
+      <h2>Tell us what you find</h2>
+      <p>
+        Email <a href="mailto:hello@legato.fm?subject=Legato%20beta%3A%20">hello@legato.fm</a>
+        with what worked, what didn't and what surprised you, as often as you like. A note
+        that says “this step confused me” is every bit as useful as a bug report.
+      </p>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <span class="logo logo-small" role="img" aria-label="legato"></span>
+    <div class="footer-meta">
+      <span class="footer-legal"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+      <span>legato.fm</span>
+    </div>
+  </footer>
+</body>
+</html>

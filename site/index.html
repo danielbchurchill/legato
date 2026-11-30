@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Legato: your music library as a graph</title>
-  <meta name="description" content="Legato is a local-first music player that lays your library out as a graph, with an article for every recording, artist and album. The home server is in public beta: run it with Docker, on a Synology or Unraid, on Linux or a Mac, and put it on your phone. Free." />
+  <title>Legato: your music library as a map</title>
+  <meta name="description" content="Legato is a free music player for the files you own. It draws your library as a map, with a page for every recording, artist and album, linked to everything else you have. Download it for Mac, Windows or Linux, or run it on a home server, and play from your phone." />
 
-  <meta property="og:title" content="Legato: your music library as a graph" />
-  <meta property="og:description" content="Legato is a local-first music player that lays your library out as a graph, with an article for every recording, artist and album. The home server is in public beta: run it with Docker, on a Synology or Unraid, on Linux or a Mac, and put it on your phone. Free." />
+  <meta property="og:title" content="Legato: your music library as a map" />
+  <meta property="og:description" content="Legato is a free music player for the files you own. It draws your library as a map, with a page for every recording, artist and album, linked to everything else you have. Download it for Mac, Windows or Linux, or run it on a home server, and play from your phone." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://legato.fm" />
   <meta property="og:image" content="https://legato.fm/images/hero-dark-1440.webp" />
@@ -68,26 +68,27 @@
     <div class="row">
       <a class="logo" href="#top" aria-label="legato" data-closes-menu></a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="#phone">Phone</a>
-        <a href="#whats-new">What's new</a>
         <a href="#tour">Tour</a>
-        <a href="#install">Install</a>
+        <a href="#download">Download</a>
+        <a href="#phone">Phone</a>
+        <a href="#server">Home server</a>
         <a href="#pricing">Pricing</a>
       </nav>
       <div class="segmented segmented-compact theme-toggle" role="group" aria-label="Theme">
         <button type="button" data-set-theme="dark" aria-pressed="false">ink</button>
         <button type="button" data-set-theme="light" aria-pressed="false">paper</button>
       </div>
-      <a class="btn btn-primary btn-small header-cta hit" href="#install" data-closes-menu>Install the beta</a>
+      <a class="btn btn-primary btn-small header-cta hit" href="#download" data-closes-menu>Download</a>
       <button type="button" class="menu-button" aria-expanded="false" aria-controls="lg-menu" aria-label="Open menu">
         <span class="menu-icon" aria-hidden="true"><span></span><span></span></span>
       </button>
     </div>
     <nav class="menu" id="lg-menu" aria-label="Sections" hidden>
-      <a href="#phone" data-closes-menu>Phone</a>
-      <a href="#whats-new" data-closes-menu>What's new</a>
       <a href="#tour" data-closes-menu>Tour</a>
-      <a href="#install" data-closes-menu>Install</a>
+      <a href="#download" data-closes-menu>Download</a>
+      <a href="#phone" data-closes-menu>Phone</a>
+      <a href="#server" data-closes-menu>Home server</a>
+      <a href="#whats-new" data-closes-menu>What's new</a>
       <a href="#pricing" data-closes-menu>Pricing</a>
       <div class="menu-theme">
         <span class="eyebrow">theme</span>
@@ -104,23 +105,23 @@
       <div class="hero-text">
         <a class="status-pill hit" href="#whats-new">
           <span class="dot-ok pulse" aria-hidden="true"></span>
-          <span>The home server beta is open</span>
-          <span class="status-pill-version">v0.4.0</span>
+          <span>The public beta is open</span>
+          <span class="status-pill-version">v{{version}}</span>
         </a>
         <h1>
           Most music apps treat your library as a list.
-          <span class="accent">Legato treats it as a graph.</span>
+          <span class="accent">Legato draws it as a map.</span>
         </h1>
         <p class="lede">
-          A local-first music player that gives every recording, artist, album and label its own
-          article, linked to everything else you own. The home server is in public beta: run it
-          on your NAS, open it in any browser, and put it on your phone.
+          A music player for the files you own. It gives every artist, album, track and label a
+          page of its own, linked to everything else in your library. Download it, choose your
+          music folder, and it draws the map. Your music never leaves your computer.
         </p>
         <div class="hero-actions">
-          <a class="btn btn-primary" href="#install">Install the beta</a>
-          <a class="btn btn-ghost" href="#whats-new">What's new in 0.4.0 ↓</a>
+          <a class="btn btn-primary" href="#download" data-download-cta>Download Legato</a>
+          <a class="btn btn-ghost" href="#whats-new">What's new in {{version}} ↓</a>
         </div>
-        <p class="hero-meta">free · open source · docker, synology, unraid, linux, macos</p>
+        <p class="hero-meta">free · open source · mac · windows · linux</p>
       </div>
 
       <!-- Phones only (≤720px). Each image is lazy, so on a wider screen,
@@ -164,8 +165,8 @@
             </div>
             <div class="wave-text">
               <p class="eyebrow eyebrow-accent">now · public beta</p>
-              <h3>Home server</h3>
-              <p>v0.4.0, out 9 November. Docker, Synology, Unraid, Linux and macOS, with the web app on your phone.</p>
+              <h3>Desktop app and home server</h3>
+              <p>v{{version}}, out {{date}}. <a href="#download">The app</a> for Mac, Windows and Linux, and <a href="#server">the server</a> for a NAS or an always-on computer, with the web app on your phone.</p>
             </div>
           </li>
           <li class="wave">
@@ -174,9 +175,9 @@
               <span class="rail-line rail-line-dash"></span>
             </div>
             <div class="wave-text">
-              <p class="eyebrow">next · early builds</p>
-              <h3>Desktop app</h3>
-              <p>For Mac, Windows and Linux, with gapless native playback, in every release from v0.4.0. Until it's signed, ahead of the public launch, macOS and Windows warn the first time you open it. <a href="https://github.com/danielbchurchill/legato/releases/latest" target="_blank" rel="noopener">Latest release</a> · <a href="https://github.com/danielbchurchill/legato/blob/main/docs/install/desktop.md" target="_blank" rel="noopener">install guide</a></p>
+              <p class="eyebrow">next</p>
+              <h3>A signed desktop app</h3>
+              <p>Today's app isn't signed by Apple or Microsoft yet, so macOS and Windows warn the first time you open it. The signed one opens without that.</p>
             </div>
           </li>
           <li class="wave">
@@ -191,143 +192,6 @@
             </div>
           </li>
         </ol>
-      </div>
-    </section>
-
-    <section class="section section-loose" id="phone">
-      <div class="section-intro">
-        <div class="section-title">
-          <p class="eyebrow">new · the phone app</p>
-          <h2 class="balance">On your phone, without an app store</h2>
-        </div>
-        <div class="section-body">
-          <p>
-            Legato's phone app is its web app. Open your server's address in Chrome or Safari,
-            sign in, and add it to your home screen. It keeps playing with the phone locked,
-            answers your headphones' buttons, and lets you drag the queue into a new order.
-          </p>
-          <p>
-            Away from home, Tailscale gets you there without opening a port on your router, and
-            standard quality at 160 kbps goes easy on mobile data.
-          </p>
-        </div>
-      </div>
-      <div class="film scroll-x">
-        <figure class="film-item">
-          <div class="phone phone-film">
-            <img data-for-theme="dark" src="/images/phone/phone-map-dark-786.webp" srcset="/images/phone/phone-map-dark-786.webp 786w, /images/phone/phone-map-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="The phone app's map at its starting overview, with the player sheet at peek." />
-            <img data-for-theme="light" src="/images/phone/phone-map-light-786.webp" srcset="/images/phone/phone-map-light-786.webp 786w, /images/phone/phone-map-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="The phone app's map at its starting overview, with the player sheet at peek." />
-          </div>
-          <figcaption class="caption">the map</figcaption>
-        </figure>
-        <figure class="film-item">
-          <div class="phone phone-film">
-            <img data-for-theme="dark" src="/images/phone/phone-search-dark-786.webp" srcset="/images/phone/phone-search-dark-786.webp 786w, /images/phone/phone-search-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Search on a phone for “bob dy”: Bob Dylan as the top result, then an album and tracks." />
-            <img data-for-theme="light" src="/images/phone/phone-search-light-786.webp" srcset="/images/phone/phone-search-light-786.webp 786w, /images/phone/phone-search-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Search on a phone for “bob dy”: Bob Dylan as the top result, then an album and tracks." />
-          </div>
-          <figcaption class="caption">search</figcaption>
-        </figure>
-        <figure class="film-item">
-          <div class="phone phone-film">
-            <img data-for-theme="dark" src="/images/phone/phone-library-dark-786.webp" srcset="/images/phone/phone-library-dark-786.webp 786w, /images/phone/phone-library-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="The library tab on a phone: the album grid, starting with the recently added." />
-            <img data-for-theme="light" src="/images/phone/phone-library-light-786.webp" srcset="/images/phone/phone-library-light-786.webp 786w, /images/phone/phone-library-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="The library tab on a phone: the album grid, starting with the recently added." />
-          </div>
-          <figcaption class="caption">the library</figcaption>
-        </figure>
-        <figure class="film-item">
-          <div class="phone phone-film">
-            <img data-for-theme="dark" src="/images/phone/phone-now-playing-lyrics-dark-786.webp" srcset="/images/phone/phone-now-playing-lyrics-dark-786.webp 786w, /images/phone/phone-now-playing-lyrics-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Now playing on lyrics, with the sung line of Like a Rolling Stone highlighted." />
-            <img data-for-theme="light" src="/images/phone/phone-now-playing-lyrics-light-786.webp" srcset="/images/phone/phone-now-playing-lyrics-light-786.webp 786w, /images/phone/phone-now-playing-lyrics-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Now playing on lyrics, with the sung line of Like a Rolling Stone highlighted." />
-          </div>
-          <figcaption class="caption">lyrics</figcaption>
-        </figure>
-        <figure class="film-item">
-          <div class="phone phone-film">
-            <img data-for-theme="dark" src="/images/phone/phone-up-next-dark-786.webp" srcset="/images/phone/phone-up-next-dark-786.webp 786w, /images/phone/phone-up-next-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Up next, with the full transport above the queue from Highway 61 Revisited." />
-            <img data-for-theme="light" src="/images/phone/phone-up-next-light-786.webp" srcset="/images/phone/phone-up-next-light-786.webp 786w, /images/phone/phone-up-next-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Up next, with the full transport above the queue from Highway 61 Revisited." />
-          </div>
-          <figcaption class="caption">up next</figcaption>
-        </figure>
-      </div>
-      <p class="section-note">
-        Installing it as an app needs an https address. The
-        <a href="/beta/legato-beta-tester-guide-v0.4.0.pdf" target="_blank" rel="noopener">tester guide</a>
-        does it in four steps with Tailscale.
-      </p>
-    </section>
-
-    <section class="section" id="whats-new">
-      <div class="section-intro">
-        <div class="section-title">
-          <p class="eyebrow">the beta so far</p>
-          <h2>In testers' hands</h2>
-        </div>
-        <div class="section-body">
-          <p>
-            This is the first time people outside the project are installing Legato. Testers are
-            running v0.4.0 on their own NASes and phones, against their own libraries, and what
-            they find decides what gets fixed before a wider release.
-          </p>
-        </div>
-      </div>
-      <div class="news-grid">
-        <article class="card news-card news-card-lead">
-          <div class="card-head">
-            <p class="eyebrow eyebrow-accent">v0.4.0 · 9 nov 2026</p>
-            <h3>New since v0.2.0</h3>
-          </div>
-          <ul class="marks">
-            <li><span class="mark-dot" aria-hidden="true"></span><span>The desktop app, for Mac, Windows and Linux. It carries its own server, plays your files gaplessly, answers media keys, and offers each update in the app.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Insights: who links your artists, which bands share members, and the shortest way between any two artists.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Edit a track's, album's or artist's tags from its details panel, with every change shown before it's written.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Choose an album's cover from the Cover Art Archive, Deezer or an image of your own. Nothing is written into the files.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Import Apple Music's playlists, play counts and ratings, with any tracks that are only in the cloud listed.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>A multi-disc set or a compilation stays one album, and two artists' Greatest Hits stay apart.</span></li>
-          </ul>
-          <div class="news-foot">
-            <span><span class="news-foot-version">v0.3.0 · 8 nov</span> Everything above but the desktop app and the Apple Music import.</span>
-            <a class="hit" href="https://github.com/danielbchurchill/legato/releases" target="_blank" rel="noopener">Release notes on GitHub →</a>
-          </div>
-        </article>
-        <article class="card news-card">
-          <div class="card-head">
-            <p class="eyebrow">from the tester guide</p>
-            <h3>Testers are checking</h3>
-          </div>
-          <ul class="marks">
-            <li><span class="mark-box" aria-hidden="true"></span><span>Every Synology step, on real NAS hardware</span></li>
-            <li><span class="mark-box" aria-hidden="true"></span><span>The first scan, and new albums showing up on their own</span></li>
-            <li><span class="mark-box" aria-hidden="true"></span><span>Whole albums without a stutter, and no gaps in Safari</span></li>
-            <li><span class="mark-box" aria-hidden="true"></span><span>The installed app on Android and iPhone: the lock screen, headphone buttons, half an hour locked</span></li>
-            <li><span class="mark-box" aria-hidden="true"></span><span>Playing away from home over Tailscale, on mobile data</span></li>
-            <li><span class="mark-box" aria-hidden="true"></span><span>Updating, with the library, account and playlists all still there afterwards</span></li>
-            <li><span class="mark-box" aria-hidden="true"></span><span>The desktop app's first launch: Open Anyway on a Mac, Run anyway on Windows, and a real Linux desktop</span></li>
-            <li><span class="mark-box" aria-hidden="true"></span><span>The desktop app's in-app update: one restart, and it opens on the new version and plays</span></li>
-          </ul>
-        </article>
-        <article class="card news-card">
-          <div class="card-head">
-            <p class="eyebrow">no need to report</p>
-            <h3>Known issues</h3>
-          </div>
-          <ul class="marks marks-warn">
-            <li><span class="mark-dot" aria-hidden="true"></span><span>iPhone: tapping the playing track on the lock screen can open a different home-screen web app. It's an iOS bug; open Legato from its icon.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Chrome and Android can leave a short gap between tracks. Gapless is Safari's and the desktop app's for now.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>No AirPlay from the web app yet.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>Fixing tags writes to FLAC, MP3 and M4A files only, and only if you give Legato write access.</span></li>
-            <li><span class="mark-dot" aria-hidden="true"></span><span>The desktop app isn't signed yet, so macOS and Windows warn the first time you open it. The <a href="https://github.com/danielbchurchill/legato/blob/main/docs/install/desktop.md" target="_blank" rel="noopener">install guide</a> says how to get past it.</span></li>
-          </ul>
-        </article>
-      </div>
-      <div class="feedback">
-        <div class="feedback-text">
-          <h3>Testing it? Tell us what you find.</h3>
-          <p>
-            Email what worked, what didn't and what surprised you, as often as you like. A note
-            that says “this step confused me” is every bit as useful as a bug report.
-          </p>
-        </div>
-        <a class="btn btn-outline btn-mono" href="mailto:hello@legato.fm?subject=Legato%20beta%3A%20">hello@legato.fm</a>
       </div>
     </section>
 
@@ -514,16 +378,230 @@
       </div>
     </section>
 
-    <section class="section" id="install">
+    <section class="section" id="download">
       <div class="section-intro">
         <div class="section-title">
-          <p class="eyebrow">install</p>
-          <h2>Install the home server beta</h2>
+          <p class="eyebrow">download · v{{version}}</p>
+          <h2>Get Legato for your computer</h2>
         </div>
         <div class="section-body">
           <p>
-            It's free, and it only ever reads your music. Pick where it runs. The first scan
-            starts on its own, and you can browse and play while it does.
+            It's free. The app has everything it needs inside it, so there's nothing else to
+            install, and it offers each update itself. Pick your computer.
+          </p>
+        </div>
+      </div>
+
+      <p class="phone-note" data-phone-note hidden>
+        You're on a phone or a tablet, and Legato installs on a computer. Open legato.fm there
+        to download it. Your phone plays from it afterwards, <a href="#phone">through its browser</a>.
+      </p>
+
+      <div class="card platform">
+        <div class="segmented platform-tabs scroll-x" role="tablist" aria-label="Your computer" data-download-tabs>
+          <button type="button" role="tab" class="hit" id="download-tab-mac" aria-controls="download-panel-mac" aria-selected="true" data-os="mac">Mac</button>
+          <button type="button" role="tab" class="hit" id="download-tab-windows" aria-controls="download-panel-windows" aria-selected="false" tabindex="-1" data-os="windows">Windows</button>
+          <button type="button" role="tab" class="hit" id="download-tab-linux" aria-controls="download-panel-linux" aria-selected="false" tabindex="-1" data-os="linux">Linux</button>
+        </div>
+
+        <div class="platform-panel download-panel" role="tabpanel" id="download-panel-mac" aria-labelledby="download-tab-mac">
+          <div class="download-get">
+            <div class="platform-head">
+              <div class="platform-title">
+                <h3>Legato for Mac</h3>
+                <span class="platform-meta">macos 13 or later</span>
+              </div>
+              <p>There are two downloads, one for each kind of Mac.</p>
+            </div>
+            <div class="download-buttons">
+              <a class="btn btn-primary" href="{{url:mac-arm64}}" data-mac-arch="arm">Download for Apple silicon <span class="btn-meta">{{size:mac-arm64}}</span></a>
+              <a class="btn btn-outline" href="{{url:mac-x64}}" data-mac-arch="x86">Download for Intel <span class="btn-meta">{{size:mac-x64}}</span></a>
+            </div>
+            <p class="platform-note" data-mac-arch-note>Not sure which Mac you have? Open the Apple menu and choose About This Mac. A Mac that lists a Chip has Apple silicon. One that lists a Processor is Intel.</p>
+          </div>
+          <div class="download-first">
+            <p class="eyebrow">the first time you open it</p>
+            <ol class="platform-steps">
+              <li><span class="step-num">1</span><span>Open the file you downloaded and drag legato into Applications.</span></li>
+              <li><span class="step-num">2</span><span>Open legato from Applications. macOS says it couldn't verify that legato is free of malware. Click Done, not Move to Trash.</span></li>
+              <li><span class="step-num">3</span><span>Open System Settings, then Privacy &amp; Security, and scroll down to Security. Click Open Anyway, click it again to confirm, and enter your password or use Touch ID.</span></li>
+            </ol>
+            <p class="platform-note">macOS warns because Apple hasn't signed Legato yet. You only do this once, because updates arrive inside the app. Open Anyway stays for about an hour after step 2. If macOS asks whether Legato may find devices on your network, click Allow.</p>
+          </div>
+        </div>
+
+        <div class="platform-panel download-panel" role="tabpanel" id="download-panel-windows" aria-labelledby="download-tab-windows" hidden>
+          <div class="download-get">
+            <div class="platform-head">
+              <div class="platform-title">
+                <h3>Legato for Windows</h3>
+                <span class="platform-meta">windows 10 or 11 · 64-bit</span>
+              </div>
+              <p>One installer. It sets Legato up for your account, without asking for an administrator.</p>
+            </div>
+            <div class="download-buttons">
+              <a class="btn btn-primary" href="{{url:windows-x64}}">Download for Windows <span class="btn-meta">{{size:windows-x64}}</span></a>
+            </div>
+          </div>
+          <div class="download-first">
+            <p class="eyebrow">the first time you open it</p>
+            <ol class="platform-steps">
+              <li><span class="step-num">1</span><span>If your browser says the file isn't commonly downloaded, choose Keep.</span></li>
+              <li><span class="step-num">2</span><span>Open the installer. Windows says it protected your PC. Click More info, then Run anyway.</span></li>
+              <li><span class="step-num">3</span><span>If Windows Firewall asks about legato-server, allow private networks. That's what lets your phone play from this computer.</span></li>
+            </ol>
+            <p class="platform-note">Windows warns because Legato doesn't carry a certificate Microsoft recognises yet. You only do this once, because updates arrive inside the app.</p>
+          </div>
+        </div>
+
+        <div class="platform-panel download-panel" role="tabpanel" id="download-panel-linux" aria-labelledby="download-tab-linux" hidden>
+          <div class="download-get">
+            <div class="platform-head">
+              <div class="platform-title">
+                <h3>Legato for Linux</h3>
+                <span class="platform-meta">x64 · glibc 2.39 or later</span>
+              </div>
+              <p>For Ubuntu 24.04, Debian 13, Fedora 40, or newer. Linux doesn't check signatures on either format, so there's no warning to get past.</p>
+            </div>
+            <div class="download-buttons">
+              <a class="btn btn-primary" href="{{url:linux-x64-appimage}}">Download the AppImage <span class="btn-meta">{{size:linux-x64-appimage}}</span></a>
+              <a class="btn btn-outline" href="{{url:linux-x64-deb}}">Download the .deb <span class="btn-meta">{{size:linux-x64-deb}}</span></a>
+            </div>
+            <p class="platform-note">On 64-bit ARM, get the <a href="{{url:linux-arm64-appimage}}">ARM AppImage</a> or the <a href="{{url:linux-arm64-deb}}">ARM .deb</a>.</p>
+          </div>
+          <div class="download-first">
+            <p class="eyebrow">to run it</p>
+            <div class="code">
+              <div class="code-bar">
+                <span class="code-label">the appimage</span>
+                <button type="button" class="copy-button hit" aria-label="Copy the commands" data-copy hidden>copy</button>
+              </div>
+              <pre class="scroll-x"><code><span class="code-line"><span class="prompt" aria-hidden="true">$ </span>chmod +x {{file:linux-x64-appimage}}</span>
+<span class="code-line"><span class="prompt" aria-hidden="true">$ </span>./{{file:linux-x64-appimage}}</span></code></pre>
+              <span class="sr-only" role="status" data-copy-status></span>
+            </div>
+            <div class="code">
+              <div class="code-bar">
+                <span class="code-label">the .deb</span>
+                <button type="button" class="copy-button hit" aria-label="Copy the command" data-copy hidden>copy</button>
+              </div>
+              <pre class="scroll-x"><code><span class="code-line"><span class="prompt" aria-hidden="true">$ </span>sudo apt install ./{{file:linux-x64-deb}}</span></code></pre>
+              <span class="sr-only" role="status" data-copy-status></span>
+            </div>
+            <p class="platform-note">The AppImage needs FUSE 2, which is libfuse2t64 on Ubuntu 24.04, and it updates itself. A .deb belongs to apt, so Legato links to each new release instead. <a href="https://github.com/danielbchurchill/legato/blob/main/docs/install/desktop.md#linux" target="_blank" rel="noopener">More in the install guide</a>.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="then">
+        <p class="eyebrow">then, in the app</p>
+        <ol class="then-steps">
+          <li>
+            <span class="then-num">1</span>
+            <div>
+              <h3>Choose a password</h3>
+              <p>The first screen asks you to create the owner. That's you: your name if you like, and a password. It stays on your computer, and it's what your phone signs in with.</p>
+            </div>
+          </li>
+          <li>
+            <span class="then-num">2</span>
+            <div>
+              <h3>Add your music</h3>
+              <p>Legato lists the music folders it finds on your computer. Pick one, or choose another. Albums appear on the map as the first scan reaches them.</p>
+            </div>
+          </li>
+          <li>
+            <span class="then-num">3</span>
+            <div>
+              <h3>Play it around the house</h3>
+              <p>While Legato is open, or closed to the menu bar or tray, <a href="#phone">your phone</a> and your other computers can play from it too.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <p class="section-note">
+        Is your music on a NAS, or on a computer that's always on?
+        <a href="#server">Run Legato on a home server</a> instead, and play from it everywhere.
+      </p>
+    </section>
+
+    <section class="section section-loose" id="phone">
+      <div class="section-intro">
+        <div class="section-title">
+          <p class="eyebrow">new · the phone app</p>
+          <h2 class="balance">On your phone, without an app store</h2>
+        </div>
+        <div class="section-body">
+          <p>
+            Legato's phone app is its web app. With Legato running on your computer or your home
+            server, open its address in Safari or Chrome on your phone, such as
+            <span class="inline-path">http://192.168.1.20:8899</span>, and sign in. It keeps
+            playing with the phone locked, answers your headphones' buttons, and lets you drag
+            the queue into a new order.
+          </p>
+          <p>
+            Away from home, Tailscale gets you there without opening a port on your router, and
+            standard quality at 160 kbps goes easy on mobile data.
+          </p>
+        </div>
+      </div>
+      <div class="film scroll-x">
+        <figure class="film-item">
+          <div class="phone phone-film">
+            <img data-for-theme="dark" src="/images/phone/phone-map-dark-786.webp" srcset="/images/phone/phone-map-dark-786.webp 786w, /images/phone/phone-map-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="The phone app's map at its starting overview, with the player sheet at peek." />
+            <img data-for-theme="light" src="/images/phone/phone-map-light-786.webp" srcset="/images/phone/phone-map-light-786.webp 786w, /images/phone/phone-map-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="The phone app's map at its starting overview, with the player sheet at peek." />
+          </div>
+          <figcaption class="caption">the map</figcaption>
+        </figure>
+        <figure class="film-item">
+          <div class="phone phone-film">
+            <img data-for-theme="dark" src="/images/phone/phone-search-dark-786.webp" srcset="/images/phone/phone-search-dark-786.webp 786w, /images/phone/phone-search-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Search on a phone for “bob dy”: Bob Dylan as the top result, then an album and tracks." />
+            <img data-for-theme="light" src="/images/phone/phone-search-light-786.webp" srcset="/images/phone/phone-search-light-786.webp 786w, /images/phone/phone-search-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Search on a phone for “bob dy”: Bob Dylan as the top result, then an album and tracks." />
+          </div>
+          <figcaption class="caption">search</figcaption>
+        </figure>
+        <figure class="film-item">
+          <div class="phone phone-film">
+            <img data-for-theme="dark" src="/images/phone/phone-library-dark-786.webp" srcset="/images/phone/phone-library-dark-786.webp 786w, /images/phone/phone-library-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="The library tab on a phone: the album grid, starting with the recently added." />
+            <img data-for-theme="light" src="/images/phone/phone-library-light-786.webp" srcset="/images/phone/phone-library-light-786.webp 786w, /images/phone/phone-library-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="The library tab on a phone: the album grid, starting with the recently added." />
+          </div>
+          <figcaption class="caption">the library</figcaption>
+        </figure>
+        <figure class="film-item">
+          <div class="phone phone-film">
+            <img data-for-theme="dark" src="/images/phone/phone-now-playing-lyrics-dark-786.webp" srcset="/images/phone/phone-now-playing-lyrics-dark-786.webp 786w, /images/phone/phone-now-playing-lyrics-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Now playing on lyrics, with the sung line of Like a Rolling Stone highlighted." />
+            <img data-for-theme="light" src="/images/phone/phone-now-playing-lyrics-light-786.webp" srcset="/images/phone/phone-now-playing-lyrics-light-786.webp 786w, /images/phone/phone-now-playing-lyrics-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Now playing on lyrics, with the sung line of Like a Rolling Stone highlighted." />
+          </div>
+          <figcaption class="caption">lyrics</figcaption>
+        </figure>
+        <figure class="film-item">
+          <div class="phone phone-film">
+            <img data-for-theme="dark" src="/images/phone/phone-up-next-dark-786.webp" srcset="/images/phone/phone-up-next-dark-786.webp 786w, /images/phone/phone-up-next-dark-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Up next, with the full transport above the queue from Highway 61 Revisited." />
+            <img data-for-theme="light" src="/images/phone/phone-up-next-light-786.webp" srcset="/images/phone/phone-up-next-light-786.webp 786w, /images/phone/phone-up-next-light-1179.webp 1179w" sizes="(min-width: 1248px) 214px, (min-width: 861px) calc(20vw - 36px), (min-width: 721px) calc(56vw - 37px), calc(62vw - 35px)" width="786" height="1704" loading="lazy" alt="Up next, with the full transport above the queue from Highway 61 Revisited." />
+          </div>
+          <figcaption class="caption">up next</figcaption>
+        </figure>
+      </div>
+      <p class="section-note">
+        Adding it to your home screen as an app needs an https address. The
+        <a href="https://github.com/danielbchurchill/legato/blob/main/docs/install/https.md" target="_blank" rel="noopener">https guide</a>
+        sets one up with Tailscale, or with a certificate of your own.
+      </p>
+    </section>
+
+    <section class="section" id="server">
+      <div class="section-intro">
+        <div class="section-title">
+          <!-- #install is this section's old name; links to it still land here. -->
+          <p class="eyebrow" id="install">home server</p>
+          <h2>Or run it on a home server</h2>
+        </div>
+        <div class="section-body">
+          <p>
+            For music that lives on a NAS, or on a computer that's always on. Legato's server
+            runs there, and every browser, phone and desktop app in the house plays from it.
+            It's free, and it only ever reads your music. Pick where it runs.
           </p>
         </div>
       </div>
@@ -628,18 +706,6 @@
             <a class="platform-link hit" href="https://github.com/danielbchurchill/legato/tree/main/packaging/unraid" target="_blank" rel="noopener">The Unraid template →</a>
           </div>
         </div>
-
-        <aside class="card guide">
-          <div class="guide-cover">
-            <img src="/beta/guide-cover.webp" width="935" height="1210" loading="lazy" alt="The cover of the Legato home server beta tester guide, version 0.4.0: Beta tester guide. Install it, use it, tell us." />
-          </div>
-          <div class="guide-text">
-            <p class="eyebrow">tester guide · v0.4.0</p>
-            <h3>Install it, use it, tell us</h3>
-            <p>Fourteen pages: the Synology setup step by step, the desktop app, the phone app, what to try, and how to send what you find.</p>
-          </div>
-          <a class="btn btn-outline guide-download" href="/beta/legato-beta-tester-guide-v0.4.0.pdf" download>Download the guide <span class="btn-meta">pdf · 2.0 mb</span></a>
-        </aside>
       </div>
 
       <div class="then">
@@ -668,6 +734,67 @@
           </li>
         </ol>
       </div>
+
+      <p class="section-note">
+        Already have the desktop app? It can play from this server: open Account, then click
+        change server.
+      </p>
+    </section>
+
+    <section class="section" id="whats-new">
+      <div class="section-intro">
+        <div class="section-title">
+          <p class="eyebrow">what's new</p>
+          <h2>New in {{version}}</h2>
+        </div>
+        <div class="section-body">
+          <p>
+            Legato is in public beta. It works, it's still being finished, and what people
+            report decides what gets fixed next.
+          </p>
+        </div>
+      </div>
+      <div class="news-grid">
+        <article class="card news-card news-card-lead">
+          <div class="card-head">
+            <p class="eyebrow eyebrow-accent">v{{version}} · {{date-short}}</p>
+            <h3>Add music from the app</h3>
+          </div>
+          <ul class="marks">
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Add music from the desktop app. Choose folders or drop them on the window, check where each album will go, and copy. It works for a server on another computer too.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>A phone that reaches home over Tailscale is told when it has left home and is still streaming original files, with roughly what that uses, and can switch to standard quality while it's away.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>A switch in Settings turns the desktop app's update check off.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Similar and dissimilar music comes up sooner on a Raspberry Pi, and adding a few albums no longer works through the whole library's connections again.</span></li>
+          </ul>
+          <div class="news-foot">
+            <a class="hit" href="https://github.com/danielbchurchill/legato/releases" target="_blank" rel="noopener">Release notes on GitHub →</a>
+          </div>
+        </article>
+        <article class="card news-card">
+          <div class="card-head">
+            <p class="eyebrow">v0.4.0 · 9 nov 2026</p>
+            <h3>Before that</h3>
+          </div>
+          <ul class="marks">
+            <li><span class="mark-dot" aria-hidden="true"></span><span>The desktop app, for Mac, Windows and Linux. It carries its own server, plays your files gaplessly, answers media keys, and offers each update in the app.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Insights: who links your artists, which bands share members, and the shortest way between any two artists.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Edit a track's, album's or artist's tags from its details panel, with every change shown before it's written.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Choose an album's cover from the Cover Art Archive, Deezer or an image of your own. Nothing is written into the files.</span></li>
+            <li><span class="mark-dot" aria-hidden="true"></span><span>Import Apple Music's playlists, play counts and ratings, with any tracks that are only in the cloud listed.</span></li>
+          </ul>
+        </article>
+      </div>
+      <div class="feedback">
+        <div class="feedback-text">
+          <h3>Using it? Tell us what you find.</h3>
+          <p>
+            Email what worked, what didn't and what surprised you, as often as you like. A note
+            that says “this step confused me” is every bit as useful as a bug report. The
+            <a href="/testing">beta testing page</a> lists the known issues.
+          </p>
+        </div>
+        <a class="btn btn-outline btn-mono" href="mailto:hello@legato.fm?subject=Legato%20beta%3A%20">hello@legato.fm</a>
+      </div>
     </section>
 
     <section class="section" id="pricing">
@@ -680,9 +807,9 @@
           <h3>Legato</h3>
           <p class="price">$0</p>
           <ul>
+            <li>The desktop app, for Mac, Windows and Linux</li>
             <li>The server, the web app and the phone app</li>
             <li>Every feature: the map, playback, library health</li>
-            <li>The desktop app, for Mac, Windows and Linux</li>
             <li>No account, no subscription</li>
           </ul>
         </article>
@@ -702,7 +829,7 @@
           <ul>
             <li>Music, metadata, playlists and play history stay on your hardware</li>
             <li>Your server looks details up itself, in MusicBrainz, Cover Art Archive, LRCLIB, Deezer and Wikipedia</li>
-            <li>The server and the desktop app check GitHub once a day for a new release. You can turn off the server's check, not yet the app's</li>
+            <li>The server and the desktop app check GitHub once a day for a new release. You can turn either check off in Settings</li>
             <li>Nothing about your library is sent to us. <a href="/privacy">Privacy</a></li>
           </ul>
         </article>
@@ -714,13 +841,10 @@
         <p class="eyebrow">what's next</p>
         <h2>The signed desktop app is next, then Legato in a browser.</h2>
         <p>
-          Early desktop builds for Mac, Windows and Linux are on every release now: get the
-          <a href="https://github.com/danielbchurchill/legato/releases/latest" target="_blank" rel="noopener">latest release</a>
-          and follow the
-          <a href="https://github.com/danielbchurchill/legato/blob/main/docs/install/desktop.md" target="_blank" rel="noopener">install guide</a>.
-          The signed app comes next, without the first-launch warning, then Legato in a browser,
-          starting from your Spotify playlists. Leave your email for one message when your wave
-          opens. No newsletter.
+          Today's desktop app isn't signed by Apple or Microsoft yet, which is why macOS and
+          Windows warn the first time you open it. The signed app comes next, then Legato in a
+          browser, starting from your Spotify playlists. Leave your email for one message when
+          your wave opens. No newsletter.
         </p>
         <form id="waitlist-form" class="waitlist-form">
           <label class="sr-only" for="waitlist-email">Email address</label>
@@ -749,6 +873,8 @@
     <div class="footer-meta">
       <span class="footer-links">
         <a href="https://github.com/danielbchurchill/legato" target="_blank" rel="noopener">GitHub</a>
+        <span aria-hidden="true">·</span>
+        <a href="/testing">Beta testing</a>
         <span aria-hidden="true">·</span>
         <a href="mailto:hello@legato.fm">hello@legato.fm</a>
         <span aria-hidden="true">·</span>

@@ -92,7 +92,7 @@ phoneLayout.addEventListener('change', (event) => {
   if (!event.matches) setMenu(false);
 });
 
-// ---- Tabs (Tour, Install) ------------------------------------------------
+// ---- Tabs (Tour, Download, Home server) ----------------------------------
 
 interface TabSet {
   tabs: HTMLButtonElement[];
@@ -101,7 +101,9 @@ interface TabSet {
 }
 
 const tourTablist = document.querySelector<HTMLElement>('[role="tablist"][data-tour]');
+const downloadTablist = document.querySelector<HTMLElement>('[role="tablist"][data-download-tabs]');
 let tour: TabSet | undefined;
+let downloads: TabSet | undefined;
 
 // Scrolls a chip to the middle of its row, when the row is a sideways scroller.
 function centreTab(tablist: HTMLElement, tab: HTMLElement) {
@@ -155,6 +157,7 @@ document.querySelectorAll<HTMLElement>('[role="tablist"]').forEach((tablist) => 
   });
 
   if (isTour) tour = { tabs, current, select };
+  if (tablist === downloadTablist) downloads = { tabs, current, select };
 });
 
 // A tab row that scrolls sideways fades at its right edge while there's more
@@ -243,6 +246,75 @@ const tabPreloader = new IntersectionObserver(
 
 document.querySelectorAll('[data-preload-tabs]').forEach((tabSet) => tabPreloader.observe(tabSet));
 themeListeners.push((theme) => reachedTabSets.forEach((tabSet) => preloadTabImages(tabSet, theme)));
+
+// ---- Download ------------------------------------------------------------
+
+// The download section opens on the visitor's own system, and the buttons
+// that lead to it name it. None of this is needed to download: without it
+// the section opens on Mac with the other two a click away.
+type Os = 'mac' | 'windows' | 'linux';
+
+// Chrome's and Edge's client hints, which TypeScript's DOM types don't carry.
+// Safari and Firefox have neither field.
+interface ClientHints {
+  platform?: string;
+  getHighEntropyValues?: (hints: string[]) => Promise<{ architecture?: string }>;
+}
+const clientHints = (navigator as Navigator & { userAgentData?: ClientHints }).userAgentData;
+
+const OS_NAMES: Record<Os, string> = { mac: 'Mac', windows: 'Windows', linux: 'Linux' };
+
+// 'phone' covers tablets too: anything Legato's desktop app can't run on.
+function detectSystem(): Os | 'phone' | null {
+  const platform = (clientHints?.platform ?? navigator.platform ?? '').toLowerCase();
+  const agent = navigator.userAgent.toLowerCase();
+  // An iPad asks for the desktop site as a Mac; its touch points give it away.
+  if (/iphone|ipad|ipod|android/.test(agent) || (platform.startsWith('mac') && navigator.maxTouchPoints > 1)) return 'phone';
+  if (platform.startsWith('mac')) return 'mac';
+  if (platform.startsWith('win')) return 'windows';
+  // A Chromebook's platform is "Chrome OS", which the desktop app doesn't run on.
+  if (platform.startsWith('linux') && !agent.includes('cros')) return 'linux';
+  return null;
+}
+
+const system = detectSystem();
+const downloadCtas = document.querySelectorAll<HTMLElement>('[data-download-cta]');
+
+if (system === 'phone') {
+  downloadCtas.forEach((cta) => (cta.textContent = 'Get it for your computer'));
+  document.querySelectorAll<HTMLElement>('[data-phone-note]').forEach((note) => (note.hidden = false));
+} else if (system !== null) {
+  downloadCtas.forEach((cta) => (cta.textContent = `Download for ${OS_NAMES[system]}`));
+  const index = downloads?.tabs.findIndex((tab) => tab.dataset.os === system) ?? -1;
+  if (index >= 0) downloads?.select(index);
+}
+
+// A Mac has two downloads, and the user agent says "Intel" on both kinds.
+// Chrome and Edge will say which this is when asked; Safari and Firefox
+// won't, so there the Apple silicon download leads and the note says how to
+// tell.
+if (system === 'mac') {
+  void clientHints
+    ?.getHighEntropyValues?.(['architecture'])
+    .then(({ architecture }) => {
+      if (architecture !== 'arm' && architecture !== 'x86') return;
+      document.querySelectorAll<HTMLElement>('[data-mac-arch]').forEach((button) => {
+        const match = button.dataset.macArch === architecture;
+        button.classList.toggle('btn-primary', match);
+        button.classList.toggle('btn-outline', !match);
+      });
+      const note = document.querySelector<HTMLElement>('[data-mac-arch-note]');
+      if (note) {
+        note.textContent =
+          architecture === 'arm'
+            ? 'Your browser says this Mac has Apple silicon, so the first download is the one for it.'
+            : 'Your browser says this Mac has an Intel processor, so the Intel download is the one for it.';
+      }
+    })
+    .catch(() => {
+      // Refused: the page stays as it was, with the note on how to tell.
+    });
+}
 
 // ---- Copy buttons --------------------------------------------------------
 
