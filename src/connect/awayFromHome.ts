@@ -41,6 +41,7 @@ export const AWAY_QUALITY_OPTIONS = [
 export const AWAY_QUALITY_KEY = 'legato:away-quality'
 export const AWAY_SNOOZE_KEY = 'legato:away-notice-snoozed'
 export const AWAY_TRIP_KEY = 'legato:away-trip'
+export const AWAY_SEEN_KEY = 'legato:away-seen'
 
 /** The WebSocket event the server's answer comes as. */
 export const WHEREABOUTS_EVENT = 'device:where'
@@ -94,6 +95,10 @@ export function noticeDue(input: {
 export type AwayState = {
   /** The server's latest answer for this device. */
   where: Whereabouts
+  /** The server has placed this device at home or away at least once: it's
+   * on a tailnet the server can see. Kept, since each launch starts at
+   * `unknown` until the socket answers. */
+  seen: boolean
   quality: AwayQuality
   trip: Trip | null
   snoozedOn: string | null
@@ -127,7 +132,20 @@ function readSnooze(storage: Storage | null): string | null {
 }
 
 function readStored(storage: Storage | null): Omit<AwayState, 'where' | 'open'> {
-  return { quality: readQuality(storage), trip: readTrip(storage), snoozedOn: readSnooze(storage) }
+  return {
+    quality: readQuality(storage),
+    trip: readTrip(storage),
+    snoozedOn: readSnooze(storage),
+    seen: storage?.getItem(AWAY_SEEN_KEY) === 'true',
+  }
+}
+
+/** Whether Away from home is a setting this device has any use for (#553).
+ * It only does anything for a device the server sees on its tailnet. To
+ * everyone else it was a row about Tailscale, which they've never heard of.
+ * A device that already made a choice, or is mid-trip, keeps the row. */
+export function awayApplies(state: Pick<AwayState, 'seen' | 'quality' | 'trip'>): boolean {
+  return state.seen || state.quality !== 'tell' || state.trip != null
 }
 
 /** The answer, the pick, the trip and the notice, for one device. A class
@@ -157,7 +175,7 @@ export class AwayStore {
     const next = afterAnswer(where, this.state, this.today())
     // Seen at home while it's open: it closes by itself, as if never shown.
     const open = this.state.open && where !== 'home'
-    this.change({ where, ...next, open })
+    this.change({ where, ...next, open, seen: this.state.seen || where !== 'unknown' })
   }
 
   /** The notice is showing: it counts as shown for this trip. */
@@ -188,6 +206,7 @@ export class AwayStore {
     const next = { ...this.state, ...patch }
     if (
       next.where === this.state.where &&
+      next.seen === this.state.seen &&
       next.quality === this.state.quality &&
       next.open === this.state.open &&
       next.snoozedOn === this.state.snoozedOn &&
@@ -205,6 +224,7 @@ export class AwayStore {
     if (!storage) return
     try {
       storage.setItem(AWAY_QUALITY_KEY, this.state.quality)
+      if (this.state.seen) storage.setItem(AWAY_SEEN_KEY, 'true')
       if (this.state.trip) storage.setItem(AWAY_TRIP_KEY, JSON.stringify(this.state.trip))
       else storage.removeItem(AWAY_TRIP_KEY)
       if (this.state.snoozedOn) storage.setItem(AWAY_SNOOZE_KEY, this.state.snoozedOn)
@@ -223,7 +243,7 @@ export const awayFromHome = new AwayStore()
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
-    if (event.key === null || [AWAY_QUALITY_KEY, AWAY_TRIP_KEY, AWAY_SNOOZE_KEY].includes(event.key)) awayFromHome.reload()
+    if (event.key === null || [AWAY_QUALITY_KEY, AWAY_TRIP_KEY, AWAY_SNOOZE_KEY, AWAY_SEEN_KEY].includes(event.key)) awayFromHome.reload()
   })
 }
 

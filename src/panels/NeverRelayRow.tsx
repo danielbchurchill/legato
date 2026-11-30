@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { neverUseRelay, setNeverUseRelay } from '../connect/connectionPath'
+import { useRelayApplies } from '../connect/relayApplies'
 import { Switch } from '../ui/Switch'
 import { SettingsRow } from './SettingsPrimitives'
 
@@ -13,6 +14,9 @@ import { SettingsRow } from './SettingsPrimitives'
  * is what keeps it at the server's own address. */
 export function NeverRelayRow() {
   const [on, setOn] = useState(neverUseRelay)
+  // #553: only where there's a relay to avoid, or a pin to take off.
+  const applies = useRelayApplies()
+  if (!applies && !on) return null
 
   return (
     <SettingsRow label="Never use the relay" align="start">

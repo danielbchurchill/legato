@@ -4,14 +4,26 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
 const roots: Root[] = []
+// Whether the server says it's linked to a legato.fm account. The row is
+// for a device with a relay to avoid (#553), so it's linked unless a test
+// says otherwise.
+let linked = true
 
 beforeEach(() => {
   localStorage.clear()
+  linked = true
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ legato: { serverId: 'abc', linked } })),
+  )
 })
 
 afterEach(() => {
   act(() => roots.splice(0).forEach((root) => root.unmount()))
+  vi.unstubAllGlobals()
   document.head.innerHTML = ''
   document.body.innerHTML = ''
 })
@@ -26,7 +38,10 @@ async function render() {
   document.body.appendChild(container)
   const root = createRoot(container)
   roots.push(root)
-  act(() => root.render(createElement(NeverRelayRow)))
+  await act(async () => {
+    root.render(createElement(NeverRelayRow))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
   return { container, connection, toggle: () => container.querySelector<HTMLButtonElement>('[role="switch"]') }
 }
 
@@ -80,5 +95,23 @@ describe('NeverRelayRow', () => {
     const after = await import('../config/serverHost')
     expect(after.SERVER_ORIGIN).toBe(window.location.origin)
     expect(after.RELAY_SERVER_ID).toBeNull()
+  })
+
+  // #553: with no legato.fm account linked there's no relay to avoid, and
+  // it was a switch about something its reader doesn't have.
+  it("isn't shown when the server isn't linked to legato.fm", async () => {
+    linked = false
+    const { toggle, container } = await render()
+    expect(toggle()).toBeNull()
+    expect(container.textContent).toBe('')
+  })
+
+  it('is still shown with the pin on, so it can be taken off', async () => {
+    linked = false
+    localStorage.setItem('legato:never-relay', 'true')
+    const { toggle } = await render()
+    expect(toggle()!.getAttribute('aria-checked')).toBe('true')
+    // Known as the page loads: the server isn't asked.
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

@@ -17,9 +17,14 @@ import { SettingsPage } from './SettingsPage'
 
 const roots: Root[] = []
 const requests: { method: string; path: string }[] = []
+// Whether the server says it's linked to a legato.fm account.
+let linked = false
 
 beforeEach(() => {
   localStorage.clear()
+  linked = false
+  // The store is one per page: back to a device the server never placed.
+  awayFromHome.reload()
   history.replaceState(null, '')
   requests.length = 0
   vi.stubGlobal(
@@ -54,7 +59,9 @@ beforeEach(() => {
             ? [{ type: 'missing_file', fileId: 1, filePath: '/a.flac', nodeId: 2, nodeTitle: 'A', missingSince: '' }]
             : path === '/tag-manager/counts'
               ? { unmatched: 1, label: 0, release_date: 0, release_type: 0, bpm: 0 }
-              : []
+              : path === '/auth/status'
+                ? { legato: { serverId: 'abc', linked } }
+                : []
       return { ok: true, status: 200, json: async () => body } as Response
     }),
   )
@@ -143,6 +150,8 @@ describe('Settings on the phone', () => {
 
   // #412: Away from home, after the stream quality.
   it('picks Away from home from a native select, and follows the notice choosing it', async () => {
+    // A device the server has placed at home: one on its tailnet (#553).
+    act(() => awayFromHome.setWhereabouts('home'))
     const { container } = await render()
     const selects = [...container.querySelectorAll<HTMLSelectElement>('select')].map((s) => s.getAttribute('aria-label'))
     expect(selects).toEqual(['Stream quality', 'Away from home'])
@@ -163,13 +172,32 @@ describe('Settings on the phone', () => {
   })
 
   it("says what away from home means first in the playback card's note", async () => {
+    act(() => awayFromHome.setWhereabouts('home'))
+    linked = true
     const { container } = await render()
     expect(container.textContent).toContain(
       'Away from home is when your server sees this device reach it over Tailscale from outside your home network. With never use legato.fm on, this device only connects to a server directly. Away from home, a server on your home network is out of reach.',
     )
   })
 
+  // #553: neither row means anything to a device that uses neither.
+  it('has only the stream quality, and no note, on a device with no tailnet and no relay', async () => {
+    const { container } = await render()
+    expect([...container.querySelectorAll('select')].map((s) => s.getAttribute('aria-label'))).toEqual(['Stream quality'])
+    expect(switchNamed(container, "Never connect through legato.fm's relay on this device")).toBeNull()
+    expect(container.textContent).not.toContain('Tailscale')
+    expect(container.textContent).not.toContain('legato.fm on')
+  })
+
+  it("explains only the row that's showing", async () => {
+    linked = true
+    const { container } = await render()
+    expect(container.textContent).toContain('With never use legato.fm on, this device only connects to a server directly.')
+    expect(container.textContent).not.toContain('Tailscale')
+  })
+
   it("turns this device's never use legato.fm on and off", async () => {
+    linked = true
     const { container } = await render()
     const toggle = switchNamed(container, "Never connect through legato.fm's relay on this device")!
     expect(toggle.getAttribute('aria-checked')).toBe('false')

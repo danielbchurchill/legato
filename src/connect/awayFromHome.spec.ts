@@ -9,6 +9,8 @@ import {
   localDate,
   noticeDue,
   type AwayState,
+  AWAY_SEEN_KEY,
+  awayApplies,
 } from './awayFromHome'
 
 // #412's rule, as DESIGN.md's "Away from home" has it.
@@ -223,6 +225,34 @@ describe('storage', () => {
     phone.storage.setItem(AWAY_SNOOZE_KEY, 'yesterday')
     phone.launch()
     expect(phone.store.snapshot()).toMatchObject({ quality: 'tell', trip: null, snoozedOn: null })
+  })
+})
+
+// #553: Settings only offers Away from home to a device it can do
+// something for.
+describe('whether Away from home applies to this device', () => {
+  it("doesn't, on a device the server has only ever answered \"don't know\" for", () => {
+    const laptop = device()
+    expect(awayApplies(laptop.store.snapshot())).toBe(false)
+    laptop.store.setWhereabouts('unknown')
+    expect(awayApplies(laptop.store.snapshot())).toBe(false)
+    expect(laptop.storage.getItem(AWAY_SEEN_KEY)).toBeNull()
+  })
+
+  it('does once the server places it at home or away, and on every launch after', () => {
+    const phone = device()
+    phone.store.setWhereabouts('home')
+    expect(awayApplies(phone.store.snapshot())).toBe(true)
+    expect(phone.storage.getItem(AWAY_SEEN_KEY)).toBe('true')
+    phone.launch()
+    expect(phone.store.snapshot().where).toBe('unknown')
+    expect(awayApplies(phone.store.snapshot())).toBe(true)
+  })
+
+  it('does for a device that already chose, or is part-way through a trip', () => {
+    expect(awayApplies({ seen: false, quality: 'standard', trip: null })).toBe(true)
+    expect(awayApplies({ seen: false, quality: 'tell', trip: { startedOn: '2026-11-09', shown: true } })).toBe(true)
+    expect(awayApplies({ seen: false, quality: 'tell', trip: null })).toBe(false)
   })
 })
 

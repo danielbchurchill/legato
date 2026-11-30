@@ -3,7 +3,8 @@ import { AccountAvatar } from '../auth/AccountAvatar'
 import { useAccount } from '../auth/accountContext'
 import { RELAY_SERVER_ID, SERVER_ORIGIN } from '../config/serverHost'
 import { neverUseRelay, setNeverUseRelay } from '../connect/connectionPath'
-import { AWAY_QUALITY_OPTIONS, awayFromHome, useAwayFromHome } from '../connect/awayFromHome'
+import { AWAY_QUALITY_OPTIONS, awayApplies, awayFromHome, useAwayFromHome } from '../connect/awayFromHome'
+import { useRelayApplies } from '../connect/relayApplies'
 import { serverWords } from '../connect/awayNotice'
 import { readLastSeen } from '../connect/lastSeen'
 import { openConnectScreen } from '../connect/openConnect'
@@ -80,14 +81,7 @@ export function SettingsPage({ settings, updateSettings, themePreference, onSetT
         <PageRow label="Insights" onClick={() => pushPhonePage('insights')} chevron />
       </PageGroup>
 
-      <PageGroup
-        label="playback"
-        note={`Away from home is when ${serverWords(readLastSeen(SERVER_ORIGIN)?.name)} sees this device reach it over Tailscale from outside your home network. With never use legato.fm on, this device only connects to a server directly. Away from home, a server on your home network is out of reach.`}
-      >
-        <QualityRow />
-        <AwayRow />
-        <NeverRelayRow />
-      </PageGroup>
+      <PlaybackGroup />
 
       <PageGroup label="map & motion">
         <PageRow
@@ -257,6 +251,29 @@ function QualityRow() {
   )
 }
 
+/* The stream quality, and the two rows that only some devices have a use
+ * for (#553): Away from home on a device the server has seen on its
+ * tailnet, and never use legato.fm where there's a relay to avoid. The
+ * card's note explains whichever of them is showing. */
+function PlaybackGroup() {
+  const away = awayApplies(useAwayFromHome())
+  const [pinned] = useState(neverUseRelay)
+  const relay = useRelayApplies() || pinned
+  const note = [
+    away ? `Away from home is when ${serverWords(readLastSeen(SERVER_ORIGIN)?.name)} sees this device reach it over Tailscale from outside your home network.` : null,
+    relay ? 'With never use legato.fm on, this device only connects to a server directly. Away from home, a server on your home network is out of reach.' : null,
+  ]
+    .filter((line) => line != null)
+    .join(' ')
+  return (
+    <PageGroup label="playback" note={note || undefined}>
+      <QualityRow />
+      {away && <AwayRow />}
+      {relay && <NeverRelayRow />}
+    </PageGroup>
+  )
+}
+
 /* #412's Away from home, after the stream quality: tell me, standard while
  * away, or the same as at home, in the platform's own picker as the stream
  * quality's is. The notice's own choices set it too, so it follows the
@@ -295,9 +312,9 @@ function AwayRow() {
   )
 }
 
-/* #118's pin, for this device only. Shown on every phone, as the desktop's
- * row is: since #365 a page a server served can take its route through
- * legato.fm, and the pin is what stops it (serverHost.ts). */
+/* #118's pin, for this device only: since #365 a page a server served can
+ * take its route through legato.fm, and the pin is what stops it
+ * (serverHost.ts). Shown where there's such a route (PlaybackGroup). */
 function NeverRelayRow() {
   const [on, setOn] = useState(neverUseRelay)
   return (
