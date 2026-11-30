@@ -2,9 +2,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createSocket, type RemoteInfo, type Socket } from "node:dgram";
 import { existsSync } from "node:fs";
 import { BlockList, isIPv4 } from "node:net";
-import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 import type { Answer, Packet, Question } from "dns-packet";
 import makeMdns from "multicast-dns";
+import { lanInterfaces, localAddressToward, type LanInterface } from "../network/interfaces.js";
 
 // Issue #117: this server advertises `_legato._tcp` on the LAN, so the
 // desktop app can list it under "servers on this network" without anyone
@@ -71,55 +71,9 @@ export function hostLabel(serverId: string): string {
   return `legato-${serverId.slice(0, 12)}.local`;
 }
 
-// An interface the responder answers on. It joins the mDNS group and sends
-// from `address`, the first of its `ipv4` addresses, takes a client on one
-// of its IPv4 `subnets` (CIDRs, as networkInterfaces() gives them) to be on
-// its link, and has `addresses` of its own to advertise there. A client on
-// wlan0 can reach wlan0's address, but not necessarily eth0's, and never
-// tailscale0's 100.64.0.0/10 one unless it runs Tailscale itself. The
-// `loopback` interface answers clients on this same machine, which can
-// reach every address, so it has none of its own.
-export type LanInterface = {
-  name: string;
-  address: string;
-  ipv4: string[];
-  subnets: string[];
-  addresses: string[];
-  loopback?: boolean;
-};
-
-// Every interface a client could ask on: each one with an IPv4 address,
-// since the responder multicasts over IPv4, and loopback. Linux lists an
-// alias label (eth0:1) under a name of its own, but it's the same link as
-// eth0, so its addresses go with eth0's. Elsewhere a colon is just part of
-// a name: Windows can have adapters called "VPN: Work" and "VPN: Home".
-// IPv6 link-local addresses aren't advertised: a URL can't use one without
-// its interface's scope id.
-export function lanInterfaces(
-  table: ReturnType<typeof networkInterfaces> = networkInterfaces(),
-  platform: NodeJS.Platform = process.platform,
-): LanInterface[] {
-  const devices = new Map<string, NetworkInterfaceInfo[]>();
-  for (const [name, entries] of Object.entries(table)) {
-    const device = platform === "linux" ? name.replace(/:.*$/, "") : name;
-    devices.set(device, [...(devices.get(device) ?? []), ...(entries ?? [])]);
-  }
-  const out: LanInterface[] = [];
-  for (const [name, entries] of devices) {
-    const ipv4 = entries.filter((e) => e.family === "IPv4");
-    if (ipv4.length === 0) continue;
-    const own = { name, address: ipv4[0]!.address, ipv4: ipv4.map((e) => e.address) };
-    // A netmask that isn't one (no cidr) still leaves the address itself.
-    const subnets = ipv4.map((e) => e.cidr ?? `${e.address}/32`);
-    if (ipv4.some((e) => e.internal)) {
-      if (!out.some((i) => i.loopback)) out.push({ ...own, subnets, addresses: [], loopback: true });
-      continue;
-    }
-    const usable = entries.filter((e) => !e.internal && !(e.family === "IPv6" && /^fe80:/i.test(e.address)));
-    out.push({ ...own, subnets, addresses: usable.map((e) => e.address) });
-  }
-  return out;
-}
+// Which interfaces there are, and the addresses each one advertises, come
+// from lanInterfaces() in network/interfaces.ts, which the desktop app's
+// phone address (issue #548) reads too.
 
 // Subnets in CIDR form, to check a client's address against.
 export function subnetList(cidrs: string[]): BlockList {
@@ -269,42 +223,15 @@ export function stillJoined(socket: Pick<Socket, "addMembership">, address: stri
   }
 }
 
-// The address this machine reaches `source` from. For a client on none of
-// the server's subnets, that's the best guess at which link it's on: on
-// Linux every socket hears the group on every interface, so the socket
-// that heard it doesn't say. Connecting a UDP socket sends nothing; it only
-// asks the routing table.
-export function localAddressToward(source: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const probe = createSocket("udp4");
-    let settled = false;
-    const done = (address: string | null) => {
-      if (settled) return;
-      settled = true;
-      probe.close();
-      resolve(address);
-    };
-    const local = () => {
-      try {
-        return probe.address().address;
-      } catch {
-        return null;
-      }
-    };
-    probe.on("error", () => done(null));
-    try {
-      probe.connect(MDNS_PORT, source, () => done(local()));
-    } catch {
-      done(null);
-    }
-  });
-}
-
 export type ResponderOptions = {
   log: AdvertiseLog;
   interfaces?: () => LanInterface[];
   openSocket?: (iface: LanInterface) => MdnsSocket;
-  // localAddressToward, so the spec can say where a client is.
+  // localAddressToward, so the spec can say where a client is. For a client
+  // on none of the server's subnets, the address the route to it leaves
+  // from is the best guess at which link it's on: on Linux every socket
+  // hears the group on every interface, so the socket that heard it doesn't
+  // say.
   route?: (source: string) => Promise<string | null>;
   // How often to look for an interface or address that came or went (DHCP,
   // a cable plugged in, a laptop changing networks), and announce on it.
@@ -361,7 +288,7 @@ export function startResponder(ad: Advertisement, options: ResponderOptions): Ad
   const { log } = options;
   const interfaces = options.interfaces ?? (() => lanInterfaces());
   const openSocket = options.openSocket ?? openMdnsSocket;
-  const route = options.route ?? localAddressToward;
+  const route = options.route ?? ((source: string) => localAddressToward(source, MDNS_PORT));
   const host = hostLabel(ad.serverId);
   let links = new Map<string, Link>();
   let label = instanceLabel(ad.name);

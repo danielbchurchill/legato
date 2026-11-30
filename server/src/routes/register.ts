@@ -33,6 +33,7 @@ import { authRoutes } from "./auth.js";
 import { accountRoutes } from "./account.js";
 import { fsBrowseRoutes } from "./fs-browse.js";
 import { importRoutes } from "./import.js";
+import { phoneAddressRoutes } from "./phone-address.js";
 
 // Every API route plugin, in one list (issue #112). Lives outside index.ts
 // so auth/gate.spec.ts can build the real route table — not a copy of it —
@@ -72,4 +73,5 @@ export async function registerRoutes(app: FastifyInstance, db: Database): Promis
   await app.register(accountRoutes(db), { prefix: "/api/v1" });
   await app.register(fsBrowseRoutes(), { prefix: "/api/v1" });
   await app.register(importRoutes(db), { prefix: "/api/v1" });
+  await app.register(phoneAddressRoutes(), { prefix: "/api/v1" });
 }
