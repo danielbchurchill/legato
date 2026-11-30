@@ -7,7 +7,7 @@
   <img src="site/public/images/hero-light-1440.webp" alt="Legato's map with Highway 61 Revisited selected: its connections lit on the graph, a preview card beside it, and its article open on the right." />
 </picture>
 
-> **Status: early beta.** The home server has [releases](https://github.com/danielbchurchill/legato/releases), and the install options below use them. The desktop app has no signed builds yet. [legato.fm](https://legato.fm) has the waitlist.
+> **Status: public beta.** [legato.fm](https://legato.fm/#download) has the desktop app for Mac, Windows and Linux. It isn't signed yet, so macOS and Windows warn the first time it opens. The home server has [releases](https://github.com/danielbchurchill/legato/releases) too, and the install options below use them.
 
 ## What it does
 
@@ -51,12 +51,12 @@ The one paid product, once it launches, is **Legato Relay**: an always-on bridge
 
 | | Guide |
 |---|---|
+| Desktop app (macOS, Windows, Linux) | Download it from [legato.fm](https://legato.fm/#download). [docs/install/desktop.md](docs/install/desktop.md) has the first-launch steps, or [build from source](#building-from-source) |
 | Docker / Docker Compose | [docs/install/docker.md](docs/install/docker.md) |
 | Synology (Container Manager) | [docs/install/synology.md](docs/install/synology.md) |
 | Unraid | [packaging/unraid](packaging/unraid) |
 | Linux, with a one-line install script and a systemd user service | `curl -fsSL https://legato.fm/install.sh \| sh -s -- --library=/path/to/music` |
 | macOS, with Homebrew | [packaging/homebrew](packaging/homebrew) |
-| Desktop app (macOS, Windows, Linux) | [docs/install/desktop.md](docs/install/desktop.md), or [build from source](#building-from-source) |
 
 On first start, a headless server shows a short setup code. Open `http://<your server>:8899/setup` on your home network to create the owner account, then add your music folder.
 

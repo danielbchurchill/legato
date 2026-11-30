@@ -1,6 +1,6 @@
 # The desktop app
 
-Every release has the desktop app for macOS, Windows and Linux on its [release page](https://github.com/danielbchurchill/legato/releases/latest). The app carries its own Legato server, with ffmpeg and fpcalc, so there's nothing else to install. It plays from your music folders natively, and serves them to your phone and other devices while it's open, or from the tray (the menu bar, on a Mac) once its window is closed.
+The desktop app for macOS, Windows and Linux is on [legato.fm](https://legato.fm/#download), and on every release's [release page](https://github.com/danielbchurchill/legato/releases/latest). The app carries its own Legato server, with ffmpeg and fpcalc, so there's nothing else to install. It plays from your music folders natively, and serves them to your phone and other devices while it's open, or from the tray (the menu bar, on a Mac) once its window is closed.
 
 | Computer | Download |
 |---|---|
