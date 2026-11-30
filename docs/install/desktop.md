@@ -57,6 +57,13 @@ sudo apt install ./legato_<version>_amd64.deb
 
 It adds Legato to your applications menu, and `legato-desktop` starts it from a terminal.
 
+## Setting it up
+
+The first time Legato opens, it asks for two things.
+
+1. **A password.** Type one twice, with your name if you like, and click **continue**. Your phone and your other devices sign in to this computer's music with it. It stays on this computer and works without an internet connection. Up to v0.5.0 this screen says "Create the owner for this server" and its button is **create owner**. It's the same step.
+2. **Your music.** Legato lists the folders on this computer that look like a music library, each with a count of what's in it. Click one, or click **Choose another folder** and pick it yourself. The first scan starts straight away, and albums appear on the map as it reaches them. You can add more folders later under **Settings → library**.
+
 ## Using a server on another machine
 
 The app plays from the server it carries, but it can use a Legato server on another computer instead: a NAS, a Raspberry Pi, or another always-on machine running a headless install ([the ways to run it](../../README.md#ways-to-run-it): Docker, Synology, Unraid, the Linux install script or Homebrew). Everything you see, the map, the library, playlists and play history, then comes from that server.
