@@ -1,0 +1,100 @@
+import { createSocket } from "node:dgram";
+import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
+
+/* This machine's network interfaces, told apart the one way for everything
+ * that needs to know which network is which:
+ *   - the mDNS responder answers on each one with its own addresses
+ *     (discovery/advertise.ts, issue #326);
+ *   - the away-from-home check counts only the home network's subnets as
+ *     home (tailscale/where.ts, issue #412).
+ * All of it is os.networkInterfaces(), read when asked, so it's the same
+ * TypeScript on macOS, Windows and Linux, and the specs pass a table in. */
+
+// An interface the responder answers on. It joins the mDNS group and sends
+// from `address`, the first of its `ipv4` addresses, takes a client on one
+// of its IPv4 `subnets` (CIDRs, as networkInterfaces() gives them) to be on
+// its link, and has `addresses` of its own to advertise there. A client on
+// wlan0 can reach wlan0's address, but not necessarily eth0's, and never
+// tailscale0's 100.64.0.0/10 one unless it runs Tailscale itself. The
+// `loopback` interface answers clients on this same machine, which can
+// reach every address, so it has none of its own.
+export type LanInterface = {
+  name: string;
+  address: string;
+  ipv4: string[];
+  subnets: string[];
+  addresses: string[];
+  loopback?: boolean;
+};
+
+// Every interface a client could ask on: each one with an IPv4 address,
+// since the responder multicasts over IPv4, and loopback. Linux lists an
+// alias label (eth0:1) under a name of its own, but it's the same link as
+// eth0, so its addresses go with eth0's. Elsewhere a colon is just part of
+// a name: Windows can have adapters called "VPN: Work" and "VPN: Home".
+// IPv6 link-local addresses aren't advertised: a URL can't use one without
+// its interface's scope id.
+export function lanInterfaces(
+  table: ReturnType<typeof networkInterfaces> = networkInterfaces(),
+  platform: NodeJS.Platform = process.platform,
+): LanInterface[] {
+  const devices = new Map<string, NetworkInterfaceInfo[]>();
+  for (const [name, entries] of Object.entries(table)) {
+    const device = platform === "linux" ? name.replace(/:.*$/, "") : name;
+    devices.set(device, [...(devices.get(device) ?? []), ...(entries ?? [])]);
+  }
+  const out: LanInterface[] = [];
+  for (const [name, entries] of devices) {
+    const ipv4 = entries.filter((e) => e.family === "IPv4");
+    if (ipv4.length === 0) continue;
+    const own = { name, address: ipv4[0]!.address, ipv4: ipv4.map((e) => e.address) };
+    // A netmask that isn't one (no cidr) still leaves the address itself.
+    const subnets = ipv4.map((e) => e.cidr ?? `${e.address}/32`);
+    if (ipv4.some((e) => e.internal)) {
+      if (!out.some((i) => i.loopback)) out.push({ ...own, subnets, addresses: [], loopback: true });
+      continue;
+    }
+    const usable = entries.filter((e) => !e.internal && !(e.family === "IPv6" && /^fe80:/i.test(e.address)));
+    out.push({ ...own, subnets, addresses: usable.map((e) => e.address) });
+  }
+  return out;
+}
+
+// Interfaces whose networks aren't the home network: Tailscale's own
+// (tailscale0 on Linux, utun on a Mac, "Tailscale" on Windows), and the
+// bridges Docker, libvirt and the like make for their guests.
+const NOT_HOME_INTERFACE = /^(tailscale|utun|docker|br-|veth|virbr|vmnet|vboxnet|cni|flannel|podman|lxcbr|lxdbr)/i;
+
+/** Whether an interface, by its name, can be on the home network at all. */
+export function isHomeInterface(name: string): boolean {
+  return !NOT_HOME_INTERFACE.test(name);
+}
+
+// The address this machine reaches `destination` from: the routing table's
+// answer, with nothing sent. Connecting a UDP socket only asks the table.
+// Null when there's no route (no network) or the system won't say.
+export function localAddressToward(destination: string, port = 9): Promise<string | null> {
+  return new Promise((resolve) => {
+    const probe = createSocket("udp4");
+    let settled = false;
+    const done = (address: string | null) => {
+      if (settled) return;
+      settled = true;
+      probe.close();
+      resolve(address);
+    };
+    const local = () => {
+      try {
+        return probe.address().address;
+      } catch {
+        return null;
+      }
+    };
+    probe.on("error", () => done(null));
+    try {
+      probe.connect(port, destination, () => done(local()));
+    } catch {
+      done(null);
+    }
+  });
+}

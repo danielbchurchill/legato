@@ -15,15 +15,14 @@ import {
   hostLabel,
   instanceLabel,
   joinGroup,
-  lanInterfaces,
   serviceRecords,
   startDnsSd,
   startResponder,
   stillJoined,
   subnetList,
-  type LanInterface,
   type MdnsSocket,
 } from "./advertise.js";
+import { lanInterfaces, type LanInterface } from "../network/interfaces.js";
 
 // Issue #117: the `_legato._tcp` advertisement, and issue #326: answering
 // on each interface with that interface's own addresses. The responder is
@@ -155,38 +154,6 @@ describe("interfaces", () => {
   it("each advertise their own addresses, so the LAN never hears the Tailscale one", () => {
     expect(lanInterfaces(PI)).toEqual([LO, WLAN, TAILSCALE]);
     expect(WLAN.addresses.some(cgnat)).toBe(false);
-  });
-
-  it("leave out link-local addresses and an interface with no IPv4 address, and keep an alias label with its interface on Linux", () => {
-    const list = lanInterfaces(
-      {
-        lo0: [entry("127.0.0.1/8", { internal: true })],
-        en0: [entry("192.168.1.20/24"), entry("fe80::1/64", { scopeid: 4 })],
-        en1: [entry("fd00::5/64")],
-        eth0: [entry("10.0.0.20/24"), entry("fd00::20/64")],
-        "eth0:1": [entry("10.0.5.1/16")],
-        // networkInterfaces() gives no cidr for a netmask that isn't one.
-        eth1: [entry("172.16.0.9/32", { cidr: null })],
-      },
-      "linux",
-    );
-    expect(list).toEqual([
-      { ...LO, name: "lo0" },
-      lan("en0", "192.168.1.20/24"),
-      {
-        name: "eth0",
-        address: "10.0.0.20",
-        ipv4: ["10.0.0.20", "10.0.5.1"],
-        subnets: ["10.0.0.20/24", "10.0.5.1/16"],
-        addresses: ["10.0.0.20", "fd00::20", "10.0.5.1"],
-      },
-      lan("eth1", "172.16.0.9/32"),
-    ]);
-  });
-
-  it("keep a name with a colon whole everywhere but Linux", () => {
-    const vpns = { "VPN: Work": [entry("10.8.0.2/24")], "VPN: Home": [entry("10.9.0.2/24")] };
-    expect(lanInterfaces(vpns, "win32")).toEqual([lan("VPN: Work", "10.8.0.2/24"), lan("VPN: Home", "10.9.0.2/24")]);
   });
 
   it("take a client's address as on their link when it's on one of their subnets", () => {

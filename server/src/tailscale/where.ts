@@ -1,6 +1,7 @@
 import { BlockList, isIP } from "node:net";
 import type { NetworkInterfaceInfo } from "node:os";
 import { isTailnetAddress } from "../auth/clientAddress.js";
+import { isHomeInterface } from "../network/interfaces.js";
 
 /* Issue #412: whether a device reaching this server over Tailscale is at
  * home or away from it, read off how this machine's tailscaled reaches it.
@@ -27,19 +28,15 @@ export type TailscaleStatus = { Self?: SelfStatus | null; Peer?: Record<string, 
 /** One of this machine's own networks: an address and its prefix length. */
 export type LocalNetwork = { address: string; prefix: number; family: "ipv4" | "ipv6" };
 
-// Interfaces whose networks aren't the home network: Tailscale's own
-// (tailscale0 on Linux, utun on a Mac, "Tailscale" on Windows), and the
-// bridges Docker, libvirt and the like make for their guests. A peer's
-// endpoint inside a container's bridge isn't a sign it's at home.
-const NOT_HOME_INTERFACE = /^(tailscale|utun|docker|br-|veth|virbr|vmnet|vboxnet|cni|flannel|podman|lxcbr|lxdbr)/i;
-
 /** This machine's own networks, from os.networkInterfaces(): every
  * interface's address and prefix, IPv6 included, less loopback, Tailscale's
- * own addresses and the container bridges above. */
+ * own addresses and the container bridges isHomeInterface() leaves out
+ * (network/interfaces.ts). A peer's endpoint inside a container's bridge
+ * isn't a sign it's at home. */
 export function localNetworks(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): LocalNetwork[] {
   const networks: LocalNetwork[] = [];
   for (const [name, addresses] of Object.entries(interfaces)) {
-    if (NOT_HOME_INTERFACE.test(name)) continue;
+    if (!isHomeInterface(name)) continue;
     for (const info of addresses ?? []) {
       if (info.internal || isTailnetAddress(info.address)) continue;
       const prefix = Number(info.cidr?.split("/")[1]);
