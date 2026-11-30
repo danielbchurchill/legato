@@ -9,6 +9,7 @@
 //! Linux trays only ever show the menu, so it has to carry every action;
 //! nothing here relies on a left-click handler.
 
+use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Manager, Wry};
@@ -113,6 +114,70 @@ pub fn refresh(app: &AppHandle) {
   let _ = tray.icon.set_tooltip(Some(status_text));
 }
 
+/// Where this platform puts the icon, for the first-close notice (#552,
+/// close_notice.rs) to name. closeNotice.ts's IconPlace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IconPlace {
+  MenuBar,
+  NotificationArea,
+  /// A Linux panel that's showing StatusNotifierItem icons right now.
+  Tray,
+  /// Linux, with no StatusNotifierItem host. The icon may still be there:
+  /// libayatana-appindicator falls back to an old XEmbed tray icon, which an
+  /// X11 panel such as i3bar or LXDE's shows. It may not: stock GNOME has
+  /// neither. So the shell can't tell, and the notice says both.
+  TrayUnconfirmed,
+}
+
+/// Asks the session bus on Linux, so not on the main thread.
+pub fn icon_place() -> IconPlace {
+  if cfg!(target_os = "macos") {
+    IconPlace::MenuBar
+  } else if cfg!(target_os = "windows") {
+    IconPlace::NotificationArea
+  } else {
+    linux_place(status_notifier_host())
+  }
+}
+
+fn linux_place(host: bool) -> IconPlace {
+  if host {
+    IconPlace::Tray
+  } else {
+    IconPlace::TrayUnconfirmed
+  }
+}
+
+/// Whether a panel has registered with the StatusNotifierWatcher to show
+/// tray icons: KDE, COSMIC, GNOME with the AppIndicator extension, waybar.
+/// No session bus, no watcher, or no answer within half a second all count
+/// as no.
+#[cfg(target_os = "linux")]
+fn status_notifier_host() -> bool {
+  let ask = || -> zbus::Result<bool> {
+    let bus = zbus::blocking::connection::Builder::session()?.method_timeout(std::time::Duration::from_millis(500)).build()?;
+    let reply = bus.call_method(
+      Some("org.kde.StatusNotifierWatcher"),
+      "/StatusNotifierWatcher",
+      Some("org.freedesktop.DBus.Properties"),
+      "Get",
+      &("org.kde.StatusNotifierWatcher", "IsStatusNotifierHostRegistered"),
+    )?;
+    let value: zbus::zvariant::OwnedValue = reply.body().deserialize()?;
+    Ok(bool::try_from(value)?)
+  };
+  ask().unwrap_or_else(|e| {
+    log::info!("[tray] no StatusNotifierItem host to show the icon: {e}");
+    false
+  })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn status_notifier_host() -> bool {
+  false
+}
+
 pub fn show_main_window(app: &AppHandle) {
   if let Some(window) = app.get_webview_window("main") {
     let _ = window.unminimize();
@@ -130,5 +195,24 @@ mod tests {
     assert_eq!(labels(Status::Serving), ("Legato is serving your library", "Pause serving"));
     assert_eq!(labels(Status::Paused).1, "Resume serving");
     assert_eq!(labels(Status::Failed).1, "Try again");
+  }
+
+  #[test]
+  fn linux_names_the_tray_only_when_a_panel_is_showing_icons() {
+    assert_eq!(linux_place(true), IconPlace::Tray);
+    assert_eq!(linux_place(false), IconPlace::TrayUnconfirmed);
+  }
+
+  #[test]
+  fn this_platform_names_its_own_place() {
+    let expected = if cfg!(target_os = "macos") {
+      IconPlace::MenuBar
+    } else if cfg!(target_os = "windows") {
+      IconPlace::NotificationArea
+    } else {
+      // A test run has no panel; CI's Linux runner has no session bus.
+      return;
+    };
+    assert_eq!(icon_place(), expected);
   }
 }

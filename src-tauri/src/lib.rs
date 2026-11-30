@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use tauri::Manager;
 
+mod close_notice;
 mod discovery;
 mod import;
 mod instance;
@@ -15,6 +16,7 @@ mod server_process;
 mod serving;
 mod tray;
 mod updater;
+use close_notice::CloseNoticeState;
 use discovery::Discovery;
 use import::ImportState;
 use instance::Instance;
@@ -117,7 +119,9 @@ pub fn run() {
       // tray can start the server later, and it must die with the app too.
       server_process::install_signal_handler(app.handle());
       let serving = Serving::start(ProcessRunner(app.handle().clone()));
-      app.manage(ServingState::new(serving, serving::settings_file(app.handle())?));
+      let settings_file = serving::settings_file(app.handle())?;
+      app.manage(CloseNoticeState::new(&settings_file));
+      app.manage(ServingState::new(serving, settings_file));
 
       match server_process::stream_activity_file(app.handle()) {
         Ok(activity_file) => {
@@ -147,12 +151,19 @@ pub fn run() {
     // Closing the window hides it; the server keeps serving, and the tray
     // brings the window back. Only with a tray, though: without one a
     // hidden window would leave no way back in, so close quits as before.
+    // The first close on an install says so first (#552, close_notice.rs).
     .on_window_event(|window, event| {
       if let tauri::WindowEvent::CloseRequested { api, .. } = event {
         if window.app_handle().try_state::<tray::Tray>().is_some() {
           api.prevent_close();
-          let _ = window.hide();
+          close_notice::close_requested(window.app_handle());
         }
+      }
+    })
+    // A page that reloads takes a first-close notice it was showing with it.
+    .on_page_load(|webview, payload| {
+      if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+        close_notice::page_loading(webview.app_handle());
       }
     })
     .invoke_handler(tauri::generate_handler![
@@ -177,6 +188,8 @@ pub fn run() {
       serving::serving_settings,
       serving::set_launch_at_login,
       serving::set_keep_awake,
+      close_notice::close_notice_shown,
+      close_notice::close_notice_answer,
       updater::desktop_update,
       updater::desktop_update_restart,
       updater::update_check_settings,

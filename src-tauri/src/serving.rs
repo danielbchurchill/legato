@@ -133,13 +133,19 @@ pub struct ShellSettings {
   /// Kept here rather than in the server's settings because it's this
   /// install's check: the server it talks to may be on another machine.
   pub update_check: bool,
+  /// Whether someone on this install has answered the notice the first
+  /// close shows (#552, close_notice.rs): that closing the window keeps
+  /// Legato running, and where its icon is. Until then, a close asks.
+  pub close_notice_answered: bool,
 }
 
 /// What a missing file, or a field it doesn't have yet, means: keep-awake
-/// is opt-in, and the update check is on.
+/// is opt-in, the update check is on, and the first-close notice hasn't
+/// been answered. That last one holds for an install that has been closing
+/// to the tray since before the notice existed, too: nobody told it.
 impl Default for ShellSettings {
   fn default() -> Self {
-    Self { keep_awake: false, update_check: true }
+    Self { keep_awake: false, update_check: true, close_notice_answered: false }
   }
 }
 
@@ -305,9 +311,9 @@ mod tests {
     let dir = std::env::temp_dir().join(format!("legato-serving-test-{}", std::process::id()));
     let file = dir.join("nested").join("shell-settings.json");
 
-    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: false, update_check: true }, "missing file");
-    ShellSettings { keep_awake: true, update_check: true }.save(&file).unwrap();
-    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: true });
+    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: false, update_check: true, close_notice_answered: false }, "missing file");
+    ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false }.save(&file).unwrap();
+    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false });
 
     std::fs::write(&file, "{ not json").unwrap();
     assert_eq!(ShellSettings::load(&file), ShellSettings::default(), "corrupt file");
@@ -321,7 +327,7 @@ mod tests {
     let file = dir.join("shell-settings.json");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&file, r#"{ "keepAwake": true }"#).unwrap();
-    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: true });
+    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false });
     std::fs::remove_dir_all(&dir).unwrap();
   }
 
@@ -332,7 +338,7 @@ mod tests {
 
     ShellSettings::change(&file, |s| s.update_check = false).unwrap();
     ShellSettings::change(&file, |s| s.keep_awake = true).unwrap();
-    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: false });
+    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: false, close_notice_answered: false });
 
     ShellSettings::change(&file, |s| s.keep_awake = false).unwrap();
     assert!(!ShellSettings::load(&file).update_check, "turning keep-awake off turned the update check back on");
