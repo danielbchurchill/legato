@@ -1302,7 +1302,12 @@ pub fn queue_play(state: State<PlaybackState>, timing: Option<StartTiming>) -> R
   if log::log_enabled!(log::Level::Info) {
     log::info!("{line}");
   } else {
-    eprintln!("{line}");
+    // Not eprintln!, which panics when the write fails, here on the main
+    // thread: stderr piped to a program that has exited (EPIPE, since Rust
+    // ignores SIGPIPE), or a journal socket whose journald restarted. A
+    // diagnostic line must never be what stops playback.
+    use io::Write;
+    let _ = writeln!(io::stderr(), "{line}");
   }
   Ok(())
 }
