@@ -10,14 +10,15 @@ import type { Settings } from '../hooks/useSettings'
  * from each side, and fade away as the sheet comes up to large, where the
  * sheet's own dim covers the map. */
 
-/* The handoff's labels, and each type's colour on the map. The chips show
+/* The handoff's labels, but for its "credits", which the app calls people
+ * (mapShow.ts), and each type's colour on the map. The chips show
  * and hide the same node types the desktop's map options do: the same
  * settings, so the map is the same on both. */
 const CHIP: Record<ShowKey, { label: string; color: string }> = {
   showArtists: { label: 'artists', color: 'var(--color-node-artist)' },
   showReleases: { label: 'albums', color: 'var(--color-node-release)' },
   showTracks: { label: 'tracks', color: 'var(--color-node-recording)' },
-  showCreditNodes: { label: 'credits', color: 'var(--color-node-credit)' },
+  showCreditNodes: { label: 'people', color: 'var(--color-node-credit)' },
 }
 
 /* How far under the status bar the controls end (6 + 48 + 10 + 32), and

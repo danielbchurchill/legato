@@ -912,7 +912,7 @@ export default function App() {
     // way out when the server this client points at isn't there.
     main = (
       <Centered>
-        {path === 'embedded' ? 'starting legato-server…' : 'connecting…'}
+        {path === 'embedded' ? 'starting Legato…' : 'connecting…'}
         {offerAnother && <Button onClick={() => openConnectScreen('unreachable')}>connect to a different server</Button>}
       </Centered>
     )

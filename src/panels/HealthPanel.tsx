@@ -95,7 +95,7 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
   const attention: { list: WorklistKind; label: string; status: Status; count: number }[] = [
     { list: 'duplicates', label: 'Possible duplicates', status: 'warn', count: count('fuzzy_pending') },
     { list: 'missing', label: 'Missing files', status: 'bad', count: count('missing_file') + count('wont_decode') },
-    { list: 'enrichment', label: 'Enrichment to confirm', status: 'warn', count: count('enrichment_flag') },
+    { list: 'enrichment', label: 'Lookups to confirm', status: 'warn', count: count('enrichment_flag') },
     {
       list: 'tag-writes',
       label: 'Tag writes to review',

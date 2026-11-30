@@ -37,15 +37,15 @@ describe('MapControls', () => {
     expect(chip('tracks').getAttribute('aria-pressed')).toBe('true')
     // Producers and engineers are on the map until switched off, as on
     // the desktop.
-    expect(chip('credits').getAttribute('aria-pressed')).toBe('true')
-    expect(render({ showCreditNodes: 'false' }).chip('credits').getAttribute('aria-pressed')).toBe('false')
+    expect(chip('people').getAttribute('aria-pressed')).toBe('true')
+    expect(render({ showCreditNodes: 'false' }).chip('people').getAttribute('aria-pressed')).toBe('false')
   })
 
   it('toggles the same settings the map options do', () => {
     const { chip, updateSettings } = render({ showTracks: 'false', showCreditNodes: 'true' })
     expect(chip('tracks').getAttribute('aria-pressed')).toBe('false')
     act(() => chip('tracks').click())
-    act(() => chip('credits').click())
+    act(() => chip('people').click())
     act(() => chip('artists').click())
     expect(updateSettings.mock.calls).toEqual([[{ showTracks: 'true' }], [{ showCreditNodes: 'false' }], [{ showArtists: 'false' }]])
   })

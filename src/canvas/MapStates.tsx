@@ -79,7 +79,7 @@ export function FirstScanCard({ progress, phone }: { progress: ScanProgress | nu
           )
         })}
       </ol>
-      <span className="text-small text-[var(--color-ink-3)]">You can play music while this runs. Nodes appear as they're matched.</span>
+      <span className="text-small text-[var(--color-ink-3)]">You can play music while this runs. Artists and albums appear as they're matched.</span>
     </div>
   )
 }

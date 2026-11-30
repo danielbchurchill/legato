@@ -55,15 +55,15 @@ describe('the map options popover (#467)', () => {
   it('has a producer labels switch beside artist labels, on until it is turned off', () => {
     const { container, switchFor, updateSettings } = render({ showCreditNodes: 'true' })
     const switches = [...container.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label'))
-    expect(switches.indexOf('Producer labels')).toBe(switches.indexOf('Artist labels') + 1)
-    expect(switchFor('Producer labels').getAttribute('aria-checked')).toBe('true')
-    act(() => switchFor('Producer labels').click())
+    expect(switches.indexOf('People labels')).toBe(switches.indexOf('Artist labels') + 1)
+    expect(switchFor('People labels').getAttribute('aria-checked')).toBe('true')
+    act(() => switchFor('People labels').click())
     expect(updateSettings).toHaveBeenLastCalledWith({ showCreditLabels: 'false' })
   })
 
   it('reads a saved producer labels setting', () => {
     const { switchFor } = render({ showCreditLabels: 'false' })
-    expect(switchFor('Producer labels').getAttribute('aria-checked')).toBe('false')
+    expect(switchFor('People labels').getAttribute('aria-checked')).toBe('false')
   })
 
   it('moves gravity, the center force, a step at a time', () => {
@@ -75,8 +75,8 @@ describe('the map options popover (#467)', () => {
 
   it('sizes every kind of node with one slider', () => {
     const { slider, press, updateSettings } = render({})
-    expect(slider('node size').getAttribute('aria-valuetext')).toBe('1.00×')
-    press(slider('node size'), 'ArrowRight')
+    expect(slider('dot size').getAttribute('aria-valuetext')).toBe('1.00×')
+    press(slider('dot size'), 'ArrowRight')
     expect(updateSettings).toHaveBeenLastCalledWith(Object.fromEntries(NODE_TYPES.map(({ type }) => [nodeSizeSettingKey(type), '1.05'])))
   })
 

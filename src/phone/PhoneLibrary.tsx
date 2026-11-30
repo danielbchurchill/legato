@@ -56,6 +56,9 @@ import { holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
 export type PhoneLibraryEntity = 'albums' | 'artists' | 'tracks' | 'credits'
 
 const ENTITIES: readonly PhoneLibraryEntity[] = ['albums', 'artists', 'tracks', 'credits']
+// The fourth is saved, and asked of the server, as "credits". It's drawn as
+// "people", the app's one name for them (panels/mapShow.ts).
+const ENTITY_LABEL: Record<PhoneLibraryEntity, string> = { albums: 'albums', artists: 'artists', tracks: 'tracks', credits: 'people' }
 
 /* Under a grid cover, from the frame: 8px, then a 19px title line and a
  * 16px artist line. */
@@ -135,7 +138,7 @@ export function PhoneLibrary({ onOpenNode, playback, noLibrary, onShowMap }: Pho
       <div role="group" aria-label="Show" className="scrollbar-none flex shrink-0 gap-[6px] overflow-x-auto px-[16px] pt-[15px]">
         {ENTITIES.map((value) => (
           <Chip key={value} size="lg" active={value === entity} onClick={() => setEntity(value)} className={CHIP_TARGET}>
-            {value}
+            {ENTITY_LABEL[value]}
           </Chip>
         ))}
       </div>
@@ -569,18 +572,18 @@ function Credits({ onOpen }: { onOpen: (id: number) => void }) {
           setDir(next)
         }}
       />
-      <Scroller scrollRef={scrollRef} label="Credits">
+      <Scroller scrollRef={scrollRef} label="People">
         {loading ? (
-          waitVisible && <RowsLoading height={PERSON_ROW} size={48} round label="Loading credits" />
+          waitVisible && <RowsLoading height={PERSON_ROW} size={48} round label="Loading people" />
         ) : total === 0 ? (
           <LibraryEmpty
-            title="No credits yet"
-            body="Producers and engineers appear here from your tags, and from MusicBrainz when enrichment is on."
+            title="No people yet"
+            body="Producers, engineers and players appear here from your tags, and from MusicBrainz when Look up metadata online is on."
           />
         ) : (
           <PagedRows
             scrollRef={scrollRef}
-            label="Credits"
+            label="People"
             rows={rows}
             total={total}
             ensureRange={ensureRange}

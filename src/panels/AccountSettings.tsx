@@ -1,3 +1,4 @@
+import { OWN_APP, accountWords } from '../auth/gateCopy'
 import { useRef, useState } from 'react'
 import { AccountAvatar } from '../auth/AccountAvatar'
 import { announceAccountChanged, canEditProfile, useAccount, type AccountUser } from '../auth/accountContext'
@@ -55,7 +56,7 @@ function ProfileGroup() {
   const touch = useTouchLayout()
   const [error, setError] = useState<string | null>(null)
   const name = user?.displayName ?? user?.email ?? (user?.role === 'owner' ? 'owner' : 'signed in')
-  const role = user?.role === 'owner' ? "this server's owner" : `signed in with ${user?.provider ?? 'unknown'}`
+  const role = user?.role === 'owner' ? accountWords(OWN_APP, '').role : `signed in with ${user?.provider ?? 'unknown'}`
   const editable = canEditProfile(user)
   return (
     <SettingsGroup title="account">
@@ -200,6 +201,8 @@ function ServerRow() {
       <p className="min-w-0 truncate text-small text-[var(--color-ink-2)]" title={SERVER_ORIGIN}>
         {RELAY_SERVER_ID ? (
           'through legato.fm'
+        ) : OWN_APP ? (
+          accountWords(true, '').where
         ) : (
           <>
             on <span className="mono">{new URL(SERVER_ORIGIN).host}</span>

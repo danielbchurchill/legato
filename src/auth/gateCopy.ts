@@ -43,5 +43,13 @@ export function gateCopy(ownApp: boolean): GateCopy {
   }
 }
 
+/* Account says who's signed in and to what. In the desktop app on the
+ * server it carries, "this server's owner, on 127.0.0.1:8899" is three
+ * things its reader never asked about, for the same reason the first
+ * screen's "create the owner" was. */
+export function accountWords(ownApp: boolean, host: string): { role: string; where: string } {
+  return ownApp ? { role: 'owner', where: 'on this computer' } : { role: "this server's owner", where: `on ${host}` }
+}
+
 /** The desktop app, on the server it carries. */
 export const OWN_APP = IS_TAURI && isLoopbackHost(SERVER_HOST)

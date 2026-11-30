@@ -26,10 +26,10 @@ export const MAP_SWITCHES = [
   { key: 'showArtistLabels', label: 'Artist labels', defaultOn: true },
   // #467: producer and engineer nodes with their names off. On by default,
   // as their labels always were.
-  { key: 'showCreditLabels', label: 'Producer labels', defaultOn: true },
+  { key: 'showCreditLabels', label: 'People labels', defaultOn: true },
   // On by default: without it every line is the same faint grey until
   // something is selected, and a first map doesn't show what joins what.
-  { key: 'colourEdgesByType', label: 'Colour edges by type', defaultOn: true },
+  { key: 'colourEdgesByType', label: 'Colour lines by type', defaultOn: true },
   { key: 'nodePositionsLocked', label: 'Lock layout', defaultOn: false },
 ] as const
 
@@ -121,7 +121,7 @@ export const MAP_SLIDERS: readonly MapSlider[] = [
   },
   {
     key: 'nodeSize',
-    label: 'node size',
+    label: 'dot size',
     min: 0.5,
     max: 2,
     step: 0.05,
