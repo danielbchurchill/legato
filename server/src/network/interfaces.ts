@@ -1,12 +1,16 @@
 import { createSocket } from "node:dgram";
+import { BlockList } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
+import { isTailnetAddress } from "../auth/clientAddress.js";
 
 /* This machine's network interfaces, told apart the one way for everything
  * that needs to know which network is which:
  *   - the mDNS responder answers on each one with its own addresses
  *     (discovery/advertise.ts, issue #326);
  *   - the away-from-home check counts only the home network's subnets as
- *     home (tailscale/where.ts, issue #412).
+ *     home (tailscale/where.ts, issue #412);
+ *   - the desktop app shows the address a phone on the home network opens
+ *     (homeNetworkAddresses below, routes/phone-address.ts, issue #548).
  * All of it is os.networkInterfaces(), read when asked, so it's the same
  * TypeScript on macOS, Windows and Linux, and the specs pass a table in. */
 
@@ -105,4 +109,54 @@ export function localAddressToward(destination: string, port = 9): Promise<strin
       done(null);
     }
   });
+}
+
+// Issue #548: the addresses a phone on the home network opens Legato at.
+//
+// Only IPv4: the server listens on 0.0.0.0 (index.ts), so an IPv6 address
+// wouldn't answer, and a machine with only IPv6 has none to offer. Never
+// loopback, a Tailscale address (a phone without Tailscale can't reach it,
+// and one with Tailscale is better off with the ts.net name), a container
+// or VM bridge, or a link-local 169.254 address (what a computer gives
+// itself when nothing on the network answered). The home network's private
+// addresses (RFC 1918) come first, and of those, the one this machine's
+// default route leaves from, since that's the network it's really on. Any
+// other address an interface has (a public one, on a network that hands
+// those out) comes after them.
+const PRIVATE = new BlockList();
+PRIVATE.addSubnet("10.0.0.0", 8, "ipv4");
+PRIVATE.addSubnet("172.16.0.0", 12, "ipv4");
+PRIVATE.addSubnet("192.168.0.0", 16, "ipv4");
+
+const NEVER = new BlockList();
+NEVER.addSubnet("0.0.0.0", 8, "ipv4");
+NEVER.addSubnet("127.0.0.0", 8, "ipv4");
+NEVER.addSubnet("169.254.0.0", 16, "ipv4");
+NEVER.addSubnet("224.0.0.0", 3, "ipv4");
+
+export function homeNetworkAddresses(interfaces: LanInterface[], defaultRoute: string | null = null): string[] {
+  const candidates = interfaces
+    .filter((i) => !i.loopback && isHomeInterface(i.name))
+    .flatMap((i) => i.ipv4)
+    .filter((address) => !NEVER.check(address, "ipv4") && !isTailnetAddress(address));
+  const rank = (address: string) => (PRIVATE.check(address, "ipv4") ? 0 : 2) + (address === defaultRoute ? 0 : 1);
+  // Sorting is stable, so each rank keeps the order the system lists them in.
+  return [...new Set(candidates)].sort((a, b) => rank(a) - rank(b));
+}
+
+// An address in TEST-NET-1 (RFC 5737), which nobody uses: the route to it
+// is the default route, so the address this machine would reach it from
+// is the one its default route leaves by. Nothing is sent to it.
+const OUTSIDE = "192.0.2.1";
+
+export type HomeNetworkDeps = {
+  interfaces?: () => LanInterface[];
+  route?: (destination: string) => Promise<string | null>;
+};
+
+/** This machine's addresses on the home network, best first, read now. */
+export async function readHomeNetworkAddresses(deps: HomeNetworkDeps = {}): Promise<string[]> {
+  const interfaces = (deps.interfaces ?? (() => lanInterfaces()))();
+  const defaultRoute = await (deps.route ?? localAddressToward)(OUTSIDE);
+  return homeNetworkAddresses(interfaces, defaultRoute);
 }

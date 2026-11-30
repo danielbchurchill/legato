@@ -72,7 +72,8 @@ export function hostLabel(serverId: string): string {
 }
 
 // Which interfaces there are, and the addresses each one advertises, come
-// from lanInterfaces() in network/interfaces.ts.
+// from lanInterfaces() in network/interfaces.ts, which the desktop app's
+// phone address (issue #548) reads too.
 
 // Subnets in CIDR form, to check a client's address against.
 export function subnetList(cidrs: string[]): BlockList {
