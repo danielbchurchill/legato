@@ -13,6 +13,7 @@ import { boxOf, drawnKeys, hiddenByShow } from './drawnNodes'
 import { createForceSimulation, type ForceSimulationHandle, type SimNodeInput } from './forceSimulation'
 import { useScanStatus } from '../hooks/useScanStatus'
 import { FOLLOW_EASE_PER_TICK, FOLLOW_TARGET_EVERY_TICKS, cameraMoved, easeBBoxToward, type BBox } from './followBuild'
+import { useLoadingWait } from '../library/useLoadingWait'
 import { NodeCard } from './NodeCard'
 import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from './nodeCardGeometry'
 import { NodeHoverPlate } from './NodeHoverPlate'
@@ -2310,6 +2311,11 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   // back empty is the fallback.
   const showEmptyState = !loading && nodes.length === 0
   const building = scanStatus.scanning && scanStatus.firstScan
+  // "No music found" waits a moment before it's said. A scan's last event and
+  // the graph it built arrive on separate sockets, a beat apart, and in
+  // between the map is empty with nothing running: true of a library with
+  // nothing readable in it, and for an instant of every first scan.
+  const foundNothing = useLoadingWait(showEmptyState && !scanStatus.scanning && !scanStatus.error).visible
   // On a phone, the map's cards centre in the map the shell leaves showing.
   const insets = mapInsets ?? phoneInsets(layout)
   const noticePlacement = phone ? { top: `calc(50% + ${(insets.top - insets.bottom) / 2}px)` } : undefined
@@ -2385,10 +2391,17 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           actions={[{ label: 'Try again', onClick: scanStatus.retry, primary: true }]}
           phone={noticePlacement}
         />
-      ) : showEmptyState ? (
-        <MapNotice phone={noticePlacement} title={scanStatus.scanning ? 'Reading your library' : 'Nothing on the map yet'} body={
-          scanStatus.scanning ? 'Nodes appear here as tracks are matched.' : 'Add a music folder in Settings and Legato draws the map from it.'
-        } />
+      ) : showEmptyState && scanStatus.scanning ? (
+        <MapNotice phone={noticePlacement} title="Reading your library" body="Nodes appear here as tracks are matched." />
+      ) : foundNothing ? (
+        // The map only draws once there's a folder (App.tsx), so "add one"
+        // would be advice for something already done. The library list says
+        // the same of this state (LibraryView.tsx).
+        <MapNotice
+          phone={noticePlacement}
+          title="No music found"
+          body="Legato couldn't read anything in your folders. Check them in Settings."
+        />
       ) : mapOutOfView ? (
         <MapNotice
           phone={noticePlacement}

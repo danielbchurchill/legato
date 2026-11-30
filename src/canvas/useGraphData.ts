@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCoalescedWsEvent } from '../hooks/useCoalescedWsEvent'
+import { useWsEvent } from '../hooks/useWs'
 import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
 
@@ -99,9 +100,15 @@ export function useGraphData() {
   //
   // A failure keeps the graph already shown; the next event, or the next
   // outage's resync, reads it again (#119).
-  useCoalescedWsEvent(['enrich:applied', 'scan:done'], () => refetch().catch(() => undefined), {
+  useCoalescedWsEvent(['enrich:applied'], () => refetch().catch(() => undefined), {
     accept: (payload) => (payload as { kind?: string } | undefined)?.kind !== 'description',
   })
+
+  // A scan that finished is read at once, not after the quiet wait. There's
+  // one such event per scan, so nothing to coalesce, and the wait left the
+  // map with a finished scan and no nodes for a second and a half: long
+  // enough for a first scan to end on "nothing on the map yet".
+  useWsEvent(['scan:done'], () => void refetch().catch(() => undefined))
 
   return { nodes, edges, loading, refetch }
 }

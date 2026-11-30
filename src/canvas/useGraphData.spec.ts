@@ -51,6 +51,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// A first scan used to end on "nothing on the map yet": the scan was over,
+// and the graph it built waited out the quiet that a burst of lookups gets.
+it('reads the graph the moment a scan finishes, without waiting for quiet', async () => {
+  const before = graphFetches()
+  await act(async () => {
+    send('scan:done', { jobId: 1, libraryRootId: 1 })
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  expect(graphFetches()).toBe(before + 1)
+})
+
 async function everySecond(times: number, event: string, payload: unknown) {
   for (let i = 0; i < times; i++) {
     await act(async () => {
