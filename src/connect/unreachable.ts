@@ -17,12 +17,12 @@ import type { ServerPath } from './serverPath'
  *   - when the server last answered, and whether this device's network
  *     dropped or changed since.
  *
- * The relay is a path with failures of its own (legato.fm out of reach, or
- * the server's tunnel down). #118 named it as a ServerPath; no client
- * connects through it yet, and the one that does adds its own branch in
- * inferReason. Until then the reasons below treat it like any path that
- * isn't this computer, and don't assume a direct connection beyond the
- * paths that name one. */
+ * The relay is a path with failures of its own. The one with a reason of
+ * its own so far is legato.fm turning this device away when no ticket can
+ * be had for it (#540, relayRecovery.ts). The others (legato.fm out of
+ * reach, or the server's tunnel down) are still read like any path that
+ * isn't this computer, and the reasons below don't assume a direct
+ * connection beyond the paths that name one. */
 
 /** How one health check failed. */
 export type CheckFailure =
@@ -35,6 +35,10 @@ export type CheckFailure =
   /** Something answered, but not with Legato's health: a reverse proxy's
    * 502 with Legato stopped behind it, or another program on the port. */
   | { kind: 'bad-status'; status: number }
+  /** legato.fm's relay turned this device's ticket away, and no new one
+   * could be had (#540): its legato.fm sign-in ended, or the server isn't
+   * linked to that account any more. The server may be fine. */
+  | { kind: 'relay-refused' }
 
 // How long one health check waits for an answer. Longer than the slowest
 // working answer seen, a Pi whose loop a recompute blocked for nine seconds,
@@ -50,7 +54,7 @@ export function classifyFailure({ elapsedMs, timedOut }: { elapsedMs: number; ti
   return timedOut || elapsedMs >= REFUSED_WITHIN_MS ? { kind: 'no-answer' } : { kind: 'refused' }
 }
 
-const FAILURE_RANK: Record<CheckFailure['kind'], number> = { refused: 0, 'bad-status': 1, 'no-answer': 2 }
+const FAILURE_RANK: Record<CheckFailure['kind'], number> = { refused: 0, 'bad-status': 1, 'no-answer': 2, 'relay-refused': 3 }
 
 /** How the server has failed over the outage so far, given how it had
  * failed before and how the latest check failed. The reason is worked out
@@ -59,7 +63,9 @@ const FAILURE_RANK: Record<CheckFailure['kind'], number> = { refused: 0, 'bad-st
  * computer's own network stack, and the words shouldn't swap between
  * "asleep" and "stopped" every second. Silence outranks an answer from
  * something else, which outranks a refusal, and an outage keeps the
- * highest it has seen. */
+ * highest it has seen. legato.fm turning this device away outranks them
+ * all: it stays true until someone signs in again, whatever else fails
+ * meanwhile. */
 export function outageFailure(sofar: CheckFailure | null, latest: CheckFailure): CheckFailure {
   return sofar && FAILURE_RANK[sofar.kind] >= FAILURE_RANK[latest.kind] ? sofar : latest
 }
@@ -75,7 +81,8 @@ export type OutageFacts = {
   deviceOnline: boolean
 }
 
-export type UnreachableReason = 'device-offline' | 'network-changed' | 'stopped' | 'not-responding' | 'asleep' | 'offline'
+export type UnreachableReason =
+  'device-offline' | 'network-changed' | 'relay-signed-out' | 'stopped' | 'not-responding' | 'asleep' | 'offline'
 
 // Silence from a server seen within this long reads as it having just gone
 // to sleep; longer than this, it's been offline a while, and all that's
@@ -87,6 +94,9 @@ export function inferReason(facts: OutageFacts, now: number): UnreachableReason 
   // Loopback works without a network, so only a server elsewhere is cut
   // off by this device's own.
   if (!local && !facts.deviceOnline) return 'device-offline'
+  // legato.fm answered, so this device's network works, and no change of
+  // network brings a ticket back.
+  if (facts.failure.kind === 'relay-refused') return 'relay-signed-out'
   // A change after the last answer, not before it: a server that answered
   // on the new network wasn't lost to the change.
   if (!local && facts.networkChangedAt != null && facts.lastSeenAt != null && facts.networkChangedAt > facts.lastSeenAt) {
@@ -128,6 +138,15 @@ export function describeOutage(
             why: `This device changed networks after it last reached ${label}${seen ? ` at ${seen}` : ''}.`,
             hint: "If you reach it through Tailscale or another VPN, check that it's connected here too.",
           }
+    case 'relay-signed-out':
+      // A browser's or phone's sign-in needs the server to vouch for the
+      // page (legatoConnect.ts), which only works where the page reaches
+      // the server directly.
+      return {
+        title,
+        why: `legato.fm turned this device away. Its legato.fm sign-in has ended, or ${label} isn't linked to your account any more.`,
+        hint: 'Sign in to legato.fm again from "connect to a different server". On a phone or in a browser, do that on your home network.',
+      }
     case 'stopped':
       if (ctx.path === 'embedded') {
         // The tray's toggle (src-tauri/src/tray.rs) starts a fresh server,

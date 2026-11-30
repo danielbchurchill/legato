@@ -4,6 +4,7 @@ import { MIN_SERVER_SCHEMA_VERSION } from '../config/serverVersion'
 import { updateAction, type UpdateAction } from '../config/installChannel'
 import { readLastSeen, rememberSeen } from '../connect/lastSeen'
 import { announceServerBack, noteCheckAnswered, noteCheckFailed, noteOutage, provideFreshCheck } from '../connect/reconnect'
+import { recoverRelayTicket } from '../connect/relayRecovery'
 import { classifyFailure, HEALTH_TIMEOUT_MS, outageFailure, type CheckFailure } from '../connect/unreachable'
 
 const HEALTH_URL = `${API_BASE}/health`
@@ -242,8 +243,14 @@ export function useServerReady(): ServerStatus {
       let failure: CheckFailure | null = null
       let body: unknown = null
       try {
-        const res = await fetch(HEALTH_URL, { signal: controller.signal })
-        if (!res.ok) failure = { kind: 'bad-status', status: res.status }
+        let res = await fetch(HEALTH_URL, { signal: controller.signal })
+        // #540: through legato.fm, a ticket that ran out is renewed here, and
+        // the check sent again on the new one. Nothing else renews it before
+        // this check has had an answer (relayRecovery.ts).
+        const relay = await recoverRelayTicket(res)
+        if (relay === 'renewed') res = await fetch(HEALTH_URL, { signal: controller.signal })
+        if (relay === 'refused') failure = { kind: 'relay-refused' }
+        else if (!res.ok) failure = { kind: 'bad-status', status: res.status }
         else {
           // Only a body that arrived whole is an answer. One cut off on the
           // way, by the timeout or the server going, fails the check like
