@@ -3,6 +3,19 @@ import path from "node:path";
 
 export type OrphanFile = { path: string; bytes: number };
 
+/** A size for a person to read: bytes, then KB, MB or GB to one place. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value.toFixed(1)} ${units[unit]}`;
+}
+
 export type SweepReport = {
   liveHashCount: number;
   orphans: OrphanFile[];
@@ -13,13 +26,10 @@ export type SweepReport = {
   deleted: OrphanFile[];
 };
 
-// Recursively lists every regular file under `root`, however deep. The two
-// callers of sweepCache() below have different shapes on disk — cover art
-// nests a size-ladder directory between the cache root and the hash-prefix
-// shards, the stream cache doesn't — and walking arbitrarily deep means
-// neither caller has to describe its own layout here, which is also what
-// makes an unknown/stale size directory (an old rung of cover art's ladder)
-// fall out of the sweep for free rather than needing special-casing.
+// Recursively lists every regular file under `root`, however deep, so the
+// caller doesn't have to describe its layout here. The stream cache is the
+// one caller now; the cover cache has a sweep of its own (cover/evict.ts,
+// #551), since the server runs that one with nobody watching.
 //
 // A cache directory that has never been written to (fresh install, or the
 // stream cache before the first transcode) reports zero files instead of

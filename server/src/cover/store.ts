@@ -119,6 +119,79 @@ function resize(input: Buffer, inputArgs: string[], maxEdge: number): Promise<Bu
   });
 }
 
+// Issue #551: the server sweeps away cached covers no cover_art row names
+// (evict.ts), and every writer here stores the file first and records its
+// row after (recordCover, extract.ts). In between, a file nothing names yet
+// is exactly what the sweep looks for, and a manual cover lives only in this
+// cache, so a sweep that removed it then would lose it for good. storeCover
+// holds its hash from before its first await until an hour after it
+// returns, and the sweep leaves a held hash alone. Both sides check and
+// register in one synchronous step, so either the sweep sees the hold, or
+// storeCover sees the sweep's removal under way, waits for it, and finds the
+// file gone (isCached), so it writes it again from the bytes it was given.
+//
+// Monotonic time, not the wall clock: a Raspberry Pi has no clock of its
+// own and can boot hours or days behind until NTP puts it right, and a jump
+// like that mustn't let a hold lapse early.
+const writing = new Map<string, number>();
+const lastWritten = new Map<string, number>();
+const removals = new Map<string, Promise<unknown>>();
+
+/** How long after storeCover returns its hash stays held: far longer than
+ *  any caller takes to record the row (none awaits anything in between). */
+export const HOLD_AFTER_WRITE_MS = 60 * 60_000;
+
+function hold(hash: string): () => void {
+  writing.set(hash, (writing.get(hash) ?? 0) + 1);
+  return () => {
+    const left = (writing.get(hash) ?? 1) - 1;
+    if (left > 0) writing.set(hash, left);
+    else writing.delete(hash);
+    // Deleted and set again so the map stays in write order, oldest first,
+    // and forgetting what has lapsed stops at the first that hasn't.
+    const now = performance.now();
+    lastWritten.delete(hash);
+    lastWritten.set(hash, now);
+    for (const [written, at] of lastWritten) {
+      if (now - at < HOLD_AFTER_WRITE_MS) break;
+      lastWritten.delete(written);
+    }
+  };
+}
+
+function held(hash: string, now: number): boolean {
+  if (writing.has(hash)) return true;
+  const at = lastWritten.get(hash);
+  return at !== undefined && now - at < HOLD_AFTER_WRITE_MS;
+}
+
+/** Whether storeCover is writing this cover or wrote it in the last hour. */
+export function coverHeld(hash: string): boolean {
+  return held(hash, performance.now());
+}
+
+export type CopyRemoval = "removed" | "held" | "named" | "gone";
+
+/** For the sweep (evict.ts): removes one cached copy of a cover, unless
+ *  storeCover is writing that cover or wrote it in the last hour ("held"),
+ *  or `stillNamed` says a cover_art row names it now ("named"). "gone" is a
+ *  file someone else removed first. Any other error from unlink throws. */
+export async function removeCoverCopy(hash: string, filePath: string, stillNamed: () => boolean): Promise<CopyRemoval> {
+  if (held(hash, performance.now())) return "held";
+  if (stillNamed()) return "named";
+  const removal = unlink(filePath);
+  removals.set(hash, removal);
+  try {
+    await removal;
+    return "removed";
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return "gone";
+    throw err;
+  } finally {
+    if (removals.get(hash) === removal) removals.delete(hash);
+  }
+}
+
 // Writes both derived sizes for a blob and returns its hash. Idempotent: art
 // already in the cache is not re-encoded, which is what makes a re-scan of an
 // unchanged library cheap.
@@ -138,31 +211,40 @@ function resize(input: Buffer, inputArgs: string[], maxEdge: number): Promise<Bu
 export async function storeCover(bytes: Buffer, options: { fromLibrary?: boolean } = {}): Promise<string> {
   const inputArgs = pipedImageInput(bytes, options.fromLibrary ? "library" : "outside");
   const hash = hashBytes(bytes);
+  // Before any await: see hold() above.
+  const release = hold(hash);
+  try {
+    // A sweep already removing a copy of this cover finishes first, so the
+    // isCached checks below see what's really left.
+    await removals.get(hash)?.catch(() => {});
 
-  for (const size of Object.keys(SIZES) as CoverSize[]) {
-    if (await isCached(hash, size)) continue;
-    const target = cachePath(hash, size);
-    await mkdir(path.dirname(target), { recursive: true });
+    for (const size of Object.keys(SIZES) as CoverSize[]) {
+      if (await isCached(hash, size)) continue;
+      const target = cachePath(hash, size);
+      await mkdir(path.dirname(target), { recursive: true });
 
-    // Same directory as the target: rename is only atomic within a
-    // filesystem, and the uuid keeps two concurrent writers of the same hash
-    // from colliding on the temp name itself.
-    const temp = `${target}.${randomUUID()}.tmp`;
-    try {
-      // Issue #111: never playback — this runs during a scan, an
-      // enrichment job, or a manual upload, so it always takes the media
-      // queue's "background" lane.
-      await writeFile(temp, await runMediaTask("background", () => resize(bytes, inputArgs, SIZES[size])));
-      await rename(temp, target);
-    } catch (err) {
-      // Leaving a stray .tmp behind would be a leak nothing sweeps — the
-      // cache has no eviction pass yet (see below).
-      await unlink(temp).catch(() => {});
-      throw err;
+      // Same directory as the target: rename is only atomic within a
+      // filesystem, and the uuid keeps two concurrent writers of the same
+      // hash from colliding on the temp name itself.
+      const temp = `${target}.${randomUUID()}.tmp`;
+      try {
+        // Issue #111: never playback — this runs during a scan, an
+        // enrichment job, or a manual upload, so it always takes the media
+        // queue's "background" lane.
+        await writeFile(temp, await runMediaTask("background", () => resize(bytes, inputArgs, SIZES[size])));
+        await rename(temp, target);
+      } catch (err) {
+        // The sweep never removes a .tmp (it can't tell one still being
+        // written from one left behind), so this one is removed here.
+        await unlink(temp).catch(() => {});
+        throw err;
+      }
     }
-  }
 
-  return hash;
+    return hash;
+  } finally {
+    release();
+  }
 }
 
 // Every copy of one cover already on disk, whatever size directory it landed
@@ -242,12 +324,12 @@ async function deriveSize(hash: string, size: CoverSize): Promise<Buffer | null>
 }
 
 // Replacing or deleting a manual override leaves its blob on disk with no
-// cover_art row pointing at it, and a superseded size ladder leaves its
-// whole directory behind (still useful, as deriveSize's source, until it
-// is). Harmless per-orphan (a few tens of KB) but unbounded over time —
-// evict.ts's sweepCoverCache() is the manual sweep for it (`npm run
-// sweep:caches`), using this table's cover_art_hash index to find live
-// hashes cheaply. Not run automatically; a human runs it.
+// cover_art row pointing at it, and so does a node that goes, taking its
+// rows with it; a superseded size ladder leaves its whole directory behind
+// (still useful, as deriveSize's source, until it is). evict.ts's
+// sweepCoverCache() removes them: the server runs it shortly after it starts
+// and after each scan (#551), and `npm --prefix server run sweep:caches`
+// shows what it would remove.
 export async function readCover(hash: string, size: CoverSize): Promise<Buffer | null> {
   try {
     return await readFile(cachePath(hash, size));
