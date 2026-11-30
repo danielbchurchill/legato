@@ -155,7 +155,7 @@ const STYLE = `
       --canvas: #0f1214;
       --ink: #f2efe9;
       --ink-2: #a9adaf;
-      --ink-3: #74797c;
+      --ink-3: #7e8386;
       --wash-2: rgb(255 255 255 / 0.09);
       --line-strong: rgb(255 255 255 / 0.16);
       --on-accent: #15111c;
@@ -167,7 +167,7 @@ const STYLE = `
         --canvas: #ebe6dc;
         --ink: #1c1915;
         --ink-2: #57514a;
-        --ink-3: #7d766d;
+        --ink-3: #6d665d;
         --wash-2: rgb(60 44 28 / 0.085);
         --line-strong: rgb(60 44 28 / 0.22);
       }

@@ -55,7 +55,7 @@
 
   --color-ink: #f2efe9; /*   primary text      15.9:1 on canvas */
   --color-ink-2: #a9adaf; /* secondary text     8.1:1 */
-  --color-ink-3: #74797c; /* hints, row numbers 4.5:1 */
+  --color-ink-3: #7e8386; /* hints, row numbers  4.9:1 on canvas, 4.5:1 on a panel */
 
   /* ---- Accent --------------------------------------------------------- */
 
@@ -339,7 +339,7 @@
 
   --color-ink: #1c1915; /*   15.2:1 */
   --color-ink-2: #57514a; /*  6.9:1 */
-  --color-ink-3: #7d766d; /*  4.5:1 */
+  --color-ink-3: #6d665d; /*  4.5:1 on canvas, 5.2:1 on a panel */
 
   --color-accent: #7d38b0;
   --color-on-accent: #15111c;
