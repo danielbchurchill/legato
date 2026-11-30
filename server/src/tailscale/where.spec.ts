@@ -140,4 +140,12 @@ describe("localNetworks", () => {
       { address: "fe80::1", prefix: 64, family: "ipv6" },
     ]);
   });
+
+  it("keeps a Hyper-V switch onto the LAN on Windows, and leaves out WSL's", () => {
+    const networks = localNetworks({
+      "vEthernet (External)": [nic("192.168.1.20", "192.168.1.20/24", "IPv4")],
+      "vEthernet (WSL (Hyper-V firewall))": [nic("172.29.176.1", "172.29.176.1/20", "IPv4")],
+    });
+    expect(networks).toEqual([{ address: "192.168.1.20", prefix: 24, family: "ipv4" }]);
+  });
 });

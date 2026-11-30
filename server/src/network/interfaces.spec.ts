@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { NetworkInterfaceInfo } from "node:os";
-import { lanInterfaces, localAddressToward, type LanInterface } from "./interfaces.js";
+import { isHomeInterface, lanInterfaces, localAddressToward, type LanInterface } from "./interfaces.js";
 
 // Made-up addresses throughout, in the ranges a home router hands out.
 
@@ -46,6 +46,46 @@ describe("lanInterfaces", () => {
   it("keeps a name with a colon whole everywhere but Linux", () => {
     const vpns = { "VPN: Work": [entry("10.8.0.2/24")], "VPN: Home": [entry("10.9.0.2/24")] };
     expect(lanInterfaces(vpns, "win32")).toEqual([lan("VPN: Work", "10.8.0.2/24"), lan("VPN: Home", "10.9.0.2/24")]);
+  });
+});
+
+describe("isHomeInterface", () => {
+  it("takes the names a LAN goes by on each system as home", () => {
+    for (const name of ["en0", "en1", "eth0", "enp3s0", "wlan0", "wlp2s0", "br0", "bond0", "end0", "Wi-Fi", "Ethernet", "Ethernet 2"]) {
+      expect(isHomeInterface(name)).toBe(true);
+    }
+  });
+
+  it("leaves out Tailscale's, container and VM bridges, and Hyper-V's own switches", () => {
+    for (const name of [
+      "tailscale0",
+      "Tailscale",
+      "utun4",
+      "docker0",
+      "br-5f2c9a1b7d3e",
+      "veth1a2b3c",
+      "virbr0",
+      "vmnet8",
+      "vboxnet0",
+      "cni0",
+      "flannel.1",
+      "podman0",
+      "lxdbr0",
+      "bridge100",
+      "bridge101",
+      "vEthernet (WSL)",
+      "vEthernet (WSL (Hyper-V firewall))",
+      "vEthernet (Default Switch)",
+      "VirtualBox Host-Only Network",
+      "VMware Network Adapter VMnet8",
+    ]) {
+      expect(isHomeInterface(name)).toBe(false);
+    }
+  });
+
+  it("keeps a Mac's Thunderbolt bridge and a Hyper-V switch someone put on the LAN", () => {
+    expect(isHomeInterface("bridge0")).toBe(true);
+    expect(isHomeInterface("vEthernet (External)")).toBe(true);
   });
 });
 

@@ -62,8 +62,16 @@ export function lanInterfaces(
 
 // Interfaces whose networks aren't the home network: Tailscale's own
 // (tailscale0 on Linux, utun on a Mac, "Tailscale" on Windows), and the
-// bridges Docker, libvirt and the like make for their guests.
-const NOT_HOME_INTERFACE = /^(tailscale|utun|docker|br-|veth|virbr|vmnet|vboxnet|cni|flannel|podman|lxcbr|lxdbr)/i;
+// bridges Docker, libvirt and the like make for their guests. A Mac's
+// vmnet bridges (bridge100 and up: UTM, Lima, Colima, Apple's
+// Virtualization framework) are those too, and so on Windows are Hyper-V's
+// own switches for WSL, Docker Desktop and its Default Switch, and the
+// host-only adapters VirtualBox and VMware add. A Hyper-V switch someone
+// made onto the LAN themselves has a name of their own, so it stays in:
+// with one, the computer's own LAN address is on it. (Linux's veth pairs
+// are "veth" and hex; "vEthernet" isn't one.)
+const NOT_HOME_INTERFACE =
+  /^(tailscale|utun|docker|br-|veth(?!ernet)|virbr|vmnet|vboxnet|cni|flannel|podman|lxcbr|lxdbr|bridge1\d\d|vEthernet \((WSL|Default Switch|DockerNAT)|VirtualBox Host-Only|VMware Network Adapter)/i;
 
 /** Whether an interface, by its name, can be on the home network at all. */
 export function isHomeInterface(name: string): boolean {
