@@ -197,7 +197,7 @@ describe('the phone library tab', () => {
     expect(sortLine(container)).toBe('1 artist · name A–Z')
     await choose(container, 'tracks')
     expect(sortLine(container)).toBe('1 track · title A–Z')
-    await choose(container, 'credits')
+    await choose(container, 'people')
     expect(sortLine(container)).toBe('1 person · name A–Z')
     expect(requests.some((url) => url.pathname.endsWith('/library/credits'))).toBe(true)
   })
@@ -213,8 +213,8 @@ describe('the phone library tab', () => {
 
   it('lists a person with what they did and on how many tracks, and opens them', async () => {
     const { container, onOpenNode } = await render()
-    await choose(container, 'credits')
-    const person = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Credits"] button')].find((b) =>
+    await choose(container, 'people')
+    const person = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="People"] button')].find((b) =>
       b.textContent?.includes('Tom Wilson'),
     )!
     expect(person.textContent).toContain('producer · engineer')

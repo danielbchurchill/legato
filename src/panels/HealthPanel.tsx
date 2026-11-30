@@ -25,6 +25,8 @@ import {
   useWorklist,
   type GapField,
   type GapView,
+  lookupsLine,
+  useLookups,
 } from './healthData'
 import { Worklist } from './Worklists'
 
@@ -84,12 +86,16 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
   const { data: tagWrites } = useTagWrites()
   const gaps = useGapCounts('', useGapRevision())
   const scan = useScanStatus()
+  // A scan ends and the lookups it queued go on, for hours on a new
+  // library. The card said "Up to date" throughout.
+  const lookupsLeft = useLookups()?.left ?? 0
+  const lookingUp = !scan.scanning && !scan.error && lookupsLeft > 0
 
   const count = (type: string) => (worklist ?? []).filter((item) => item.type === type).length
   const attention: { list: WorklistKind; label: string; status: Status; count: number }[] = [
     { list: 'duplicates', label: 'Possible duplicates', status: 'warn', count: count('fuzzy_pending') },
     { list: 'missing', label: 'Missing files', status: 'bad', count: count('missing_file') + count('wont_decode') },
-    { list: 'enrichment', label: 'Enrichment to confirm', status: 'warn', count: count('enrichment_flag') },
+    { list: 'enrichment', label: 'Lookups to confirm', status: 'warn', count: count('enrichment_flag') },
     {
       list: 'tag-writes',
       label: 'Tag writes to review',
@@ -121,12 +127,22 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
       <PanelHeader title="Library health" />
 
       <div className="mt-[14px] flex items-center gap-[12px] rounded-[var(--radius-card)] bg-[var(--color-wash)] p-[14px]">
-        <StatusDot status={scan.error ? 'bad' : scan.scanning ? 'accent' : 'ok'} size={10} />
+        <StatusDot status={scan.error ? 'bad' : scan.scanning || lookingUp ? 'accent' : 'ok'} size={10} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-heading text-[var(--color-ink)]">
-            {scan.error ? 'The last scan failed' : scan.scanning ? <Shimmer>Scanning…</Shimmer> : 'Up to date'}
+            {scan.error ? (
+              'The last scan failed'
+            ) : scan.scanning ? (
+              <Shimmer>Scanning…</Shimmer>
+            ) : lookingUp ? (
+              <Shimmer>Looking things up…</Shimmer>
+            ) : (
+              'Up to date'
+            )}
           </span>
-          <span className="text-small [overflow-wrap:anywhere] text-[var(--color-ink-2)]">{scan.error ?? scanLine}</span>
+          <span className="text-small [overflow-wrap:anywhere] text-[var(--color-ink-2)]">
+            {scan.error ?? (lookingUp ? lookupsLine(lookupsLeft) : scanLine)}
+          </span>
         </div>
         <Button variant="secondary" onClick={rescan} disabled={scan.scanning}>
           scan

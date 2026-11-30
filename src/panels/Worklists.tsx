@@ -477,7 +477,7 @@ function EnrichmentToConfirm({ onFocusNode }: { onFocusNode: (id: number) => voi
   )
   return (
     <>
-      <Heading title="Enrichment to confirm" count={data ? items.length : null}>
+      <Heading title="Lookups to confirm" count={data ? items.length : null}>
         Tracks MusicBrainz couldn't match on its own. Pick the release you own, or paste the track's MusicBrainz link.
       </Heading>
       <div className="flex flex-col gap-[10px]">

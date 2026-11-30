@@ -16,7 +16,7 @@ describe('the map options (#467)', () => {
   })
 
   it('has a slider for gravity, node size and line width beside the two forces', () => {
-    expect(MAP_SLIDERS.map((s) => s.label)).toEqual(['spacing', 'pull of related music', 'gravity', 'node size', 'line width'])
+    expect(MAP_SLIDERS.map((s) => s.label)).toEqual(['spacing', 'pull of related music', 'gravity', 'dot size', 'line width'])
   })
 
   it('reads and writes gravity as the center force, in the steps the presets write', () => {
@@ -37,9 +37,9 @@ describe('the map options (#467)', () => {
   })
 
   it('sizes every kind of node with one slider', () => {
-    const written = slider('node size').write(1.4)
+    const written = slider('dot size').write(1.4)
     expect(Object.values(resolveNodeSizeMultipliers(written))).toEqual(NODE_TYPES.map(() => 1.4))
-    expect(slider('node size').value(written)).toBeCloseTo(1.4)
+    expect(slider('dot size').value(written)).toBeCloseTo(1.4)
   })
 
   it('scales the line width with its own setting', () => {
@@ -59,14 +59,14 @@ describe('the map options (#467)', () => {
   it('restores the defaults of all four new options with everything else, in one write', () => {
     const changed = {
       ...slider('gravity').write(0.15),
-      ...slider('node size').write(1.8),
+      ...slider('dot size').write(1.8),
       ...slider('line width').write(2.5),
       showCreditLabels: 'false',
       forceRepelStrength: '20',
     }
     const restored = { ...changed, ...mapOptionDefaults() }
     expect(slider('gravity').value(restored)).toBe(BALANCED_FORCE_SETTINGS.forceCenterStrength)
-    expect(slider('node size').value(restored)).toBe(1)
+    expect(slider('dot size').value(restored)).toBe(1)
     expect(slider('line width').value(restored)).toBe(1)
     expect(isOn(restored, 'showCreditLabels', true)).toBe(true)
     expect(matchPreset(forceSettingsFromSettings(restored))).toBe('balanced')

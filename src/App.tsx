@@ -39,6 +39,7 @@ import { useMapPresetHistory } from './hooks/useMapPresetHistory'
 import type { ReplayGainMode, RepeatMode } from './playback/usePlayback'
 import { LibraryView } from './library/LibraryView'
 import { AddMusic } from './library/AddMusic'
+import { useLookupsNotice } from './library/useLookupsNotice'
 import { useAuth } from './auth/useAuth'
 import { OwnerGate } from './auth/OwnerGate'
 import { AccountContext, useAccount } from './auth/accountContext'
@@ -229,6 +230,7 @@ function Workspace({
   // lives inside usePlayback.
   const repeatMode = (settings.repeatMode as RepeatMode) || 'off'
   const playback = usePlayback(replaygainMode, repeatMode)
+  useLookupsNotice()
   // #131: media keys and the OS's now-playing widget for native playback.
   // The browser's lock screen is usePlayback's own (mediaSession.ts).
   useNativeMediaControls({
@@ -910,7 +912,7 @@ export default function App() {
     // way out when the server this client points at isn't there.
     main = (
       <Centered>
-        {path === 'embedded' ? 'starting legato-server…' : 'connecting…'}
+        {path === 'embedded' ? 'starting Legato…' : 'connecting…'}
         {offerAnother && <Button onClick={() => openConnectScreen('unreachable')}>connect to a different server</Button>}
       </Centered>
     )

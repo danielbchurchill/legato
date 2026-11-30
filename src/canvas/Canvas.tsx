@@ -2392,7 +2392,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           phone={noticePlacement}
         />
       ) : showEmptyState && scanStatus.scanning ? (
-        <MapNotice phone={noticePlacement} title="Reading your library" body="Nodes appear here as tracks are matched." />
+        <MapNotice phone={noticePlacement} title="Reading your library" body="Artists and albums appear here as tracks are matched." />
       ) : foundNothing ? (
         // The map only draws once there's a folder (App.tsx), so "add one"
         // would be advice for something already done. The library list says

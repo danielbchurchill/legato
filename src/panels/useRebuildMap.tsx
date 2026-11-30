@@ -30,11 +30,11 @@ export function useRebuildMap() {
       const res = await fetch(`${API}/layout/rebuild`, { method: 'POST' })
       toast.show(
         res.ok
-          ? { title: 'map rebuilt', description: 'every node has a fresh place on the canvas.' }
-          : { title: "couldn't rebuild the map", description: `legato-server answered ${res.status}.` },
+          ? { title: 'map rebuilt', description: 'everything has a fresh place on the map.' }
+          : { title: "couldn't rebuild the map", description: `Legato's server answered ${res.status}.` },
       )
     } catch {
-      toast.show({ title: "couldn't rebuild the map", description: "couldn't reach legato-server." })
+      toast.show({ title: "couldn't rebuild the map", description: "couldn't reach Legato's server." })
     } finally {
       setRebuilding(false)
     }
@@ -46,7 +46,7 @@ export function useRebuildMap() {
       onCancel={() => setConfirming(false)}
       onConfirm={() => void rebuild()}
       title="rebuild the map"
-      description="Every node gets freshly placed, including anywhere you've dragged one — that placement is gone. Your library on disk is untouched."
+      description="Everything on the map gets a fresh place, including anything you dragged: those places are gone. Your library on disk is untouched."
       confirmLabel="Rebuild"
       destructive
     />

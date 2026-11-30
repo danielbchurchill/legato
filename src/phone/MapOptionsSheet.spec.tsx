@@ -86,19 +86,19 @@ describe("the phone's map options sheet (#467)", () => {
 
   it('shows and hides the same kinds of node as the chips over the map, each chip a 44px target', () => {
     const { button, updateSettings } = render({ showCreditNodes: 'true' })
-    expect(button('producers').getAttribute('aria-pressed')).toBe('true')
+    expect(button('people').getAttribute('aria-pressed')).toBe('true')
     expect(button('albums').className).toContain('touch-target')
-    act(() => button('producers').click())
+    act(() => button('people').click())
     expect(updateSettings).toHaveBeenLastCalledWith({ showCreditNodes: 'false' })
   })
 
   it("has the desktop's four switches at the phone's size, producer labels beside artist labels", () => {
     const { container, switchFor, updateSettings } = render({ colourEdgesByType: 'true' })
     const labels = [...container.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label'))
-    expect(labels).toEqual(['Artist labels', 'Producer labels', 'Colour edges by type', 'Lock layout'])
-    expect(switchFor('Colour edges by type').getAttribute('aria-checked')).toBe('true')
+    expect(labels).toEqual(['Artist labels', 'People labels', 'Colour lines by type', 'Lock layout'])
+    expect(switchFor('Colour lines by type').getAttribute('aria-checked')).toBe('true')
     expect(switchFor('Lock layout').innerHTML).toContain('h-[31px]')
-    act(() => switchFor('Producer labels').click())
+    act(() => switchFor('People labels').click())
     act(() => switchFor('Lock layout').click())
     expect(updateSettings.mock.calls).toEqual([[{ showCreditLabels: 'false' }], [{ nodePositionsLocked: 'true' }]])
   })
@@ -106,10 +106,10 @@ describe("the phone's map options sheet (#467)", () => {
   it('has every slider, each taking a touch 44px tall', () => {
     const { container, slider, press, updateSettings } = render({})
     const sliders = [...container.querySelectorAll('[role="slider"]')].map((s) => s.getAttribute('aria-label'))
-    expect(sliders).toEqual(['spacing', 'pull of related music', 'gravity', 'node size', 'line width'])
+    expect(sliders).toEqual(['spacing', 'pull of related music', 'gravity', 'dot size', 'line width'])
     expect(slider('gravity').parentElement!.className).toContain('h-[44px]')
     press(slider('gravity'), 'ArrowRight')
-    press(slider('node size'), 'ArrowLeft')
+    press(slider('dot size'), 'ArrowLeft')
     press(slider('line width'), 'ArrowRight')
     expect(updateSettings.mock.calls).toEqual([
       [{ forceCenterStrength: '0.04' }],

@@ -73,15 +73,16 @@ type ScanProgress = {
 type RunningScan = { progress: ScanProgress; paused: boolean }
 type ScanFileError = { file_path: string; stage: string; reason: string }
 
-// Issue #123's own wording for the pipeline, reused verbatim as the stage
-// list's labels.
+// The scanner's six stages, in words for someone who has never read the
+// scanner: issue #123's own were its internal names ("collapse", "enrich
+// queued").
 const SCAN_STAGE_LABELS: Record<ScanStage, string> = {
-  discover: 'discover',
+  discover: 'find files',
   read_tags: 'read tags',
-  match: 'match',
-  collapse: 'collapse',
-  layout: 'layout',
-  enrich_queued: 'enrich queued',
+  match: 'match tracks',
+  collapse: 'join duplicates',
+  layout: 'lay out the map',
+  enrich_queued: 'queue lookups',
 }
 const SCAN_STAGES: ScanStage[] = ['discover', 'read_tags', 'match', 'collapse', 'layout', 'enrich_queued']
 
@@ -401,7 +402,7 @@ export function LegatoSettings({
             <Skeleton className="h-[12px] w-[160px] rounded-full" />
           </div>
         ) : roots.length === 0 ? (
-          <p className="text-small text-[var(--color-ink-2)]">no folders configured</p>
+          <p className="text-small text-[var(--color-ink-2)]">No music folders yet.</p>
         ) : (
           <ul className="flex flex-col gap-[var(--spacing-sm)]">
             {roots.map((r) => {
@@ -568,7 +569,25 @@ export function LegatoSettings({
           {/* #530: copies music from this computer into a library folder. */}
           {IS_TAURI && (roots?.length ?? 0) > 0 && <Button onClick={() => openImportMusic()}>add music…</Button>}
         </div>
+        {/* Two buttons that both read as "add music": one points Legato at
+         * music where it is, the other copies music in (#530). */}
+        {IS_TAURI && (roots?.length ?? 0) > 0 && (
+          <p className="text-small [text-wrap:pretty] text-[var(--color-ink-3)]">
+            add folder uses music where it already is. add music… copies albums from this computer into one of the
+            folders above.
+          </p>
+        )}
         {error && <p className="text-small text-[var(--color-bad)]">{error}</p>}
+        {/* With the folders, not under "map & motion" where it was: it's what
+         * fills the library in, and switching it off is a choice about the
+         * library. */}
+        <SettingsRow label="Look up metadata online">
+          <Switch
+            checked={enrichmentEnabled}
+            onChange={(v) => void updateSettings({ enrichmentEnabled: v ? 'true' : 'false' })}
+            accessibilityLabel="Look up MusicBrainz metadata and cover art automatically"
+          />
+        </SettingsRow>
         {/* Was an inline sentence swapped into the folder's own row; an
          * AlertDialog since the gpui-kit port — removing a watched folder is
          * the kind of question gpui-kit asks in one. The sentence is
@@ -636,7 +655,7 @@ export function LegatoSettings({
           <Switch
             checked={hoverDimEnabled}
             onChange={(v) => void updateSettings({ hoverDimEnabled: v ? 'true' : 'false' })}
-            accessibilityLabel="Focus the hovered node's neighbours on the map"
+            accessibilityLabel="Focus what's connected to whatever the pointer rests on, on the map"
           />
         </SettingsRow>
         <SettingsRow label="Reduce motion">
@@ -644,13 +663,6 @@ export function LegatoSettings({
             checked={reducedMotionForced}
             onChange={(v) => void updateSettings({ reducedMotionForced: v ? 'true' : 'false' })}
             accessibilityLabel="Reduce motion, whatever the system setting"
-          />
-        </SettingsRow>
-        <SettingsRow label="Look up metadata online">
-          <Switch
-            checked={enrichmentEnabled}
-            onChange={(v) => void updateSettings({ enrichmentEnabled: v ? 'true' : 'false' })}
-            accessibilityLabel="Look up MusicBrainz metadata and cover art automatically"
           />
         </SettingsRow>
         <div className="pt-[2px]">

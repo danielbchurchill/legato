@@ -2,10 +2,13 @@ import type { Settings } from '../hooks/useSettings'
 
 /* Which kinds of node the map shows, as saved settings. The map options'
  * "show" chips toggle them, and so do the phone's chips over the map
- * (#389). Producers are stored under their older key: hiding them takes
- * them out of the physics as well, which the other three don't.
+ * (#389). People are the producers, engineers, mixers and players credited
+ * on your records who aren't artists of yours. The app calls them people
+ * everywhere: this chip, the phone's, Insights and search. They're stored
+ * under their older key, and hiding them takes them out of the physics as
+ * well, which the other three don't.
  *
- * All four are on until someone turns one off. Producers were opt-in (#24)
+ * All four are on until someone turns one off. People were opt-in (#24)
  * while they were new to maps people had already tuned. But they're what
  * joins one artist's cluster to another's, and what Insights lights up, so
  * a first map without them is a set of islands. */
@@ -13,7 +16,7 @@ export const SHOW = [
   { key: 'showArtists', label: 'artists', defaultOn: true, kind: 'artist' },
   { key: 'showReleases', label: 'albums', defaultOn: true, kind: 'release' },
   { key: 'showTracks', label: 'tracks', defaultOn: true, kind: 'recording' },
-  { key: 'showCreditNodes', label: 'producers', defaultOn: true, kind: 'credit' },
+  { key: 'showCreditNodes', label: 'people', defaultOn: true, kind: 'credit' },
 ] as const
 
 export type ShowKey = (typeof SHOW)[number]['key']

@@ -3,6 +3,7 @@ import { useWsEvent } from '../hooks/useWs'
 import { useCoalescedWsEvent } from '../hooks/useCoalescedWsEvent'
 import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
+import { formatCount } from '../ui/format'
 import type { DbInspectorSnapshot } from './DatabaseInspector'
 
 /* Everything Library health shows, from the endpoints that already exist:
@@ -164,6 +165,33 @@ const TAG_EVENTS = ['tag-write:written', 'tag-write:reverted']
 
 export function useStats() {
   return useFetched<Stats>('/stats', LIBRARY_EVENTS).data
+}
+
+/** How far along the server's online lookups are (GET /enrich/status). */
+export type Lookups = { left: number; done: number }
+
+const LOOKUPS_POLL_MS = 5_000
+
+/* What the status card says while the lookups a scan queued are still
+ * running. No time is given: lookups run at different speeds, about one a
+ * second for MusicBrainz, and a wrong estimate is worse than none. */
+export function lookupsLine(left: number): string {
+  return `${formatCount(left)} ${left === 1 ? 'lookup' : 'lookups'} to go. Credits, covers and band members fill in as they finish.`
+}
+
+/** The lookup count, read again every few seconds for as long as there are
+ * lookups left. Most finished lookups send no event (a matched track
+ * doesn't), so there's nothing to listen for; with none left, nothing
+ * polls. A scan queues more, so it's read again when one finishes. */
+export function useLookups(): Lookups | null {
+  const { data, reload } = useFetched<Lookups>('/enrich/status', ['scan:done'])
+  const left = data?.left ?? 0
+  useEffect(() => {
+    if (left === 0) return
+    const timer = setInterval(reload, LOOKUPS_POLL_MS)
+    return () => clearInterval(timer)
+  }, [left, reload])
+  return data
 }
 
 export function useDbSnapshot() {
