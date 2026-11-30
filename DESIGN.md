@@ -212,6 +212,14 @@ Collections' import page takes Apple Music's Library.xml as well as an .m3u, so 
 - **The report** lists the new playlists, each with Open, then the tracks only in the cloud and the ones not found, each list under one sentence on why and what to do. The cloud-only list carries Apple's "Add and download music on Mac" page, so a track that was never downloaded is never left out without a word (H9). Both lists go by artist and album, 500 at most, then "and N more".
 - On a phone it's the collections tab's view, as the M3U import is, and the download link takes taps across 44px.
 
+### The address a phone opens (#548)
+
+legato.fm tells people to open the desktop app's address on their phone, and the app never showed it: Account says "on this computer", and the only address the app knows is 127.0.0.1. Settings → serving now shows it, in a `phone` row under the group's opening note, and only in the desktop app on the server it carries (`OWN_APP`). Pointed at another server, the address Account shows is already the one to use.
+
+The row is the group's own row and note styles: a note saying to open this address in Safari or Chrome on a phone on the same Wi-Fi, or to scan the code with the phone's camera; the address in mono at `text-body`, ink, selectable, since it's the one thing in the row to read and type; its QR code under it (`QrCode`, dark modules on a light plate in both themes); then a note that the phone asks for the password chosen when Legato was first opened, which is the next thing it does. With more than one address, the first leads and has the code, and the rest follow under "Or, if that one doesn't open:" in `text-mono`, ink-2. With none, one sentence takes the address's place: "This computer isn't on a network right now, so there's no address for a phone to open." It never shows a loopback address.
+
+The server picks the addresses (`GET /phone-address`, `server/src/network/interfaces.ts`): IPv4 only, since it listens on 0.0.0.0; never loopback, Tailscale, a container or VM bridge, or a self-assigned 169.254 address; private addresses first, and of those the one the default route leaves by. The row asks again when the network comes or goes.
+
 ### The phone layout
 
 Claude Design's "Legato Mobile v2" handoff (#389) is the web client at phone width: 600px or narrower (`src/phone/phoneLayout.ts`). The desktop app's narrowest window is 1100px, so only a browser, or the installed web app on a phone, ever sees it. It's one design for iOS and Android; only system chrome differs, chosen from the user agent. It's being built in steps: the shell first, and the pushed pages (Settings and Library health), the sheet's library and collections tabs, and up next and Now playing since.
