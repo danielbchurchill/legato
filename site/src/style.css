@@ -3,12 +3,11 @@
  * Tokens are the app's v2 design system (../DESIGN.md), dark ("ink") by default with
  * paper overrides under [data-theme='light']. Values are copied rather than imported
  * since this is a separate Vite project with no dependency on the app build. Every rule
- * below reads a token; the one exception is the tester guide's cover frame, which
- * matches the printed cover and so looks the same in both themes.
+ * below reads a token.
  *
- * index.html is the home page; privacy.html and terms.html share the header, footer
- * and legal rules. Rules that only the home page needs hang off .home-header and
- * .home-footer, so the legal pages look the same as before.
+ * index.html is the home page; testing.html, privacy.html and terms.html share the
+ * header, footer and legal rules. Rules that only the home page needs hang off
+ * .home-header and .home-footer, so the other pages look the same as before.
  */
 
 @import '@fontsource-variable/rubik/index.css';
@@ -1382,48 +1381,6 @@ html[data-theme='light'] [data-set-theme='light'] {
   color: var(--v-ink-2);
 }
 
-.guide {
-  flex: 1 1 300px;
-  min-width: 0;
-  gap: 18px;
-  padding: 24px;
-}
-
-/* The printed cover is dark in either theme, so its frame is too. */
-.guide-cover {
-  aspect-ratio: 1 / 1;
-  overflow: hidden;
-  border-radius: 10px;
-  background: #0f1214;
-  box-shadow:
-    0 0 0 1px var(--v-line-strong),
-    var(--v-shadow-sm);
-}
-
-.guide-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top;
-}
-
-.guide-text {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.guide-text p:not(.eyebrow) {
-  font-size: 15px;
-  color: var(--v-ink-2);
-  text-wrap: pretty;
-}
-
-.guide-download {
-  margin-top: auto;
-  gap: 10px;
-}
-
 .then {
   display: flex;
   flex-direction: column;
@@ -1473,6 +1430,74 @@ html[data-theme='light'] [data-set-theme='light'] {
 .inline-path {
   font-family: var(--v-mono);
   font-size: 13.5px;
+  color: var(--v-ink);
+}
+
+/* ---- Download ---------------------------------------------------------- */
+
+/* The download on the left and what to do with it on the right, so the steps
+ * past the first-launch warning sit beside the button that leads to them.
+ * auto-fit drops it to one column once the two can't each have 360px. */
+/* .platform's flex-basis is a width in the home server's row; here the card
+ * is a child of the section's column, where it would be a height. */
+.section > .platform {
+  flex: none;
+}
+
+.download-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 28px 56px;
+  align-items: start;
+}
+
+.download-get,
+.download-first {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.download-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.download-buttons .btn {
+  gap: 10px;
+}
+
+/* ink-3 on the gradient is under 4.5:1; the button's own ink, a step back,
+ * is 4.6:1 at the purple end. */
+.btn-primary .btn-meta {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.platform-note a,
+.then-steps p a {
+  color: var(--v-ink-2);
+}
+
+.platform-note a:hover,
+.then-steps p a:hover {
+  color: var(--v-ink);
+}
+
+/* Shown by main.ts on a phone or tablet, which can't run the desktop app. */
+.phone-note {
+  padding: 16px 20px;
+  border-radius: var(--v-r-card);
+  background: var(--v-wash);
+  box-shadow: inset 0 0 0 1px var(--v-line-strong);
+  font-size: 15px;
+  color: var(--v-ink-2);
+  text-wrap: pretty;
+}
+
+.phone-note a {
   color: var(--v-ink);
 }
 
@@ -2012,22 +2037,21 @@ mark.todo {
     font-size: 20px;
   }
 
+  /* One download per row. At 360px "Download for Apple silicon" and its size
+   * don't fit on one line, so the label may wrap. */
+  .download-buttons .btn {
+    flex: 1 1 100%;
+    height: auto;
+    min-height: 46px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    white-space: normal;
+    text-align: center;
+  }
+
   .code pre {
     padding: 12px 16px 14px;
     font-size: 13px;
-  }
-
-  .guide {
-    padding: 20px;
-    gap: 16px;
-  }
-
-  .guide-cover {
-    aspect-ratio: 16 / 9;
-  }
-
-  .guide-cover img {
-    object-position: 50% 40%;
   }
 
   .waitlist {

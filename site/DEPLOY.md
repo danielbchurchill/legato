@@ -17,6 +17,18 @@ Output goes to `site/dist/` — plain HTML/CSS/JS plus the self-hosted font file
 screenshot images. No environment variables, no secrets, nothing to configure for the
 build itself.
 
+### After a release
+
+The page names the current release in many places: the hero, the download buttons and
+their sizes, the Linux commands. They're all `{{…}}` tokens that `vite.config.ts` fills
+from `release.json` when it builds, so a new version is three steps:
+
+1. `npm run release-data -- v0.5.1`, once the release is published with its desktop
+   files. It rewrites `release.json` from GitHub's public API, and refuses a draft or a
+   release that's missing one of the downloads the page links to.
+2. Rewrite the "what's new" card in `index.html` by hand, and move the last one down.
+3. Build and deploy.
+
 ## 2. Create the Pages project and deploy
 
 Two ways to do this — pick one, don't do both:
