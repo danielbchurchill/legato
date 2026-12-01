@@ -292,15 +292,29 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --target ${{ matrix.target }} --all-targets --all-features -- -D warnings
 
+      # The four files the AppImage is made with: AppRun, linuxdeploy, its
+      # appimage plugin and appimagetool's runtime. Each comes from our own
+      # copy first, then its upstream release, with retries, and has to
+      # match its pinned sha256. They go where the bundler looks for them,
+      # so `tauri build` downloads none of them (#560).
+      - name: fetch the AppImage tools
+        id: appimage-tools
+        if: runner.os == 'Linux'
+        run: node scripts/fetch-appimage-tools.mjs --target ${{ matrix.target }}
+
       - name: build the app
         env:
           SIGNING_IDENTITY: ${{ steps.keys.outputs.macos == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY || env.THROWAWAY_UPDATER_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || env.THROWAWAY_UPDATER_PASSWORD }}
+          APPIMAGE_RUNTIME: ${{ steps.appimage-tools.outputs.runtime }}
         run: |
           # Set only when signing: Tauri treats an empty APPLE_SIGNING_IDENTITY
           # as an identity named "" and fails to sign with it.
           if [ -n "$SIGNING_IDENTITY" ]; then export APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY"; fi
+          # linuxdeploy-plugin-appimage hands this to appimagetool as
+          # --runtime-file, so appimagetool doesn't download a runtime.
+          if [ -n "$APPIMAGE_RUNTIME" ]; then export LDAI_RUNTIME_FILE="$APPIMAGE_RUNTIME"; fi
           npx tauri build --ci --verbose --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
             --config "$RUNNER_TEMP/tauri.release.json" 2>&1 | tee "$RUNNER_TEMP/tauri-build.log"
           # Tauri only warns when the private key doesn't belong to the public
@@ -308,6 +322,14 @@ jobs:
           # refused by every installed app.
           if grep -q "does not match the public key" "$RUNNER_TEMP/tauri-build.log"; then
             echo "::error title=Updater keys don't match::TAURI_SIGNING_PRIVATE_KEY isn't the private half of tauri.conf.json's plugins.updater.pubkey. No installed app would accept this build's updates."
+            exit 1
+          fi
+          # On Linux everything the AppImage is made from came pinned from the
+          # step before. A download here is a file nothing checked, most
+          # likely because a newer Tauri CLI looks for a file under another
+          # name (#560).
+          if [ "$RUNNER_OS" = Linux ] && grep -E "Downloading \[tauri_bundler|Downloading runtime file" "$RUNNER_TEMP/tauri-build.log"; then
+            echo "::error title=The AppImage build downloaded a file of its own::tauri build fetched the file named above itself, unchecked. Pin it in scripts/fetch-appimage-tools.mjs, which says where the bundler looks for each file and how to add a pin."
             exit 1
           fi
 

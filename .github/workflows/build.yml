@@ -61,7 +61,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.sha }}
-          BUILD_PATHS: '^(src-tauri/|src/|server/|package\.json$|package-lock\.json$|scripts/build-server-sidecar\.mjs$|scripts/desktop-release\.mjs$|scripts/fetch-release-media-binaries\.mjs$|\.github/workflows/(build|desktop)\.yml$)'
+          BUILD_PATHS: '^(src-tauri/|src/|server/|package\.json$|package-lock\.json$|scripts/build-server-sidecar\.mjs$|scripts/desktop-release\.mjs$|scripts/fetch-release-media-binaries\.mjs$|scripts/fetch-appimage-tools\.mjs$|scripts/release-fetch\.mjs$|\.github/workflows/(build|desktop)\.yml$)'
           # What server/Dockerfile reads (issue #376): server/, and the web
           # client's build inputs its web stage copies by name. Keep this in
           # step with that stage's COPY lines.
