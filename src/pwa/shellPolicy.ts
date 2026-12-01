@@ -72,8 +72,9 @@ export type RequestLike = {
  *   worker existed. Everything not in the shell, which covers every API
  *   call, cover, stream, websocket and OAuth redirect.
  * - `navigate`: a page load. Network first, so an online launch always gets
- *   the server's current index.html, and the cached one only when the
- *   network fails.
+ *   the server's current index.html, and the cached one when the network
+ *   fails, answers with a proxy's error, or hasn't answered within
+ *   PAGE_LOAD_WAIT_MS (pageLoad).
  * - `shell`: a file from this build. Cache first; Vite names them by content
  *   hash, so a cached copy can't be stale.
  */
@@ -96,6 +97,84 @@ export function routeRequest(request: RequestLike, origin: string, shellFiles: R
   if (request.mode === 'navigate') return 'navigate'
   if (url.search === '' && shellFiles.has(url.pathname)) return 'shell'
   return 'passthrough'
+}
+
+/** How long a page load waits for the server before the cached shell is
+ * used instead. A home server answers index.html in well under a second,
+ * over the home network or a tailnet; this only decides how long a launch
+ * that can't reach it shows nothing. */
+export const PAGE_LOAD_WAIT_MS = 3000
+
+/** What a proxy in front of the server (Caddy, `tailscale serve`) answers
+ * when the server behind it is down: a page of the proxy's own, with
+ * nothing of Legato's in it. */
+export function isGatewayError(status: number): boolean {
+  return status === 502 || status === 503 || status === 504
+}
+
+type Timers = {
+  set: (callback: () => void, ms: number) => unknown
+  clear: (handle: unknown) => void
+}
+
+const realTimers: Timers = {
+  set: (callback, ms) => setTimeout(callback, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+}
+
+/**
+ * A page load, network first. The server's own answer when it comes within
+ * `waitMs`; otherwise the cached shell, if there is one.
+ *
+ * Without the wait, a launch away from home shows nothing for as long as the
+ * network takes to give up. A home-only address (a LAN address, or a public
+ * name that resolves to one so the page can have https) is a private address
+ * on mobile data, and a connection to it isn't refused there: it hangs until
+ * the device's own TCP timeout, which on a phone can be a minute or more.
+ * That's a blank screen the whole time, with the shell that would have
+ * opened the app sitting in the cache.
+ *
+ * A gateway error (`isGatewayError`) gets the cached shell too: it's a
+ * proxy's page saying the server is down, which is the case the cached
+ * shell exists for.
+ *
+ * With no cached shell, it waits for the network however long that takes,
+ * as a page load would without a worker. `cached` answering null means
+ * there's none.
+ */
+export function pageLoad<R extends { status: number }>(
+  network: Promise<R>,
+  cached: () => Promise<R | null>,
+  waitMs: number = PAGE_LOAD_WAIT_MS,
+  timers: Timers = realTimers,
+): Promise<R> {
+  return new Promise<R>((resolve, reject) => {
+    let done = false
+    const finish = (answer: R) => {
+      if (done) return
+      done = true
+      timers.clear(timer)
+      resolve(answer)
+    }
+    const fail = (error: unknown) => {
+      if (done) return
+      done = true
+      timers.clear(timer)
+      reject(error)
+    }
+    // The cached shell if there is one, and `otherwise` if not.
+    const useCached = (otherwise: () => void) => {
+      cached().then(
+        (shell) => (shell ? finish(shell) : otherwise()),
+        () => otherwise(),
+      )
+    }
+    const timer = timers.set(() => useCached(() => undefined), waitMs)
+    network.then(
+      (answer) => (isGatewayError(answer.status) ? useCached(() => finish(answer)) : finish(answer)),
+      (error) => useCached(() => fail(error)),
+    )
+  })
 }
 
 export function markOfflineShell(html: string): string {
