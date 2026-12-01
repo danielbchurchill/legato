@@ -1,6 +1,7 @@
 import {
   SHELL_INDEX,
   markOfflineShell,
+  pageLoad,
   routeRequest,
   shellCacheName,
   staleShellCaches,
@@ -43,9 +44,11 @@ sw.addEventListener('activate', (event) => {
   )
 })
 
-async function offlineShell(): Promise<Response> {
+// The cached index.html, marked as the offline shell, or null before the
+// first install has cached one.
+async function offlineShell(): Promise<Response | null> {
   const cached = await caches.match(SHELL_INDEX, { cacheName })
-  if (!cached) return Response.error()
+  if (!cached) return null
   return new Response(markOfflineShell(await cached.text()), {
     headers: { 'Content-Type': 'text/html; charset=utf-8' },
   })
@@ -56,7 +59,9 @@ sw.addEventListener('fetch', (event) => {
   if (route === 'passthrough') return
 
   if (route === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => offlineShell()))
+    // Network first, but not for longer than PAGE_LOAD_WAIT_MS: a home-only
+    // address away from home hangs rather than failing (shellPolicy.ts).
+    event.respondWith(pageLoad(fetch(event.request), offlineShell).catch(() => Response.error()))
     return
   }
 

@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   OFFLINE_SHELL_MARKER,
+  PAGE_LOAD_WAIT_MS,
+  isGatewayError,
   isNeverCached,
   markOfflineShell,
+  pageLoad,
   routeRequest,
   selectShellFiles,
   shellCacheName,
@@ -120,3 +123,138 @@ describe('staleShellCaches', () => {
     expect(staleShellCaches(names, 'current')).toEqual([shellCacheName('old1'), shellCacheName('old2')])
   })
 })
+
+// A blank screen for as long as the network takes to give up, seen on a phone
+// on mobile data opening a server's home-only address: the connection to a
+// private address hangs there rather than failing.
+describe('pageLoad: network first, but not for ever', () => {
+  type Answer = { status: number; from: string }
+  const server = (status = 200): Answer => ({ status, from: 'server' })
+  const SHELL: Answer = { status: 200, from: 'cached shell' }
+  const hasShell = () => Promise.resolve<Answer | null>(SHELL)
+  const noShell = () => Promise.resolve<Answer | null>(null)
+
+  // A network answer the test settles by hand, or never.
+  function pending() {
+    let resolve!: (answer: Answer) => void
+    let reject!: (error: unknown) => void
+    const promise = new Promise<Answer>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  // What the load has answered so far: the answer, an error, or nothing yet.
+  function watch(load: Promise<Answer>) {
+    const seen: { answer?: Answer; error?: unknown } = {}
+    load.then(
+      (answer) => (seen.answer = answer),
+      (error) => (seen.error = error),
+    )
+    return seen
+  }
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it("gives the server's own answer when it comes in time, and never reads the cache", async () => {
+    const network = pending()
+    const cached = vi.fn(hasShell)
+    const seen = watch(pageLoad(network.promise, cached))
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS - 1)
+    network.resolve(server())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen.answer).toEqual(server())
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+    expect(cached).not.toHaveBeenCalled()
+  })
+
+  it('serves the cached shell once the wait is up, while the network still hangs', async () => {
+    const seen = watch(pageLoad(pending().promise, hasShell))
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS - 1)
+    expect(seen.answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(seen.answer).toEqual(SHELL)
+  })
+
+  it('keeps the cached shell it served when the network answers late', async () => {
+    const network = pending()
+    const seen = watch(pageLoad(network.promise, hasShell))
+    await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+    network.resolve(server())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen.answer).toEqual(SHELL)
+  })
+
+  it('serves the cached shell at once when the network fails, without waiting', async () => {
+    const network = pending()
+    const seen = watch(pageLoad(network.promise, hasShell))
+    network.reject(new TypeError('Failed to fetch'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen.answer).toEqual(SHELL)
+  })
+
+  it("serves the cached shell for a proxy's error page, which has nothing of Legato's in it", async () => {
+    for (const status of [502, 503, 504]) {
+      const network = pending()
+      const seen = watch(pageLoad(network.promise, hasShell))
+      network.resolve(server(status))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.answer).toEqual(SHELL)
+    }
+  })
+
+  it("passes the server's other answers through, errors included", async () => {
+    for (const status of [200, 304, 404, 500]) {
+      const network = pending()
+      const seen = watch(pageLoad(network.promise, hasShell))
+      network.resolve(server(status))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.answer).toEqual(server(status))
+    }
+  })
+
+  describe('with nothing cached yet (before the first install)', () => {
+    it('waits for the network past the wait, as a page load would without a worker', async () => {
+      const network = pending()
+      const seen = watch(pageLoad(network.promise, noShell))
+      await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS * 10)
+      expect(seen.answer).toBeUndefined()
+      network.resolve(server())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.answer).toEqual(server())
+    })
+
+    it("passes a proxy's error page through, since there's nothing better", async () => {
+      const network = pending()
+      const seen = watch(pageLoad(network.promise, noShell))
+      network.resolve(server(502))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.answer).toEqual(server(502))
+    })
+
+    it("fails as the network did, which worker.ts turns into the browser's own error", async () => {
+      const network = pending()
+      const seen = watch(pageLoad(network.promise, noShell))
+      network.reject(new TypeError('Failed to fetch'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.error).toBeInstanceOf(TypeError)
+    })
+
+    it('treats a cache that throws like an empty one', async () => {
+      const network = pending()
+      const seen = watch(pageLoad(network.promise, () => Promise.reject(new Error('quota'))))
+      await vi.advanceTimersByTimeAsync(PAGE_LOAD_WAIT_MS)
+      network.resolve(server())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.answer).toEqual(server())
+    })
+  })
+
+  it('names the proxy errors it falls back on', () => {
+    expect([502, 503, 504].every(isGatewayError)).toBe(true)
+    expect([200, 404, 500, 501].some(isGatewayError)).toBe(false)
+  })
+})
+
