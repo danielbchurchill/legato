@@ -2142,8 +2142,21 @@ mod tests {
 
   impl FakeOutput {
     // The device stops asking for audio, as a macOS output that cpal paused
-    // does, with nothing said.
+    // does, with nothing said. Returns only once the output has finished the
+    // pull it was in, if any, and come out of the mix for good (#563). rodio
+    // carries out a player's controls from inside a pull, so without the
+    // wait, a seek made during that last pull landed on an output the test
+    // had stopped.
     fn stop(&self) {
+      self.let_go();
+      let exited = self.exited.clone();
+      assert!(wait_until(Duration::from_secs(5), move || exited.load(Ordering::Acquire)), "the output never came out of the mix");
+    }
+
+    // Stops the output without waiting for it, as dropping its stream does
+    // here: a pull held up inside a stalled read ends only once the session
+    // abandons that read.
+    fn let_go(&self) {
       self.done.store(true, Ordering::Relaxed);
     }
 
@@ -2155,7 +2168,7 @@ mod tests {
 
     // Still inside the mix: not pulling, and not come back out of it.
     fn waiting(&self) -> bool {
-      self.stuck() && !self.exited.load(Ordering::Relaxed)
+      self.stuck() && !self.exited.load(Ordering::Acquire)
     }
   }
 
@@ -2165,7 +2178,7 @@ mod tests {
 
   impl Drop for FakeDevice {
     fn drop(&mut self) {
-      self.0.stop();
+      self.0.let_go();
     }
   }
 
@@ -2187,7 +2200,7 @@ mod tests {
         pulled.fetch_add(882, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(10));
       }
-      exited.store(true, Ordering::Relaxed);
+      exited.store(true, Ordering::Release);
     });
     output
   }
