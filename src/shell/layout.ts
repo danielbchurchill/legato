@@ -87,6 +87,8 @@ export const PLAYER_HEIGHT = 72
 export const CAPSULE_HEIGHT = 48
 /* The gap between the rail and the left panel. */
 const PANEL_GAP = 8
+/* What the capsule and the player leave of the free space: 24px each side. */
+const FREE_MARGINS = 48
 
 /* Left occupancy: inset + rail, plus the gap and panel when it's open. */
 const LEFT_OCCUPANCY_CLOSED = INSET + RAIL_WIDTH // 68
@@ -330,6 +332,11 @@ export type ShellLayout = {
    * over it, unless that would push the wider palette off the window. */
   paletteWidth: number
   paletteCx: number
+  /** How wide what hangs under the capsule may be (UnderCapsule.tsx): the
+   * free space less the capsule's margins, so it stays off the panels, but
+   * never narrower than the capsule, nor wider than the palette or than
+   * fits around the capsule's centre inside the window. */
+  underCapsuleWidth: number
   /** Where the map's toolbar and legend sit: above the player's row. */
   floatingBottom: number
   /** The phone's map only: where the controls floating over its top end.
@@ -346,9 +353,9 @@ export function computeShellLayout(
   const rightOccupancy = rightOpen ? RIGHT_OCCUPANCY_OPEN : 0
   const free = Math.max(0, width - leftOccupancy - rightOccupancy)
   const cx = (leftOccupancy + (width - rightOccupancy)) / 2
-  const capsuleWidth = Math.max(CAPSULE_MIN_WIDTH, Math.min(520, free - 48))
+  const capsuleWidth = Math.max(CAPSULE_MIN_WIDTH, Math.min(520, free - FREE_MARGINS))
   const capsuleCx = clampCentre(cx, capsuleWidth, width)
-  const playerWidth = Math.max(PLAYER_MIN_WIDTH, Math.min(720, free - 48))
+  const playerWidth = Math.max(PLAYER_MIN_WIDTH, Math.min(720, free - FREE_MARGINS))
   const paletteWidth = Math.min(720, width - 2 * INSET)
   return {
     width,
@@ -366,6 +373,11 @@ export function computeShellLayout(
     idleParts: idleParts(playerWidth),
     paletteWidth,
     paletteCx: clampCentre(capsuleCx, paletteWidth, width),
+    underCapsuleWidth: Math.min(
+      paletteWidth,
+      2 * (Math.min(capsuleCx, width - capsuleCx) - INSET),
+      Math.max(capsuleWidth, free - FREE_MARGINS),
+    ),
     floatingBottom: INSET + PLAYER_HEIGHT + INSET,
   }
 }

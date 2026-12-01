@@ -322,3 +322,41 @@ describe('the search palette', () => {
     expect(layout.paletteCx).toBe(250)
   })
 })
+
+// #424: the out-of-date notice and the release pill hang under the capsule.
+// A panel draws over anything that reaches under it, which cut the notice
+// off at the desktop app's narrowest window with both panels open.
+describe('what hangs under the capsule', () => {
+  it('stays off the panels, inside the window and no wider than the palette, and is never narrower than the capsule', () => {
+    for (const panels of PANELS) {
+      for (let width = 320; width <= 3840; width += 2) {
+        const layout = computeShellLayout(width, 900, panels)
+        const label = `width ${width}, ${JSON.stringify(panels)}`
+        const half = layout.underCapsuleWidth / 2
+        expect(layout.underCapsuleWidth, label).toBeGreaterThanOrEqual(layout.capsuleWidth)
+        expect(layout.underCapsuleWidth, label).toBeLessThanOrEqual(layout.paletteWidth)
+        expect(layout.capsuleCx - half, label).toBeGreaterThanOrEqual(INSET)
+        expect(layout.capsuleCx + half, label).toBeLessThanOrEqual(width - INSET)
+        // Off the panels wherever the capsule is.
+        if (layout.capsuleWidth > CAPSULE_MIN_WIDTH) {
+          expect(layout.capsuleCx - half, label).toBeGreaterThanOrEqual(layout.leftOccupancy)
+          expect(layout.capsuleCx + half, label).toBeLessThanOrEqual(width - layout.rightOccupancy)
+        }
+      }
+    }
+  })
+
+  it("is the capsule's width at the desktop app's narrowest window with both panels open", () => {
+    const layout = computeShellLayout(1100, 700, { leftOpen: true, rightOpen: true })
+    expect(layout.underCapsuleWidth).toBe(layout.capsuleWidth)
+    expect(layout.underCapsuleWidth).toBe(layout.free - 48)
+  })
+
+  it('is as wide as the palette when the panels leave room, and the free space allows otherwise', () => {
+    for (const panels of PANELS.slice(0, 3)) {
+      expect(computeShellLayout(1440, 900, panels).underCapsuleWidth).toBe(720)
+    }
+    // Both open: 1440 - 396 - 380 = 664 of free space.
+    expect(computeShellLayout(1440, 900, { leftOpen: true, rightOpen: true }).underCapsuleWidth).toBe(616)
+  })
+})

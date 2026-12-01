@@ -901,7 +901,7 @@ export default function App() {
          * remount the app and lose the queue. */}
         <UpdateOfferProvider server={server} name={connection.name}>
           <OwnerGated gated={!server?.outOfDate}>{app}</OwnerGated>
-          <ServerUpdateNotice server={server} />
+          <ServerUpdateNotice />
         </UpdateOfferProvider>
       </ToastProvider>
     )
