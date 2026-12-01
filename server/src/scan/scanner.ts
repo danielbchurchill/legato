@@ -695,8 +695,8 @@ function finalizeInterrupted(db: Database, jobId: number, signal: "pause" | "can
 
 // Issue #551: told each time a scan finishes with status 'done', whatever
 // started it (a route, an import, the watcher's fallback rescans). The
-// cover cache's sweep listens (cover/sweepSchedule.ts). A listener that
-// throws doesn't fail the scan.
+// cover and waveform caches' sweeps listen (cover/sweepSchedule.ts). A
+// listener that throws doesn't fail the scan.
 const scanDoneListeners = new Set<() => void>();
 
 export function onScanDone(listener: () => void): () => void {
