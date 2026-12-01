@@ -5,6 +5,7 @@ import { describeCoverSweep, sweepCoverCache } from "../cover/evict.js";
 import { openDb } from "../db.js";
 import { openSqlite, type Database } from "../sqlite.js";
 import { sweepStreamCache } from "../stream/evict.js";
+import { describeWaveformSweep, sweepWaveformCache } from "../waveform/evict.js";
 import { formatBytes, type SweepReport } from "./evict.js";
 
 // One-off entry point: `npm --prefix server run sweep:caches` (report only)
@@ -20,12 +21,13 @@ import { formatBytes, type SweepReport } from "./evict.js";
 // SQLite can't read a WAL database that way without its -shm file, which a
 // copy made with `.backup` doesn't have.
 //
-// The server sweeps the cover cache on its own, shortly after it starts and
-// after each scan (cover/sweepSchedule.ts, #551), by the same rules as this.
-// The stream cache has a size budget instead (stream/budget.ts, #423); its
-// orphans are only removed here. --apply beside a running server can't see
-// that server's covers being written (cover/store.ts's hold), only their
-// rows and files' ages, so stop the server first.
+// The server sweeps the cover and waveform caches on its own, shortly after
+// it starts and after each scan (cover/sweepSchedule.ts, #551 and #564), by
+// the same rules as this. The stream cache has a size budget instead
+// (stream/budget.ts, #423); its orphans are only removed here. --apply
+// beside a running server can't see that server's covers being written
+// (cover/store.ts's hold), only their rows and files' ages, so stop the
+// server first.
 const apply = process.argv.includes("--apply");
 
 function openForDryRun(): Database {
@@ -55,6 +57,18 @@ console.log(
     `${covers.recent} changed in the last hour and ${covers.other} that aren't covers`,
 );
 if (covers.refused || covers.error) console.log(describeCoverSweep(covers)!.message);
+
+console.log("\nwaveforms:");
+const waveforms = await sweepWaveformCache(db, {
+  dryRun: !apply,
+  onRemoved: (file) => console.log(`  ${verb}  ${file.path}  (${formatBytes(file.bytes)})`),
+});
+console.log(
+  `waveforms: ${waveforms.liveHashes} live hash(es); ${waveforms.removed} orphan file(s), ${formatBytes(waveforms.removedBytes)}, ` +
+    `${apply ? "deleted" : "would be deleted"}; kept ${waveforms.kept} in use, ${waveforms.inUse} back in use by the time it checked again, ` +
+    `${waveforms.recent} changed in the last hour and ${waveforms.other} that aren't waveforms`,
+);
+if (waveforms.refused || waveforms.error) console.log(describeWaveformSweep(waveforms)!.message);
 
 function report(label: string, sweep: SweepReport): void {
   console.log(

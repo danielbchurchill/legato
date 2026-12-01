@@ -1,14 +1,18 @@
 import { recomputeBusy } from "../recompute.js";
 import { onScanDone } from "../scan/scanner.js";
 import type { Database } from "../sqlite.js";
+import { CACHE_DIR as WAVEFORM_CACHE_DIR } from "../waveform/store.js";
+import { describeWaveformSweep, sweepWaveformCache } from "../waveform/evict.js";
 import { CACHE_DIR } from "./store.js";
 import { describeCoverSweep, sweepCoverCache } from "./evict.js";
 
-// Issue #551: when the server sweeps the cover cache (evict.ts). Once
-// shortly after it starts, so a cache from before this, the Pi's 5.3 GB
-// included, comes down with nobody at a terminal, and after every scan that
-// finishes, since a scan is what leaves most orphans behind (a file's album
-// changes, a node goes and takes its cover_art rows with it).
+// Issue #551: when the server sweeps the cover cache (evict.ts) and, since
+// #564, the waveform cache after it (waveform/evict.ts), each with a line of
+// its own. Once shortly after it starts, so a cache from before this, the
+// Pi's 5.3 GB included, comes down with nobody at a terminal, and after
+// every scan that finishes, since a scan is what leaves most orphans behind
+// (a file's album changes, a node goes and takes its cover_art rows with it,
+// a file's hash changes).
 //
 // Never while a scan or a recompute is running: a scan's covers are stored
 // in its last stage, and a recompute removes nodes, and with them their
@@ -26,7 +30,7 @@ import { describeCoverSweep, sweepCoverCache } from "./evict.js";
 export const START_DELAY_MS = 60_000;
 export const RETRY_MS = 60_000;
 
-export type CoverSweeps = {
+export type CacheSweeps = {
   /** Asks for a sweep: now, or once nothing is running. */
   request(): void;
   /** Resolves once no sweep is running or waiting to. For specs. */
@@ -38,23 +42,44 @@ function scanRunning(db: Database): boolean {
   return db.prepare("SELECT 1 FROM scan_jobs WHERE status = 'running' LIMIT 1").get() != null;
 }
 
-export function startCoverSweeps(
+type Line = { level: "info" | "warn"; message: string } | null;
+
+export function startCacheSweeps(
   db: Database,
   log: (level: "info" | "warn", message: string) => void,
   {
     cacheDir = CACHE_DIR,
+    waveformDir = WAVEFORM_CACHE_DIR,
     startDelayMs = START_DELAY_MS,
     retryMs = RETRY_MS,
     busy = () => scanRunning(db) || recomputeBusy(),
     minAgeMs,
-  }: { cacheDir?: string; startDelayMs?: number; retryMs?: number; busy?: () => boolean; minAgeMs?: number } = {},
-): CoverSweeps {
+  }: {
+    cacheDir?: string;
+    waveformDir?: string;
+    startDelayMs?: number;
+    retryMs?: number;
+    busy?: () => boolean;
+    minAgeMs?: number;
+  } = {},
+): CacheSweeps {
   let stopped = false;
   let waiting: ReturnType<typeof setTimeout> | null = null;
   let due = false;
   let sweeping: Promise<void> | null = null;
   let again = false;
   const idleWaiters: (() => void)[] = [];
+
+  // One cache's sweep and its line. One that fails doesn't keep the next
+  // from running.
+  const sweep = async <R>(cache: string, run: () => Promise<R>, describe: (report: R) => Line) => {
+    try {
+      const line = describe(await run());
+      if (line) log(line.level, line.message);
+    } catch (err) {
+      log("warn", `${cache}: the sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   const settle = () => {
     if (due || sweeping) return;
@@ -76,22 +101,21 @@ export function startCoverSweeps(
       return;
     }
     due = false;
-    sweeping = sweepCoverCache(db, { dryRun: false, cacheDir, minAgeMs })
-      .then(
-        (report) => {
-          const line = describeCoverSweep(report);
-          if (line) log(line.level, line.message);
-        },
-        (err: unknown) => log("warn", `cover cache: the sweep failed: ${err instanceof Error ? err.message : String(err)}`),
-      )
-      .finally(() => {
-        sweeping = null;
-        if (again && !stopped) {
-          again = false;
-          request();
-        }
-        settle();
-      });
+    sweeping = (async () => {
+      await sweep("cover cache", () => sweepCoverCache(db, { dryRun: false, cacheDir, minAgeMs }), describeCoverSweep);
+      await sweep(
+        "waveform cache",
+        () => sweepWaveformCache(db, { dryRun: false, cacheDir: waveformDir, minAgeMs }),
+        describeWaveformSweep,
+      );
+    })().finally(() => {
+      sweeping = null;
+      if (again && !stopped) {
+        again = false;
+        request();
+      }
+      settle();
+    });
   };
 
   const request = () => {

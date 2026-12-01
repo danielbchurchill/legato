@@ -31,7 +31,7 @@ import { runDueJobs } from "./enrich/worker.js";
 import { GIT_SHA, VERSION } from "./version.js";
 import { startUpdateChecks } from "./update/check.js";
 import { trimStreamCacheOnStart } from "./stream/budget.js";
-import { startCoverSweeps } from "./cover/sweepSchedule.js";
+import { startCacheSweeps } from "./cover/sweepSchedule.js";
 import { CACHE_DIR } from "./stream/cache.js";
 import { insightsComputed } from "./insights/recompute.js";
 import { similarityComputed } from "./similarity/similarity.js";
@@ -348,10 +348,11 @@ startUpdateChecks(db, (message) => app.log.info(message));
 if (STREAM_CACHE_BUDGET.warning) app.log.warn(STREAM_CACHE_BUDGET.warning);
 void trimStreamCacheOnStart(CACHE_DIR, (message) => app.log.info(message)).catch((err) => app.log.warn(err));
 
-// Issue #551: cached covers no cover_art row names any more are removed a
-// minute after the server starts and after each scan, off the request loop,
-// with one log line when any go (cover/sweepSchedule.ts).
-startCoverSweeps(db, (level, message) => app.log[level](message));
+// Issues #551 and #564: cached covers no cover_art row names any more, and
+// waveforms no file's hash names, are removed a minute after the server
+// starts and after each scan, off the request loop, with one log line for
+// each cache when any go (cover/sweepSchedule.ts).
+startCacheSweeps(db, (level, message) => app.log[level](message));
 
 // #468: Insights reads who your artists are tied to from tables a recompute
 // fills (insights/recompute.ts). A server upgraded to it has a library and

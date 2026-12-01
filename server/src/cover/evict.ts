@@ -79,7 +79,9 @@ async function liveCoverHashes(db: Database, pacer: Pacer): Promise<Set<string>>
   return live;
 }
 
-async function directories(dir: string): Promise<{ dirs: string[]; files: number }> {
+/** A directory's subdirectories, sorted, and how many other entries it
+ *  holds. Nothing for a directory that can't be read. */
+export async function directories(dir: string): Promise<{ dirs: string[]; files: number }> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });

@@ -7,7 +7,7 @@ import { DATA_DIR } from "../config.js";
 // the filesystem and anyone browsing it by hand. JSON rather than a
 // packed binary format: a peak envelope is a few KB either way at 2000
 // buckets, and JSON stays trivially inspectable.
-const CACHE_DIR = path.join(DATA_DIR, "waveforms");
+export const CACHE_DIR = path.join(DATA_DIR, "waveforms");
 
 export function cachePath(fileHash: string): string {
   return path.join(CACHE_DIR, fileHash.slice(0, 2), `${fileHash}.json`);

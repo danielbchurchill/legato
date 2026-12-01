@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { openDb } from "../db.js";
 import { runIncrementalScan } from "../scan/scanner.js";
 import type { Database } from "../sqlite.js";
-import { startCoverSweeps, type CoverSweeps } from "./sweepSchedule.js";
+import { startCacheSweeps, type CacheSweeps } from "./sweepSchedule.js";
 
 let db: Database;
 let dir: string;
 let lines: { level: string; message: string }[];
-let sweeps: CoverSweeps | null;
+let sweeps: CacheSweeps | null;
 
 const LIVE = "a1".repeat(20);
 const ORPHAN = "b2".repeat(20);
@@ -51,10 +51,10 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe("startCoverSweeps", () => {
+describe("startCacheSweeps", () => {
   it("sweeps once shortly after the server starts, with one line saying what went", async () => {
     const orphans = [write(ORPHAN, "256"), write(ORPHAN, "512")];
-    sweeps = startCoverSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 20, busy: () => false });
+    sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 20, busy: () => false });
 
     expect(existsSync(orphans[0]!)).toBe(true);
     await until(() => lines.length > 0);
@@ -71,8 +71,49 @@ describe("startCoverSweeps", () => {
     ]);
   });
 
+  it("sweeps the waveform cache after the cover cache, with a line of its own", async () => {
+    const waveforms = path.join(dir, "waveforms");
+    const waveform = (hash: string) => {
+      const file = path.join(waveforms, hash.slice(0, 2), `${hash}.json`);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "[0,1]");
+      utimesSync(file, TWO_HOURS_AGO, TWO_HOURS_AGO);
+      return file;
+    };
+    const root = db.prepare("INSERT INTO library_roots (path) VALUES ('/music') RETURNING id").get() as { id: number };
+    const node = db.prepare("INSERT INTO nodes (type, title) VALUES ('recording', 'x') RETURNING id").get() as { id: number };
+    db.prepare(
+      "INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size, file_hash) VALUES (?, ?, '/music/1.flac', 'x', 0, ?)",
+    ).run(node.id, root.id, LIVE);
+    const live = waveform(LIVE);
+    const orphan = waveform(ORPHAN);
+    const cover = write(ORPHAN);
+
+    sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), waveformDir: waveforms, startDelayMs: 20, busy: () => false });
+    await until(() => lines.length > 1);
+    await sweeps.idle();
+
+    expect(existsSync(cover)).toBe(false);
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(live)).toBe(true);
+    expect(lines).toEqual([
+      {
+        level: "info",
+        message:
+          "cover cache: removed 1 file(s), 5 B, that no cover uses any more; " +
+          "kept 1 in use, 0 stored while it ran, 0 changed in the last hour and 0 that aren't covers",
+      },
+      {
+        level: "info",
+        message:
+          "waveform cache: removed 1 file(s), 5 B, that no file in the library uses any more; " +
+          "kept 1 in use, 0 back in use by the time it checked again, 0 changed in the last hour and 0 that aren't waveforms",
+      },
+    ]);
+  });
+
   it("says nothing when there was nothing to remove", async () => {
-    sweeps = startCoverSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, busy: () => false });
+    sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, busy: () => false });
     sweeps.request();
     await sweeps.idle();
     expect(lines).toEqual([]);
@@ -82,7 +123,7 @@ describe("startCoverSweeps", () => {
     const orphan = write(ORPHAN);
     let busy = true;
     let asked = 0;
-    sweeps = startCoverSweeps(db, log, {
+    sweeps = startCacheSweeps(db, log, {
       cacheDir: cacheDir(),
       startDelayMs: 60_000,
       retryMs: 10,
@@ -108,7 +149,7 @@ describe("startCoverSweeps", () => {
     const job = db
       .prepare("INSERT INTO scan_jobs (library_root_id, status, mode) VALUES (?, 'running', 'full') RETURNING id")
       .get(root.id) as { id: number };
-    sweeps = startCoverSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, retryMs: 10 });
+    sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, retryMs: 10 });
 
     sweeps.request();
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -122,7 +163,7 @@ describe("startCoverSweeps", () => {
     const library = mkdtempSync(path.join(tmpdir(), "legato-cover-sweeps-library-"));
     try {
       const root = db.prepare("INSERT INTO library_roots (path) VALUES (?) RETURNING id").get(library) as { id: number };
-      sweeps = startCoverSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, retryMs: 10 });
+      sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, retryMs: 10 });
       const orphan = write(ORPHAN);
 
       const jobId = await runIncrementalScan(db, root.id, library);
@@ -137,7 +178,7 @@ describe("startCoverSweeps", () => {
   });
 
   it("runs one sweep at a time, and once more for anything asked meanwhile", async () => {
-    sweeps = startCoverSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, busy: () => false });
+    sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, busy: () => false });
     sweeps.request();
     sweeps.request();
     sweeps.request();
@@ -151,7 +192,7 @@ describe("startCoverSweeps", () => {
 
   it("stops asking once stopped", async () => {
     const orphan = write(ORPHAN);
-    sweeps = startCoverSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 20, busy: () => false });
+    sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 20, busy: () => false });
     sweeps.stop();
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(existsSync(orphan)).toBe(true);
