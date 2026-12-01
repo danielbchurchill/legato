@@ -14,6 +14,7 @@ mod probe;
 mod relay_sign_in;
 mod server_process;
 mod serving;
+mod single_instance;
 mod tray;
 mod updater;
 use close_notice::CloseNoticeState;
@@ -89,6 +90,7 @@ pub fn run() {
     .plugin(tauri_plugin_updater::Builder::new().build())
     .manage(DesktopUpdate::default())
     .setup(|app| {
+      let background = std::env::args().any(|arg| arg == BACKGROUND_ARG);
       if cfg!(debug_assertions) {
         use tauri_plugin_log::{Target, TargetKind};
         // The plugin's own default targets, stdout and the app log dir,
@@ -104,6 +106,11 @@ pub fn run() {
             .build(),
         )?;
       }
+
+      // Before anything starts: a second launch on this data dir hands over
+      // to the app already running and ends here (#562). After the log, so
+      // a dev build's log says which.
+      single_instance::claim(app, background);
 
       build_main_window(app)?;
       // After the window: on Windows, SMTC belongs to one.
@@ -141,7 +148,6 @@ pub fn run() {
       // The window starts hidden (tauri.conf.json, visible: false) so a
       // background launch never flashes it on screen.
       let has_tray = tray::install(app.handle());
-      let background = std::env::args().any(|arg| arg == BACKGROUND_ARG);
       if !(background && has_tray) {
         tray::show_main_window(app.handle());
       }
@@ -203,6 +209,8 @@ pub fn run() {
     .expect("error while building tauri application")
     .run(|app_handle, event| match event {
       tauri::RunEvent::Exit => {
+        // First, so a launch from here on waits for the server to stop.
+        single_instance::exiting(app_handle);
         if let Some(keep_awake) = app_handle.try_state::<KeepAwake>() {
           keep_awake.shutdown();
         }

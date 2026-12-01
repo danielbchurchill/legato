@@ -53,6 +53,15 @@ semver = "1"
 # rodio's Symphonia build here doesn't.
 lofty = "0.22"
 
+# Issue #562: one app per data dir (single_instance/lock.rs). An flock on
+# macOS and Linux, and a named pipe through Tauri's own Tokio runtime on
+# Windows. Both are in the tree already.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+tokio = { version = "1", features = ["net", "io-util", "time"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # media_controls.rs looks for a D-Bus session bus before it starts MPRIS.
 # souvlaki builds zbus already.
