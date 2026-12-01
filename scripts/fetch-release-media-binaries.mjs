@@ -28,7 +28,14 @@
 // enough to fail builds and a release (#513). Both Linux builds do the
 // same with johnvansickle.com's tarball: it sends runners a web page in
 // place of the file (#443), on 2026-11-28 to a build on main and to its
-// rerun, so each refusal costs a rerun by hand. See FFMPEG_COPY below.
+// rerun, so each refusal costs a rerun by hand. The Windows build does the
+// same with gyan.dev's zip (#523): gyan.dev hasn't failed a build, but it's
+// one person's site with an unversioned URL, so without a copy each release
+// shipped whatever it served that day. See FFMPEG_COPY below.
+//
+// fpcalc has no copy. It comes from chromaprint's own release assets on
+// GitHub, a versioned tag on the same host and CDN as our copy, so a copy
+// would fail exactly when the original does.
 //
 // ffmpeg / darwin-arm64 — osxexperts.net, same as fetch-media-binaries.mjs
 //   (see that file's header for why: no arm64 build from ffmpeg.org or
@@ -49,9 +56,12 @@
 //   signature is always the second request. A release runner can't wait
 //   that out, so the release takes the source it can rely on.
 //
-// ffmpeg / windows-x64-baseline — gyan.dev's release-essentials build,
-//   sha256-checked against its own published checksum, same as
-//   fetch-media-binaries.mjs.
+// ffmpeg / windows-x64-baseline — gyan.dev's release-essentials build.
+//   Our copy of the pinned zip first, held to the archive's sha256 pinned
+//   below; then gyan.dev itself, sha256-checked against the checksum it
+//   publishes beside the zip, as fetch-media-binaries.mjs does. That URL is
+//   unversioned and always serves the latest release, so a download that
+//   doesn't match the pin only gets a warning there.
 //
 // ffmpeg / linux-x64-baseline, linux-arm64 — johnvansickle.com
 //   (https://johnvansickle.com/ffmpeg/), the static-build source ffmpeg's
@@ -104,12 +114,19 @@ const JOHNVANSICKLE_FFMPEG_SHA256 = {
   amd64: "abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67",
   arm64: "f4149bb2b0784e30e99bdda85471c9b5930d3402014e934a5098b41d0f7201b1",
 };
+// The sha256 of gyan.dev's release-essentials zip, the whole archive, which
+// is what gyan.dev's own .sha256 covers. ffmpeg 9.1, taken on 2026-11-30
+// after it matched gyan.dev's checksum; its ffmpeg.exe is byte for byte the
+// one v0.5.3 shipped.
+const GYAN_FFMPEG_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+const GYAN_FFMPEG_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd";
 
 // Our own copy of every pinned archive above (#513), as assets of this
 // repository's media-binaries release, each exactly as its host serves it:
-// osxexperts.net's zips named <zip>-<pinned sha256>.zip, and
+// osxexperts.net's zips named <zip>-<pinned sha256>.zip,
 // johnvansickle.com's tarballs named
-// ffmpeg-release-<arch>-static-<pinned sha256>.tar.xz. The name carries
+// ffmpeg-release-<arch>-static-<pinned sha256>.tar.xz, and gyan.dev's zip
+// named ffmpeg-release-essentials-<pinned sha256>.zip. The name carries
 // the pin, so a changed pin finds no copy (a 404, asked once) and falls
 // back to the host until the new archive is uploaded. The release is a prerelease never marked
 // latest, so releases/latest (install.sh, the desktop updater, the site)
@@ -142,6 +159,17 @@ const JOHNVANSICKLE_FFMPEG_SHA256 = {
 //   sha=$(shasum -a 256 "$f" | cut -d' ' -f1)   # the new pin
 //   cp "$f" "ffmpeg-release-$arch-static-$sha.tar.xz"
 //   gh release upload media-binaries "ffmpeg-release-$arch-static-$sha.tar.xz" --repo danielbchurchill/legato
+//
+// For the Windows zip, the pin is the archive's own sha256, which gyan.dev
+// publishes beside it:
+//
+//   f=ffmpeg-release-essentials.zip
+//   cd "$(mktemp -d)"
+//   curl -fsSLO "https://www.gyan.dev/ffmpeg/builds/$f"
+//   curl -fsSL "https://www.gyan.dev/ffmpeg/builds/$f.sha256"   # has to match:
+//   sha=$(shasum -a 256 "$f" | cut -d' ' -f1)   # the new pin
+//   cp "$f" "ffmpeg-release-essentials-$sha.zip"
+//   gh release upload media-binaries "ffmpeg-release-essentials-$sha.zip" --repo danielbchurchill/legato
 //
 // Keep the old asset: rerunning an older tag's build still asks for it. If
 // the release itself is ever gone, it was made with
@@ -231,20 +259,49 @@ async function fetchFfmpegOsxExperts(workDir, { url, sha256, strict }) {
   ]);
 }
 
+// Our copy first, then gyan.dev (see FFMPEG_COPY). The copy has to be the
+// pinned zip; gyan.dev's has to match the sha256 it publishes, and only
+// gets a warning when it isn't the pinned one.
 async function fetchFfmpegGyan(workDir) {
-  console.log("  source: gyan.dev (official Windows build, sha256-checked)");
-  const zipUrl = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
-  const zipPath = path.join(workDir, "ffmpeg-gyan.zip");
-  await download(zipUrl, zipPath);
-  const expected = (await fetchText(`${zipUrl}.sha256`)).trim().split(/\s+/)[0];
-  const actual = await hashFile("sha256", zipPath);
-  if (actual !== expected) throw new Error(`gyan.dev sha256 mismatch — refusing to use this download.`);
-  console.log("  [ok] sha256 verified against gyan.dev's published checksum");
-  const extractDir = path.join(workDir, "extracted");
-  await extractArchive(zipPath, extractDir);
-  const bin = await findFile(extractDir, "ffmpeg.exe");
-  if (!bin) throw new Error("gyan.dev zip did not contain a bin/ffmpeg.exe");
-  return bin;
+  console.log("  source: our copy of gyan.dev's zip, then gyan.dev (official Windows build, sha256-pinned and checked)");
+  const ffmpegIn = async (zipPath, extractName) => {
+    const extractDir = path.join(workDir, `${extractName}-extracted`);
+    await extractArchive(zipPath, extractDir);
+    const bin = await findFile(extractDir, "ffmpeg.exe");
+    if (!bin) throw new Error("the zip has no bin/ffmpeg.exe");
+    return bin;
+  };
+  return downloadFromFirst([
+    {
+      name: "our copy",
+      url: `${FFMPEG_COPY}/${path.posix.basename(GYAN_FFMPEG_URL, ".zip")}-${GYAN_FFMPEG_SHA256}.zip`,
+      dest: path.join(workDir, "copy.zip"),
+      retryDelaysMs: COPY_RETRY_DELAYS_MS,
+      check: async (zipPath) => {
+        const actual = await hashFile("sha256", zipPath);
+        if (actual !== GYAN_FFMPEG_SHA256) throw new Error(`the zip's sha256 is ${actual}, not the pinned ${GYAN_FFMPEG_SHA256}`);
+        console.log("  [ok] sha256 matches the pinned zip");
+        return ffmpegIn(zipPath, "copy");
+      },
+    },
+    {
+      name: "gyan.dev",
+      url: GYAN_FFMPEG_URL,
+      dest: path.join(workDir, "gyan.zip"),
+      check: async (zipPath) => {
+        const expected = (await fetchText(`${GYAN_FFMPEG_URL}.sha256`)).trim().split(/\s+/)[0];
+        const actual = await hashFile("sha256", zipPath);
+        if (actual !== expected) {
+          throw new Error(`gyan.dev sha256 mismatch, so this download isn't used.\n  expected: ${expected}\n  got:      ${actual}`);
+        }
+        console.log("  [ok] sha256 verified against gyan.dev's published checksum");
+        if (actual !== GYAN_FFMPEG_SHA256) {
+          console.warn("  [warn] not the pinned zip: gyan.dev's unversioned URL has likely moved to a newer release.");
+        }
+        return ffmpegIn(zipPath, "gyan");
+      },
+    },
+  ]);
 }
 
 // Our copy first, then johnvansickle.com (see FFMPEG_COPY). The copy has
