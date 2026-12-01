@@ -6,12 +6,13 @@ import { PILL_ACTION, ServerUpdatePill, UpdatePillFrame } from './ServerUpdateNo
 
 const RESTART_HINT = 'Restarts Legato and its server, so anything playing from this computer stops for a moment'
 
-/* The update pill's one place under the capsule (#405) holds one notice at
- * a time. The desktop app's own update (#129) goes first: it's the one this
- * window can act on. A newer server release, which the app may be offered
- * by a server elsewhere, shows once that's dismissed or installed. The
- * app's own server never offers one, since it skips the release check
- * (server/src/update/installChannel.ts, channel desktop). */
+/* The release pill's one place under the capsule (#405) holds one release
+ * at a time. The desktop app's own update (#129) goes first: it's the one
+ * this window can act on. A newer server release, which the app may be
+ * offered by a server elsewhere, shows once that's dismissed or installed.
+ * The app's own server never offers one, since it skips the release check
+ * (server/src/update/installChannel.ts, channel desktop). The out-of-date
+ * notice hangs above it when that applies too (UnderCapsule.tsx, #424). */
 export function UpdatePill({ hidden }: { hidden: boolean }) {
   const update = useDesktopUpdate()
   return update ? <DesktopUpdatePill update={update} hidden={hidden} /> : <ServerUpdatePill hidden={hidden} />

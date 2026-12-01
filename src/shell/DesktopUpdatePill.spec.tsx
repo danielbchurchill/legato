@@ -36,7 +36,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 import { invoke } from '@tauri-apps/api/core'
 import { Capsule } from './Capsule'
 import { ShellLayoutContext, computeShellLayout } from './layout'
-import { UpdateOfferProvider } from './ServerUpdateNotice'
+import { ServerUpdateNotice, UpdateOfferProvider } from './ServerUpdateNotice'
 
 const roots: Root[] = []
 
@@ -83,7 +83,15 @@ function serverOffering(latestVersion: string | null): ServerVersion {
   }
 }
 
-async function renderShell(server: ServerVersion | null = null) {
+// A server too old for this client (#193), which may still be offering a
+// newer release of its own.
+function outOfDateServer(latestVersion: string | null = null): ServerVersion {
+  return { ...serverOffering(latestVersion), schemaVersion: 20, outOfDate: true }
+}
+
+// App.tsx's tree: the notice it mounts over every layout, and the desktop
+// shell's capsule unless `capsule` is false (the "loading library…" screen).
+async function renderShell(server: ServerVersion | null = null, { capsule = true } = {}) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
@@ -93,21 +101,28 @@ async function renderShell(server: ServerVersion | null = null) {
       createElement(
         UpdateOfferProvider,
         { server, name: 'raspberrypi' },
-        createElement(
-          ShellLayoutContext.Provider,
-          { value: layout },
-          createElement(Capsule, { view: 'map', onViewChange: () => undefined, onOpenSearch: () => undefined, hidden: false }),
-        ),
+        createElement(ServerUpdateNotice),
+        capsule &&
+          createElement(
+            ShellLayoutContext.Provider,
+            { value: layout },
+            createElement(Capsule, { view: 'map', onViewChange: () => undefined, onOpenSearch: () => undefined, hidden: false }),
+          ),
       ),
     ),
   )
   const status = () => container.querySelector<HTMLElement>('[role="status"]')
+  const statuses = () => [...container.querySelectorAll<HTMLElement>('[role="status"]')]
+  const column = () => container.querySelector<HTMLElement>('[data-under-capsule]')
   const button = (name: string) =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (b) => b.textContent === name || b.getAttribute('aria-label') === name,
     ) ?? null
-  return { status, button }
+  return { status, statuses, column, button }
 }
+
+const OUT_OF_DATE = 'legato-server on 127.0.0.1 (0.0.9, e7fb903) is out of date — update the server'
+const APP_UPDATE = 'Legato 0.3.0 is available — restart to update'
 
 describe("the desktop app's own update", () => {
   it('says nothing until an update is ready', async () => {
@@ -117,10 +132,11 @@ describe("the desktop app's own update", () => {
 
   it('shows one found before the page loaded, under the capsule', async () => {
     shell.ready = RESTART
-    const { status } = await renderShell()
+    const { status, column } = await renderShell()
     expect(status()?.textContent).toBe('Legato 0.3.0 is available — restart to update')
-    expect(status()?.className).toContain('top-[calc(var(--inset)+var(--capsule-height)+var(--spacing-sm))]')
-    expect(status()?.style.left).toBe(`${layout.capsuleCx}px`)
+    expect(status()?.parentElement).toBe(column())
+    expect(column()?.className).toContain('top-[calc(var(--inset)+var(--capsule-height)+var(--spacing-sm))]')
+    expect(column()?.style.left).toBe(`${layout.capsuleCx}px`)
   })
 
   it('shows one the background download finishes while the app is open', async () => {
@@ -186,5 +202,57 @@ describe("the desktop app's own update", () => {
 
     act(() => button('Dismiss until a newer release')!.click())
     expect(status()?.textContent).toBe('legato-server 0.3.1 is available for raspberrypi — run legato update')
+  })
+})
+
+// #424: what hangs under the capsule when the connected server is out of
+// date. The notice can't be dismissed and only that server's owner can clear
+// it, so it never holds back this app's own update: they stack.
+describe('with the out-of-date notice', () => {
+  it('the notice alone sits where the pill would', async () => {
+    const { statuses, column } = await renderShell(outOfDateServer())
+    expect(statuses().map((s) => s.textContent)).toEqual([OUT_OF_DATE])
+    expect(statuses()[0].parentElement).toBe(column())
+  })
+
+  it("the app's own update alone sits there too", async () => {
+    shell.ready = RESTART
+    const { statuses, column } = await renderShell(serverOffering(null))
+    expect(statuses().map((s) => s.textContent)).toEqual([APP_UPDATE])
+    expect(statuses()[0].parentElement).toBe(column())
+  })
+
+  it("stacks over the app's own update when both apply, the notice nearest the capsule", async () => {
+    shell.ready = RESTART
+    const { statuses, column, button } = await renderShell(outOfDateServer())
+    expect(statuses().map((s) => s.textContent)).toEqual([OUT_OF_DATE, APP_UPDATE])
+    // One column on the capsule's axis, --spacing-sm under the capsule and
+    // between the two.
+    expect(statuses().every((s) => s.parentElement === column())).toBe(true)
+    expect(column()?.className).toContain('gap-[var(--spacing-sm)]')
+    // The app's update can still be installed and dismissed; the notice
+    // stays whatever happens to it.
+    expect(button('restart to update')).not.toBeNull()
+    act(() => button('Dismiss until a newer release')!.click())
+    expect(statuses().map((s) => s.textContent)).toEqual([OUT_OF_DATE])
+  })
+
+  it("never shows beside the server's own release pill, which waits for the server to be updated", async () => {
+    const { statuses } = await renderShell(outOfDateServer('0.3.1'))
+    expect(statuses().map((s) => s.textContent)).toEqual([OUT_OF_DATE])
+  })
+
+  it('stays at the top of the window without a capsule, where no update pill is drawn', async () => {
+    shell.ready = RESTART
+    const { statuses, column } = await renderShell(outOfDateServer(), { capsule: false })
+    expect(column()).toBeNull()
+    expect(statuses().map((s) => s.textContent)).toEqual([OUT_OF_DATE])
+    expect(statuses()[0].className).toContain('fixed top-[var(--spacing-panel)] left-1/2')
+  })
+
+  it("without a capsule and an up-to-date server, there's nothing at all", async () => {
+    shell.ready = RESTART
+    const { statuses } = await renderShell(serverOffering(null), { capsule: false })
+    expect(statuses()).toHaveLength(0)
   })
 })
