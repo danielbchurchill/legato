@@ -64,8 +64,10 @@ export const LINUXDEPLOY_COMMIT = "07333c6";
 
 // The sha256 of each file as its release serves it, which is also the digest
 // GitHub lists for the asset. All eight are the files v0.5.3's release run
-// downloaded on 2026-11-30: the plugin's continuous assets were last replaced
-// on 2026-10-01 and the runtime's on 2026-10-19, and their sizes match that
+// downloaded on 2026-11-30, except the plugin's: its continuous assets were
+// rebuilt and replaced on 2026-12-01 at 14:37 UTC from the same commit
+// (536b068), which failed every Linux build until it was re-pinned to them.
+// The runtime's were last replaced on 2026-10-19, and their sizes match that
 // run's log. The runtime inside v0.5.3's AppImages is this one byte for byte,
 // apart from the 16-byte .digest_md5 section appimagetool fills in.
 //
@@ -94,13 +96,13 @@ export const PINS = {
   x86_64: {
     apprun: "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f",
     linuxdeploy: "36a2d7e274d12e1050d0e9ecfe11d339ed54720b2bec464c286d53f8b07f5c62",
-    pluginAppImage: "49d6a17160675a6bd1781699aae6bdf7692d98552e02a3671d2183d10547842e",
+    pluginAppImage: "31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098",
     runtime: "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46",
   },
   aarch64: {
     apprun: "072f17c0895a85c490282fe5395c5007e5fc75da727e553b3b8fb680feb11578",
     linuxdeploy: "556ab80baa98e600aa80f0dcedfb70bca0e1ce7e9f147fb345be3fcc3e91b2b1",
-    pluginAppImage: "518f4b49a561c157b23fd1ba4e857b8fa2271a038ac711bdedab6f018acbe7e5",
+    pluginAppImage: "158b3310cc30fbebd934accc0d14a4975125882ad45a52623b7d8bccb0be7d7d",
     runtime: "9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900",
   },
 };
