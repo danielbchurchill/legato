@@ -9,19 +9,24 @@ import { useTheme } from '../hooks/useTheme'
 import { SettingsGroup, SettingsRow } from './SettingsPrimitives'
 
 /* Issue #130: the desktop app keeps serving the library from the tray once
- * its window is closed. These are that mode's two settings. Both belong to
- * this machine, not the account, so they live in the Rust shell
+ * its window is closed. These are that mode's settings. They belong to this
+ * machine, not the account, so they live in the Rust shell
  * (src-tauri/src/serving.rs), not in useSettings' server-backed store:
- * launch at login is the OS's own login item, and keep-awake is a file in
- * the shell's config dir. Desktop app only, the same way StreamQualityRow is
- * web only. */
+ * launch at login is the OS's own login item, and keep-awake and the
+ * network switch (#315) are a file in the shell's config dir. Desktop app
+ * only, the same way StreamQualityRow is web only. */
 
 // serving.rs's ServingSettingsView.
 type ServingSettings = {
   launchAtLogin: boolean
   keepAwake: boolean
   keepAwakeAvailable: boolean
+  advertiseOnLan: boolean
+  /** LEGATO_MDNS where the app starts, which wins over the switch. */
+  mdnsEnvironment: string | null
 }
+
+type SwitchKey = 'launchAtLogin' | 'keepAwake' | 'advertiseOnLan'
 
 const NOTE = 'text-[length:var(--text-sm)] text-[color:var(--color-control)]'
 
@@ -98,6 +103,43 @@ export function PhoneAddressRow({ ownApp = OWN_APP }: { ownApp?: boolean }) {
   )
 }
 
+/* Issue #315: whether this computer's Legato announces itself over mDNS,
+ * so Legato on the household's other computers lists it under "on this
+ * network" (src/connect/ConnectScreen.tsx) without anyone typing an address.
+ * Off by default (#314): a laptop would otherwise tell every network it
+ * joins its name. It takes effect at once, without restarting anything, so
+ * a phone playing from this computer plays on (src-tauri/src/serving.rs's
+ * set_advertise_on_lan). LEGATO_MDNS where the app starts wins, as
+ * LEGATO_UPDATE_CHECK does over the update switch, and the switch then shows
+ * what it says, disabled. */
+function NetworkRow({ settings, onChange }: { settings: ServingSettings; onChange: (enabled: boolean) => void }) {
+  const forced = settings.mdnsEnvironment
+  const forcedOn = forced !== null && forced.toLowerCase() !== 'off'
+  return (
+    <SettingsRow label="network" align="start">
+      <div className="flex flex-col gap-[var(--spacing-xs)]">
+        <Switch
+          checked={forced === null ? settings.advertiseOnLan : forcedOn}
+          disabled={forced !== null}
+          onChange={onChange}
+          accessibilityLabel="let other devices on this network see this computer"
+        />
+        <p className={NOTE}>
+          Lets other devices on this network see this computer's name, so Legato on your other computers lists it
+          under “on this network” and connects without typing an address. Anyone else on the same network can see
+          the name too, which is why it starts off.
+        </p>
+        {forced !== null && (
+          <p className={NOTE}>
+            {forcedOn ? 'On' : 'Off'}, because <span className="mono">LEGATO_MDNS={forced}</span> is set where Legato
+            starts.
+          </p>
+        )}
+      </div>
+    </SettingsRow>
+  )
+}
+
 export function ServingGroup() {
   const [settings, setSettings] = useState<ServingSettings | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -113,7 +155,7 @@ export function ServingGroup() {
 
   // Not optimistic: a login item the OS refused to create must not look
   // switched on.
-  const change = async (command: string, key: 'launchAtLogin' | 'keepAwake', enabled: boolean) => {
+  const change = async (command: string, key: SwitchKey, enabled: boolean) => {
     setError(null)
     try {
       await invoke(command, { enabled })
@@ -164,6 +206,7 @@ export function ServingGroup() {
               )}
             </div>
           </SettingsRow>
+          <NetworkRow settings={settings} onChange={(v) => void change('set_advertise_on_lan', 'advertiseOnLan', v)} />
         </>
       )}
       {error && <p className={NOTE}>{error}</p>}

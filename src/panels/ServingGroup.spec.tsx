@@ -28,6 +28,9 @@ vi.mock('../hooks/useTheme', () => ({
 
 import { PhoneAddressRow, ServingGroup } from './ServingGroup'
 
+// serving.rs's view of an install that has never touched the network switch.
+const SHELL = { advertiseOnLan: false, mdnsEnvironment: null }
+
 const roots: Root[] = []
 
 async function render(component: () => ReturnType<typeof createElement> | null = ServingGroup) {
@@ -58,7 +61,7 @@ function switchNamed(container: HTMLElement, name: string) {
 
 beforeEach(() => {
   invokeMock.mockReset()
-  invokeMock.mockResolvedValue({ launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true })
+  invokeMock.mockResolvedValue({ ...SHELL, launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true })
   // Never the real network: an unstubbed fetch would reach 127.0.0.1:8899.
   fetchMock.mockReset()
   answer(['http://192.168.1.20:8899'])
@@ -77,7 +80,7 @@ afterEach(() => {
 describe('ServingGroup', () => {
   it('shows what the shell reports and saves a change through it', async () => {
     invokeMock.mockImplementation(async (command: string) =>
-      command === 'serving_settings' ? { launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true } : undefined,
+      command === 'serving_settings' ? { ...SHELL, launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true } : undefined,
     )
     const container = await render()
     const awake = switchNamed(container, 'keep this computer awake while serving')
@@ -91,7 +94,7 @@ describe('ServingGroup', () => {
 
   it("leaves a switch off and says why when the shell refuses the change", async () => {
     invokeMock.mockImplementation(async (command: string) => {
-      if (command === 'serving_settings') return { launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true }
+      if (command === 'serving_settings') return { ...SHELL, launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true }
       throw 'login items are disabled by policy'
     })
     const container = await render()
@@ -103,10 +106,76 @@ describe('ServingGroup', () => {
   })
 
   it('disables keep-awake where the machine has no way to hold it', async () => {
-    invokeMock.mockResolvedValue({ launchAtLogin: true, keepAwake: false, keepAwakeAvailable: false })
+    invokeMock.mockResolvedValue({ ...SHELL, launchAtLogin: true, keepAwake: false, keepAwakeAvailable: false })
     const container = await render()
     expect(switchNamed(container, 'keep this computer awake while serving').disabled).toBe(true)
     expect(container.textContent).toContain('systemd-inhibit')
+  })
+})
+
+// Issue #315.
+describe('the network row', () => {
+  const NETWORK = 'let other devices on this network see this computer'
+
+  it("is off unless switched on, says what it shows, and changes at once through the shell", async () => {
+    invokeMock.mockImplementation(async (command: string) =>
+      command === 'serving_settings' ? { ...SHELL, launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true } : undefined,
+    )
+    const container = await render()
+    const network = switchNamed(container, NETWORK)
+    expect(network.getAttribute('aria-checked')).toBe('false')
+    expect(network.disabled).toBe(false)
+    expect(container.textContent).toContain("Lets other devices on this network see this computer's name")
+    expect(container.textContent).toContain('which is why it starts off')
+    // The desktop app's own copy says "this computer" and "Legato", never "server" (DESIGN.md's Words).
+    const note = [...container.querySelectorAll('p')].find((p) => p.textContent?.includes('on this network'))
+    expect(note?.textContent).not.toMatch(/server/i)
+
+    await act(async () => network.click())
+    expect(invokeMock).toHaveBeenCalledWith('set_advertise_on_lan', { enabled: true })
+    expect(network.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('shows it on as the shell keeps it', async () => {
+    invokeMock.mockResolvedValue({ ...SHELL, advertiseOnLan: true, launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true })
+    const container = await render()
+    expect(switchNamed(container, NETWORK).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('stays as it was and says why when the shell refuses the change', async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === 'serving_settings') return { ...SHELL, launchAtLogin: false, keepAwake: false, keepAwakeAvailable: true }
+      throw "couldn't save shell-settings.json: read-only file system"
+    })
+    const container = await render()
+    const network = switchNamed(container, NETWORK)
+    await act(async () => network.click())
+    expect(network.getAttribute('aria-checked')).toBe('false')
+    expect(container.textContent).toContain('read-only file system')
+  })
+
+  it('shows what LEGATO_MDNS says, disabled, whatever the switch says', async () => {
+    for (const [value, on] of [
+      ['off', false],
+      ['OFF', false],
+      ['on', true],
+      ['1', true],
+    ] as const) {
+      invokeMock.mockResolvedValue({
+        launchAtLogin: false,
+        keepAwake: false,
+        keepAwakeAvailable: true,
+        advertiseOnLan: !on,
+        mdnsEnvironment: value,
+      })
+      const container = await render()
+      const network = switchNamed(container, NETWORK)
+      expect(network.getAttribute('aria-checked')).toBe(String(on))
+      expect(network.disabled).toBe(true)
+      expect(container.textContent).toContain(`${on ? 'On' : 'Off'}, because LEGATO_MDNS=${value} is set where Legato starts.`)
+      act(() => roots.splice(0).forEach((root) => root.unmount()))
+      document.body.innerHTML = ''
+    }
   })
 })
 

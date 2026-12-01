@@ -188,6 +188,7 @@ pub fn run() {
       serving::serving_settings,
       serving::set_launch_at_login,
       serving::set_keep_awake,
+      serving::set_advertise_on_lan,
       close_notice::close_notice_shown,
       close_notice::close_notice_answer,
       updater::desktop_update,

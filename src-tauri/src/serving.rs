@@ -1,6 +1,7 @@
 //! Keeping the library served with no window open (issue #130): the
-//! serve/pause state behind the tray menu, and the two settings that go
-//! with it, launch at login and keep-awake.
+//! serve/pause state behind the tray menu, and the settings that go with
+//! it: launch at login, keep-awake, and whether the server announces itself
+//! on the network (#315).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -90,8 +91,13 @@ pub struct ProcessRunner(pub AppHandle);
 
 impl ServerRunner for ProcessRunner {
   fn start(&mut self) -> Result<(), String> {
-    let child = server_process::spawn(&self.0)?;
-    *self.0.state::<ServerProcess>().0.lock().unwrap() = Some(child);
+    // Held across the spawn, which reads the network switch: a switch
+    // flipped meanwhile (set_advertise_on_lan) waits for this child and is
+    // told to it, rather than told to no one after the spawn read the old
+    // value.
+    let state = self.0.state::<ServerProcess>();
+    let mut slot = state.0.lock().unwrap();
+    *slot = Some(server_process::spawn(&self.0)?);
     Ok(())
   }
 
@@ -137,15 +143,22 @@ pub struct ShellSettings {
   /// close shows (#552, close_notice.rs): that closing the window keeps
   /// Legato running, and where its icon is. Until then, a close asks.
   pub close_notice_answered: bool,
+  /// Whether the app's own server advertises `_legato._tcp` over mDNS, so
+  /// Legato on other computers on the network lists it (#315). Off unless
+  /// someone turns it on: a laptop shouldn't announce its name on every
+  /// network it joins (#314). LEGATO_MDNS in the app's environment wins
+  /// (server_process.rs).
+  pub advertise_on_lan: bool,
 }
 
 /// What a missing file, or a field it doesn't have yet, means: keep-awake
-/// is opt-in, the update check is on, and the first-close notice hasn't
-/// been answered. That last one holds for an install that has been closing
-/// to the tray since before the notice existed, too: nobody told it.
+/// is opt-in, the update check is on, the first-close notice hasn't been
+/// answered, and the server doesn't advertise. The notice holds for an
+/// install that has been closing to the tray since before the notice
+/// existed, too: nobody told it.
 impl Default for ShellSettings {
   fn default() -> Self {
-    Self { keep_awake: false, update_check: true, close_notice_answered: false }
+    Self { keep_awake: false, update_check: true, close_notice_answered: false, advertise_on_lan: false }
   }
 }
 
@@ -200,6 +213,11 @@ pub struct ServingSettingsView {
   /// False on a Linux machine without systemd-inhibit, so the panel can
   /// say so instead of offering a switch that does nothing.
   keep_awake_available: bool,
+  /// The network switch as this install keeps it (#315).
+  advertise_on_lan: bool,
+  /// LEGATO_MDNS as the app's own environment sets it, trimmed, which wins
+  /// over the switch. None when it isn't set.
+  mdns_environment: Option<String>,
 }
 
 #[tauri::command]
@@ -208,6 +226,8 @@ pub fn serving_settings(app: AppHandle, state: tauri::State<'_, ServingState>) -
     launch_at_login: app.autolaunch().is_enabled().map_err(|e| e.to_string())?,
     keep_awake: state.keep_awake.load(Ordering::Relaxed),
     keep_awake_available: keep_awake::available(),
+    advertise_on_lan: ShellSettings::load(&state.settings_file).advertise_on_lan,
+    mdns_environment: server_process::mdns_environment(),
   })
 }
 
@@ -222,6 +242,25 @@ pub fn set_keep_awake(app: AppHandle, state: tauri::State<'_, ServingState>, ena
   ShellSettings::change(&state.settings_file, |settings| settings.keep_awake = enabled)?;
   state.keep_awake.store(enabled, Ordering::Relaxed);
   keep_awake::wake(&app);
+  Ok(())
+}
+
+/// Settings → serving's network switch (#315). Saved first, so a server that
+/// starts later starts that way, then told to the one running now
+/// (server/src/discovery/mdnsSwitch.ts), which starts or stops advertising
+/// without a restart, so a phone playing from it plays on.
+#[tauri::command]
+pub fn set_advertise_on_lan(app: AppHandle, state: tauri::State<'_, ServingState>, enabled: bool) -> Result<(), String> {
+  if let Some(value) = server_process::mdns_environment() {
+    return Err(format!("LEGATO_MDNS={value} is set where Legato starts, so this switch can't change it"));
+  }
+  ShellSettings::change(&state.settings_file, |settings| settings.advertise_on_lan = enabled)?;
+  let line = if enabled { "mdns on" } else { "mdns off" };
+  // A server that's gone can't be told, and doesn't advertise either: the
+  // next one reads the file.
+  if let Err(e) = server_process::tell(&app.state::<ServerProcess>(), line) {
+    log::warn!("[server] {e}");
+  }
   Ok(())
 }
 
@@ -311,9 +350,9 @@ mod tests {
     let dir = std::env::temp_dir().join(format!("legato-serving-test-{}", std::process::id()));
     let file = dir.join("nested").join("shell-settings.json");
 
-    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: false, update_check: true, close_notice_answered: false }, "missing file");
-    ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false }.save(&file).unwrap();
-    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false });
+    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: false, update_check: true, close_notice_answered: false, advertise_on_lan: false }, "missing file");
+    ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false, advertise_on_lan: false }.save(&file).unwrap();
+    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false, advertise_on_lan: false });
 
     std::fs::write(&file, "{ not json").unwrap();
     assert_eq!(ShellSettings::load(&file), ShellSettings::default(), "corrupt file");
@@ -327,7 +366,25 @@ mod tests {
     let file = dir.join("shell-settings.json");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&file, r#"{ "keepAwake": true }"#).unwrap();
-    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false });
+    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: true, close_notice_answered: false, advertise_on_lan: false });
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn a_file_from_before_the_network_switch_keeps_the_server_quiet() {
+    let dir = std::env::temp_dir().join(format!("legato-serving-test-mdns-{}", std::process::id()));
+    let file = dir.join("shell-settings.json");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&file, r#"{ "keepAwake": true, "updateCheck": false, "closeNoticeAnswered": true }"#).unwrap();
+    assert!(!ShellSettings::load(&file).advertise_on_lan);
+
+    ShellSettings::change(&file, |s| s.advertise_on_lan = true).unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert!(saved.contains(r#""advertiseOnLan": true"#), "{saved}");
+    assert_eq!(
+      ShellSettings::load(&file),
+      ShellSettings { keep_awake: true, update_check: false, close_notice_answered: true, advertise_on_lan: true }
+    );
     std::fs::remove_dir_all(&dir).unwrap();
   }
 
@@ -338,7 +395,7 @@ mod tests {
 
     ShellSettings::change(&file, |s| s.update_check = false).unwrap();
     ShellSettings::change(&file, |s| s.keep_awake = true).unwrap();
-    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: false, close_notice_answered: false });
+    assert_eq!(ShellSettings::load(&file), ShellSettings { keep_awake: true, update_check: false, close_notice_answered: false, advertise_on_lan: false });
 
     ShellSettings::change(&file, |s| s.keep_awake = false).unwrap();
     assert!(!ShellSettings::load(&file).update_check, "turning keep-awake off turned the update check back on");
