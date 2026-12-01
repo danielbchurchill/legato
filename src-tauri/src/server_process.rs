@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -5,6 +6,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 use crate::instance::Instance;
+use crate::serving::{self, ShellSettings};
 
 pub struct ServerProcess(pub Mutex<Option<Child>>);
 
@@ -137,10 +139,12 @@ pub fn spawn(app: &AppHandle) -> Result<Child, String> {
   // Issue #117: a headless server advertises itself over mDNS so clients
   // can find it, but this server goes wherever the laptop goes, and would
   // announce the machine's name on every network it joins, café Wi-Fi
-  // included. Off unless the app's own environment sets LEGATO_MDNS, so
+  // included. So it's off unless Settings → serving turns it on (#315), and
+  // LEGATO_MDNS in the app's own environment wins over the switch, so
   // `LEGATO_MDNS=on npx tauri dev` still advertises.
-  if std::env::var_os("LEGATO_MDNS").is_none() {
-    cmd.env("LEGATO_MDNS", "off");
+  let switched_on = ShellSettings::load(&serving::settings_file(app)?).advertise_on_lan;
+  if let Some(value) = mdns_value(std::env::var_os(MDNS_VAR).is_some(), switched_on) {
+    cmd.env(MDNS_VAR, value);
   }
 
   if let Some(ffmpeg_path) = resolve_media_binary(app, "ffmpeg") {
@@ -174,6 +178,41 @@ pub fn spawn(app: &AppHandle) -> Result<Child, String> {
       format!("failed to spawn legato-server sidecar: {e}")
     }
   })
+}
+
+pub const MDNS_VAR: &str = "LEGATO_MDNS";
+
+/// What the server is given for LEGATO_MDNS: nothing when the app's own
+/// environment sets it, which the server then inherits, or the switch.
+fn mdns_value(set_by_environment: bool, switched_on: bool) -> Option<&'static str> {
+  if set_by_environment {
+    None
+  } else if switched_on {
+    Some("on")
+  } else {
+    Some("off")
+  }
+}
+
+/// LEGATO_MDNS as the app's environment has it, for Settings to say the
+/// switch can't change it. The server reads any value but "off" as on.
+pub fn mdns_environment() -> Option<String> {
+  std::env::var_os(MDNS_VAR).map(|value| value.to_string_lossy().trim().to_string())
+}
+
+/// Issue #315: a line down the running server's stdin, the pipe
+/// stop_with_this_app() gives it, which server/src/stdinLifeline.ts reads.
+/// Ok(false) when no server is running, which reads the settings file when
+/// it next starts.
+pub fn tell(state: &ServerProcess, line: &str) -> Result<bool, String> {
+  let mut guard = state.0.lock().map_err(|_| "the server's state lock is poisoned".to_string())?;
+  let Some(stdin) = guard.as_mut().and_then(|child| child.stdin.as_mut()) else {
+    return Ok(false);
+  };
+  writeln!(stdin, "{line}")
+    .and_then(|()| stdin.flush())
+    .map_err(|e| format!("couldn't tell the server \"{line}\": {e}"))?;
+  Ok(true)
 }
 
 /// Issue #373: the server stops once this app is gone, however it goes
@@ -248,6 +287,47 @@ mod tests {
     } else {
       assert_eq!(candidates.len(), 1);
     }
+  }
+
+  #[test]
+  fn the_server_advertises_only_when_switched_on_unless_the_environment_says() {
+    assert_eq!(mdns_value(false, false), Some("off"));
+    assert_eq!(mdns_value(false, true), Some("on"));
+    // Inherited as it's set, whatever the switch says.
+    assert_eq!(mdns_value(true, false), None);
+    assert_eq!(mdns_value(true, true), None);
+  }
+
+  // #315: the switch reaches a running server down its stdin, a line at a
+  // time, without closing the pipe the lifeline watches.
+  #[cfg(unix)]
+  #[test]
+  fn a_running_server_is_told_down_its_stdin() {
+    use std::io::{BufRead, BufReader};
+    let state = ServerProcess(Mutex::new(None));
+    assert_eq!(tell(&state, "mdns on"), Ok(false), "no server to tell");
+
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", r#"while read -r line; do echo "got $line"; done; echo ended"#]);
+    cmd.stdout(Stdio::piped());
+    stop_with_this_app(&mut cmd);
+    let mut child = cmd.spawn().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    *state.0.lock().unwrap() = Some(child);
+
+    assert_eq!(tell(&state, "mdns on"), Ok(true));
+    assert_eq!(tell(&state, "mdns off"), Ok(true));
+    let mut said = String::new();
+    out.read_line(&mut said).unwrap();
+    out.read_line(&mut said).unwrap();
+    assert_eq!(said, "got mdns on\ngot mdns off\n");
+
+    let mut child = state.0.lock().unwrap().take().unwrap();
+    drop(child.stdin.take());
+    said.clear();
+    out.read_line(&mut said).unwrap();
+    assert_eq!(said, "ended\n");
+    assert!(child.wait().unwrap().success());
   }
 
   // The shell's half of #373's lifeline: each server gets the variable and a
