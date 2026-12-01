@@ -25,12 +25,16 @@
 //     address, and a runner's address is shared. So a request to
 //     api.github.com carries the workflow's token when there is one
 //     (githubApiHeaders), which has a limit of its own.
-// No checksum, archive or API answer starts with "<", and no source labels
-// one text/html (checked against all four on 2026-11-08), so either means a
-// web page. A 429, a 5xx, a web page or a request that got no answer is
-// asked again up to four more times, waiting as long as Retry-After asks
-// (capped at a minute) or 5, 15, 30 and 60 seconds. Anything else fails at
-// once.
+//   * release-assets.githubusercontent.com answered Linux desktop builds'
+//     AppImage tools with status 618 and an XML error page, also on
+//     2026-11-30, while tauri build fetched them itself (#560). They come
+//     through here now (fetch-appimage-tools.mjs).
+// No checksum, archive, AppImage tool or API answer starts with "<", and no
+// source labels one text/html (checked against all four media hosts on
+// 2026-11-08), so either means a web page. A 429, a 5xx or anything above it
+// (GitHub's 618), a web page or a request that got no answer is asked again
+// up to four more times, waiting as long as Retry-After asks (capped at a
+// minute) or 5, 15, 30 and 60 seconds. Anything else fails at once.
 
 import { createWriteStream } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
