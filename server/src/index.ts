@@ -13,6 +13,7 @@ import { setupCodes } from "./auth/setupCode.js";
 import { ownerExists } from "./auth/owner.js";
 import { installLegatoIdentity, legatoIdentity, LegatoIdentity } from "./auth/legatoIdentity.js";
 import { advertise } from "./discovery/advertise.js";
+import { mdnsSwitch } from "./discovery/mdnsSwitch.js";
 import { installRelayTunnel, RelayTunnel } from "./tunnel/relayTunnel.js";
 import { webClientRoutes } from "./routes/web-client.js";
 import { watchLibraryRoot } from "./scan/watcher.js";
@@ -36,7 +37,7 @@ import { insightsComputed } from "./insights/recompute.js";
 import { similarityComputed } from "./similarity/similarity.js";
 import { loadServerKey } from "./auth/serverKey.js";
 import { installPictures, Pictures } from "./account/pictures.js";
-import { stopWhenStdinCloses } from "./stdinLifeline.js";
+import { readStdinCommands, stopWhenStdinCloses } from "./stdinLifeline.js";
 
 // Checked before anything else touches disk (openDb below creates the data
 // dir and runs migrations) — `legato-server --version` should work without
@@ -76,6 +77,15 @@ stopWhenStdinCloses(() => {
     process.kill(process.pid, "SIGTERM");
   }
 });
+
+// Issue #315: whether this server advertises over mDNS, which the desktop
+// app's Settings can change while it runs (discovery/mdnsSwitch.ts). It
+// starts from LEGATO_MDNS and advertises once the port is open, below.
+const mdns = mdnsSwitch(MDNS_ENABLED, (message) => app.log.info(message));
+readStdinCommands(
+  (command) => mdns.set(command.on),
+  (line) => app.log.warn(`stdin: ignoring "${line}", which isn't a command this server knows`),
+);
 
 // The logger comes up before openDb() so the pre-migration backup line
 // (issue #191) lands with the rest of startup, and so a backup that can't
@@ -437,17 +447,27 @@ app.listen({ port: PORT, host: "0.0.0.0" }, (err, address) => {
   // a port that isn't open yet. Stopping cleanly sends the goodbye that
   // takes this server off clients' lists at once, rather than when the
   // records expire.
-  if (MDNS_ENABLED) {
-    const advertiser = advertise(
+  //
+  // The goodbye needs a handler for the signal, which a server that has
+  // never advertised doesn't install, so it still stops the way it always
+  // has. The desktop app's own server starts off unless Settings → serving
+  // says otherwise (#315), and may be switched on later.
+  let goodbyeOnExit = false;
+  mdns.start(() => {
+    if (!goodbyeOnExit) {
+      goodbyeOnExit = true;
+      for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        process.once(signal, () => {
+          void Promise.race([mdns.stop(), new Promise((resolve) => setTimeout(resolve, 500))]).finally(() => process.exit(0));
+        });
+      }
+    }
+    return advertise(
       { name: SERVER_NAME, serverId: legatoIdentity(db).serverId(), version: VERSION, port: PORT },
       (level, message) => (level === "warn" ? app.log.warn(message) : app.log.info(message)),
     );
-    for (const signal of ["SIGINT", "SIGTERM"] as const) {
-      process.once(signal, () => {
-        void Promise.race([advertiser.stop(), new Promise((resolve) => setTimeout(resolve, 500))]).finally(() => process.exit(0));
-      });
-    }
-  } else {
+  });
+  if (!mdns.on) {
     // The desktop app's own server lands here by default, so "why isn't it
     // on the connect screen" has a one-line answer in the log.
     app.log.info("mDNS: not advertising (LEGATO_MDNS=off)");

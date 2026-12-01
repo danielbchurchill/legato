@@ -1,7 +1,7 @@
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "bun:test";
-import { stopWhenStdinCloses } from "./stdinLifeline.js";
+import { parseStdinCommand, readStdinCommands, stopWhenStdinCloses, type StdinCommand } from "./stdinLifeline.js";
 
 // Issue #373: a server whose desktop app is gone stops, however the app went.
 
@@ -139,6 +139,92 @@ describe("stopWhenStdinCloses", () => {
     } finally {
       proc.kill("SIGKILL");
       await proc.exited;
+    }
+  });
+});
+
+// Issue #315: the app says when Settings → serving's network switch changes,
+// down the same pipe.
+describe("readStdinCommands", () => {
+  it("knows mdns on and mdns off, and nothing else", () => {
+    expect(parseStdinCommand("mdns on")).toEqual({ kind: "mdns", on: true });
+    expect(parseStdinCommand("  MDNS   Off\r")).toEqual({ kind: "mdns", on: false });
+    for (const line of ["mdns", "mdns maybe", "mdns on now", "advertise on", ""]) {
+      expect(parseStdinCommand(line)).toBeNull();
+    }
+  });
+
+  it("reads nothing unless LEGATO_EXIT_ON_STDIN_CLOSE=1", () => {
+    const stdin = new PassThrough();
+    expect(readStdinCommands(() => undefined, undefined, {}, stdin)).toBe(false);
+    expect(stdin.readableFlowing).toBeNull();
+    stdin.destroy();
+  });
+
+  it("takes a line at a time, however the pipe splits them", async () => {
+    const stdin = new PassThrough();
+    const commands: StdinCommand[] = [];
+    const unknown: string[] = [];
+    let stops = 0;
+    const env = { LEGATO_EXIT_ON_STDIN_CLOSE: "1" };
+    stopWhenStdinCloses(() => stops++, env, stdin);
+    expect(
+      readStdinCommands(
+        (c) => commands.push(c),
+        (line) => unknown.push(line),
+        env,
+        stdin,
+      ),
+    ).toBe(true);
+    stdin.write("mdns o");
+    stdin.write("n\n\nhello\nmdns off\nmdns on");
+    await Bun.sleep(10);
+    expect(commands).toEqual([
+      { kind: "mdns", on: true },
+      { kind: "mdns", on: false },
+    ]);
+    expect(unknown).toEqual(["hello"]);
+    expect(stops).toBe(0);
+    stdin.write("\n");
+    await Bun.sleep(10);
+    expect(commands).toHaveLength(3);
+    stdin.end();
+    await new Promise((resolve) => stdin.once("close", resolve));
+    expect(stops).toBe(1);
+  });
+
+  it("reaches a Bun process down a real pipe", async () => {
+    const script = `
+      import { readStdinCommands, stopWhenStdinCloses } from ${JSON.stringify(path.join(import.meta.dir, "stdinLifeline.ts"))};
+      stopWhenStdinCloses(() => process.exit(0));
+      readStdinCommands((command) => console.log("command " + JSON.stringify(command)));
+      console.log("ready");
+    `;
+    const proc = Bun.spawn([process.execPath, "-e", script], {
+      stdin: "pipe",
+      stdout: "pipe",
+      env: { ...process.env, LEGATO_EXIT_ON_STDIN_CLOSE: "1" },
+    });
+    try {
+      const reader = proc.stdout.getReader();
+      let said = "";
+      const until = async (text: string) => {
+        const deadline = Date.now() + 5_000;
+        while (!said.includes(text) && Date.now() < deadline) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          said += new TextDecoder().decode(value);
+        }
+        return said.includes(text);
+      };
+      expect(await until("ready")).toBe(true);
+      proc.stdin.write("mdns on\n");
+      await proc.stdin.flush();
+      expect(await until('command {"kind":"mdns","on":true}')).toBe(true);
+      proc.stdin.end();
+      expect(await Promise.race([proc.exited, Bun.sleep(5_000).then(() => null)])).toBe(0);
+    } finally {
+      proc.kill("SIGKILL");
     }
   });
 });
