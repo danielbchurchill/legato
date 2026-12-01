@@ -91,6 +91,7 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "libc",
  "lofty",
  "log",
  "mdns-sd",
@@ -109,6 +110,7 @@ dependencies = [
  "tauri-plugin-log",
  "tauri-plugin-opener",
  "tauri-plugin-updater",
+ "tokio",
  "ureq",
  "zbus",
 ]
