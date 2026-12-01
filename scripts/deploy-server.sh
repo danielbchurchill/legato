@@ -5,8 +5,8 @@
 # hand once lost a round trip to a forgotten `chmod`, since scp drops the
 # executable bit.
 #
-#   scripts/deploy-server.sh [--allow-dirty] [--health-timeout <s>] <ssh-host>
-#   scripts/deploy-server.sh [--allow-dirty] [--health-timeout <s>] --local
+#   scripts/deploy-server.sh [--allow-dirty] [--health-timeout <s>] [--keep-backups <n>] <ssh-host>
+#   scripts/deploy-server.sh [--allow-dirty] [--health-timeout <s>] [--keep-backups <n>] --local
 #
 # Every server on the host that runs the binary is deployed together: each
 # legato-server*.service user unit (legato-server, legato-server-<name>,
@@ -34,9 +34,22 @@
 #      start every unit
 #   5. wait for each server's /health, then require both
 #      `legato-server --version` and every /health's gitSha to match local HEAD
+#   6. only once every server passed step 5: in each data dir that got a
+#      backup, remove all but the newest three deploy-* backups, counting the
+#      one this deploy made, which is never removed, and list what went
 # On failure after step 4 it prints the last 40 journal lines of each server
-# that failed and the exact rollback command, and exits non-zero. No sudo
-# anywhere: everything lives in the deploying user's home and their user units.
+# that failed and the exact rollback command, and exits non-zero, having
+# removed no backup. No sudo anywhere: everything lives in the deploying
+# user's home and their user units.
+#
+# Each database backup is a full copy, a few MB to a few hundred, and the
+# host is often an SD card (#524). --keep-backups <n>, or
+# LEGATO_DEPLOY_KEEP_BACKUPS=<n>, keeps n instead of three (at least 1; the
+# option wins over the variable). Only directories named
+# deploy-<UTC timestamp>[-<sha>] are counted or removed, newest by the
+# timestamp in the name; the server's own pre-migration copies beside them
+# (legato-v<n>-*.db, three kept by openDb()) are never touched. The previous
+# binaries are capped at three in step 4, whatever happens next.
 #
 # --local runs every host-side step on this machine instead of over SSH. It
 # deploys to the local user's own unit, and is also how this script is
@@ -66,6 +79,8 @@ step() {
 allow_dirty=0
 local_mode=0
 health_timeout=120
+keep_backups=${LEGATO_DEPLOY_KEEP_BACKUPS:-3}
+keep_backups_from="LEGATO_DEPLOY_KEEP_BACKUPS"
 host=""
 while (($#)); do
   case $1 in
@@ -74,6 +89,13 @@ while (($#)); do
     --health-timeout)
       [[ ${2:-} =~ ^[0-9]+$ ]] || die "--health-timeout needs a number of seconds"
       health_timeout=$2
+      shift
+      ;;
+    --keep-backups)
+      # Checked with the variable's value below; only a missing value here.
+      (($# > 1)) || die "--keep-backups needs a number of deploy backups to keep"
+      keep_backups=$2
+      keep_backups_from="--keep-backups"
       shift
       ;;
     -h | --help)
@@ -88,6 +110,11 @@ while (($#)); do
   esac
   shift
 done
+# Checked before anything runs: a deploy whose prune can't run must not start.
+if [[ ! $keep_backups =~ ^[0-9]+$ ]] || ((10#$keep_backups < 1)); then
+  die "$keep_backups_from needs a whole number of deploy backups to keep, 1 or more (got '$keep_backups')"
+fi
+keep_backups=$((10#$keep_backups))
 if ((local_mode)); then
   [[ -z $host ]] || die "--local and an ssh host are mutually exclusive"
   host_label="this machine"
@@ -492,11 +519,52 @@ print_rollback() {
   fi
 }
 
+# --- 6. old backups ---------------------------------------------------------
+
+# Run only after every server passed step 5. Keeps the newest $1 deploy-*
+# backups in each data dir, counting $2, the one this deploy made, which it
+# never removes even if a clock put an older-looking name on it. Newest is
+# by the UTC timestamp in the name, which sorts as text. Two units on one
+# data dir name it twice; the second pass finds nothing left to remove.
+# shellcheck disable=SC2016 # the whole prune runs on the host
+prune_script='
+set -euo pipefail
+keep=$1 current=$2
+shift 2
+shopt -s nullglob
+for dir in "$@"; do
+  names=()
+  for path in "$dir"/backups/deploy-*/; do
+    name=${path%/}
+    name=${name##*/}
+    [[ $name =~ ^deploy-[0-9]{8}T[0-9]{6}Z(-.+)?$ ]] || continue
+    [[ $name != "$current" ]] || continue
+    names+=("$name")
+  done
+  kept=1 removed=0
+  if ((${#names[@]})); then
+    while IFS= read -r name; do
+      if ((kept < keep)); then kept=$((kept + 1)); continue; fi
+      size=$(du -sh -- "$dir/backups/$name" 2>/dev/null | awk "{print \$1}") || size=""
+      rm -rf -- "${dir:?}/backups/$name"
+      echo "removed $dir/backups/$name${size:+ ($size)}"
+      removed=$((removed + 1))
+    done < <(printf "%s\n" "${names[@]}" | sort -r)
+  fi
+  if ((removed == 0)); then echo "nothing to remove in $dir/backups ($kept deploy backup(s), keeping up to $keep)"; fi
+done
+'
+
 if ((${#failures[@]} == 0)); then
   step "Deployed $head_sha to $host_label"
   for i in "${!units[@]}"; do
     echo "${units[i]}: schema v${old_schemas[i]:-?} -> v${new_schemas[i]:-?}, DB backup ${data_dirs[i]}/backups/$backup_name"
   done
+  step "Keeping the newest $keep_backups deploy backup(s) in each data dir"
+  # The deploy itself succeeded, so a prune that fails only warns: the
+  # servers are up, and leaving backups behind is the safe way to fail.
+  on_host "$prune_script" "$keep_backups" "$backup_name" "${data_dirs[@]}" ||
+    echo "warning: couldn't remove old deploy backups on $host_label (see above); the deploy itself succeeded" >&2
   echo
   print_rollback
   exit 0
