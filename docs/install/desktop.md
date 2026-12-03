@@ -104,6 +104,18 @@ The app can copy music from the computer it's running on into a library folder o
 
 Legato reads FLAC, MP3, M4A (AAC and ALAC), Ogg, WAV and APE. Zip files aren't opened: unzip them first (double-click one in Finder or Explorer), then add the folder. Audio in other formats, such as AIFF or WMA, is copied along with its album but doesn't count as tracks yet, and the list says so. If the library folder can't be written to, as with Docker's default read-only mount, the list says that too: [docker.md](docker.md#tag-write-back-and-adding-music-need-a-read-write-library) has how to remount it read-write.
 
+## Deleting music, and the trash
+
+The server's owner can delete a track or an album from the library: from a row's menu (right-click, or its **⋯**), from the bin on its details, and on a phone from a held row's menu or **More** on its page. The same goes for a browser. Legato asks first, and says how many files go and how much space they take. A track the library shows once but holds more than one file of lists each file.
+
+Nothing is removed at once. The files move into a folder called `.legato-trash` at the top of the library folder they were in, keeping their path inside it: deleting `Artist/Album` from `/music` moves it to `/music/.legato-trash/Artist/Album`. An album takes its whole folder, cover and booklet included, unless the folder also holds music of something else in the library; then only the album's own files go. A folder left empty is removed, and its artist folder after it. Legato never scans the trash, so a rescan doesn't bring anything back.
+
+Each delete's message has **undo**. Until then, **Settings → library → Trash** lists what's there, when it was deleted and how much space it takes, with **restore** on each. A restore puts the files back where they were and reads them into the library again, with the play history, favourites, playlist entries, date added and Music-import ratings they had.
+
+The server removes anything in the trash for good 30 days after it was deleted, checking a minute after it starts, after each scan and once a day, never during a scan. **empty trash now** removes all of it at once, after asking: that can't be undone. A library folder on a drive that isn't connected keeps its trash until the drive is back.
+
+A library folder Legato can't write to, such as Docker's default read-only mount, can't have anything deleted from it: Legato says so before anything moves. [docker.md](docker.md#tag-write-back-and-adding-music-need-a-read-write-library) has how to remount it read-write.
+
 ## Updates
 
 Legato asks GitHub whether there's a newer release when it starts, and then once a day. A newer one downloads in the background, then a note under the search bar says so, for example "Legato 0.4.1 is available — restart to update". Nothing restarts until you click it, because restarting stops the server that your phone or other devices may be playing from. The × hides that version until the next one comes out.

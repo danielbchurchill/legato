@@ -7,6 +7,7 @@ import { markMissing, runIncrementalScan, scanFile } from "./scanner.js";
 import { recomputeOffThread } from "../recompute.js";
 import { isAudioFile } from "./walk.js";
 import { CHOKIDAR_IGNORED } from "./junk.js";
+import { isBeingRestored } from "../trash/restoring.js";
 import {
   checkLibraryRoot,
   forgetRoot,
@@ -54,7 +55,9 @@ const UNLINK_BURST_WINDOW_MS = 1000;
 // deletion from a reachable root still goes through, just verified first.
 const UNLINK_BURST_FRACTION = 0.5;
 
-type UnlinkBatch = { paths: Set<string>; timer: ReturnType<typeof setTimeout> | null };
+// `check` is a batch that asks for the root to be checked whatever its
+// paths say: the root went away, or music reappeared under one that had.
+type UnlinkBatch = { paths: Set<string>; check: boolean; timer: ReturnType<typeof setTimeout> | null };
 const unlinkBatches = new Map<number, UnlinkBatch>();
 
 function clearUnlinkBatch(libraryRootId: number): void {
@@ -270,6 +273,8 @@ export function watchLibraryRoot(
 
   const handleChange = async (filePath: string) => {
     if (!isAudioFile(filePath)) return;
+    // Issue #593: a restore from the trash scans what it puts back itself.
+    if (isBeingRestored(filePath)) return;
     try {
       if (await isSelfWrite(db, filePath)) {
         // Our own write settling, not an external edit — we already know
@@ -302,12 +307,20 @@ export function watchLibraryRoot(
     const batch = unlinkBatches.get(libraryRootId);
     unlinkBatches.delete(libraryRootId);
     if (!activeWatchers.has(libraryRootId) && !fallbackTimers.has(libraryRootId)) return; // torn down meanwhile
-    const paths = batch ? [...batch.paths] : [];
+    // Issue #593: a path the library has no present row for has nothing to
+    // mark missing. A delete into the trash takes its files' rows out before
+    // it moves them, so its unlinks are all of this kind; counted, they could
+    // read as the whole root (deleting the last album leaves no live files),
+    // and the root, with no music left outside the trash, as gone.
+    const live = db.prepare("SELECT 1 FROM files WHERE file_path = ? AND missing_since IS NULL");
+    const unlinked = batch ? [...batch.paths] : [];
+    const paths = unlinked.filter((filePath) => live.get(filePath) != null);
+    if (unlinked.length > 0 && paths.length === 0 && !batch?.check) return;
 
-    const { n: live } = db
+    const { n: liveFiles } = db
       .prepare<{ n: number }>("SELECT COUNT(*) AS n FROM files WHERE library_root_id = ? AND missing_since IS NULL")
       .get(libraryRootId) as { n: number };
-    const coversRoot = paths.length > 0 && paths.length >= live * UNLINK_BURST_FRACTION;
+    const coversRoot = paths.length > 0 && paths.length >= liveFiles * UNLINK_BURST_FRACTION;
     const wasUnreachable = getRootReachability(libraryRootId)?.reachable === false;
 
     const result = await checkLibraryRoot(
@@ -332,10 +345,11 @@ export function watchLibraryRoot(
   const scheduleFlush = (filePath?: string) => {
     let batch = unlinkBatches.get(libraryRootId);
     if (!batch) {
-      batch = { paths: new Set(), timer: null };
+      batch = { paths: new Set(), check: false, timer: null };
       unlinkBatches.set(libraryRootId, batch);
     }
     if (filePath) batch.paths.add(filePath);
+    else batch.check = true;
     if (batch.timer) clearTimeout(batch.timer);
     batch.timer = setTimeout(() => {
       flushUnlinks().catch((err: unknown) => {

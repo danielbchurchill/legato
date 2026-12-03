@@ -26,6 +26,7 @@ import { plural } from '../ui/format'
 import { useAttention, worstStatus } from './libraryHealth'
 import { pushPhonePage } from './navigation'
 import { PageGroup, PageRow, RowValue } from './PageGroup'
+import { TrashSettingsRow } from './TrashPage'
 
 /* Settings on the phone (#389, Legato Mobile v2's screen 9): a pushed page
  * of grouped cards, under a row for the account (#470) that pushes the
@@ -79,6 +80,7 @@ export function SettingsPage({ settings, updateSettings, themePreference, onSetT
         <PageRow label="Change server" onClick={() => openConnectScreen()} chevron />
         <HealthRow />
         <PageRow label="Insights" onClick={() => pushPhonePage('insights')} chevron />
+        <TrashSettingsRow />
       </PageGroup>
 
       <PlaybackGroup />

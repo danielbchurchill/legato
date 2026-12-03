@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { API_BASE as API } from '../config/serverHost'
+import { useWsEvent } from '../hooks/useWs'
 import { IS_TAURI } from '../config/runtime'
 import { nativeStreamUrl, noteTapeQuality, streamUrl, watchForDrops, watchForStalls } from './quality'
 import { useMediaSession } from './mediaSession'
@@ -1366,6 +1367,50 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
       }),
     [rebuildTauriQueueInPlace, serialized],
   )
+
+  // #593: a track deleted from the library, on this device or another,
+  // leaves the queue at once, wherever it is in it. If it's the one playing,
+  // the queue skips on to the next track still in the library, or stops
+  // when there's none. Its play isn't reported: its file has left the
+  // library, and the server's play history for it went to the trash with it.
+  const forgetTracksCore = useCallback(
+    async (gone: ReadonlySet<number>) => {
+      const sequence = playSequence.current
+      if (!sequence.some((entry) => gone.has(entry.recordingNodeId))) return
+      const keep = (entry: QueueEntry) => !gone.has(entry.recordingNodeId)
+      for (const id of gone) trackInfo.current.delete(id)
+      originalOrder.current = originalOrder.current.filter(keep)
+      const index = currentIndex.current
+      const current = index >= 0 ? sequence[index] : undefined
+      const before = index >= 0 ? sequence.slice(0, index).filter(keep) : []
+      const after = sequence.slice(index + 1).filter(keep)
+
+      if (current == null || keep(current)) {
+        playSequence.current = current ? [...before, current, ...after] : after
+        if (current) currentIndex.current = before.length
+        setUpNext(current ? after : [])
+        if (!IS_TAURI) tapeRef.current?.queueChanged()
+        else await rebuildTauriQueueInPlace()
+        return
+      }
+
+      currentPlay.current = null
+      if (after.length === 0) {
+        await stop()
+        return
+      }
+      playSequence.current = [...before, ...after]
+      if (!IS_TAURI) startWebTrack(before.length)
+      else await jumpToIndexTauri(before.length)
+    },
+    [jumpToIndexTauri, rebuildTauriQueueInPlace, startWebTrack, stop],
+  )
+
+  useWsEvent(['trash:changed'], (payload) => {
+    const gone = (payload as { deleted?: { recordings?: unknown } } | undefined)?.deleted?.recordings
+    if (!Array.isArray(gone) || gone.length === 0) return
+    void serialized(() => forgetTracksCore(new Set(gone.filter((id): id is number => typeof id === 'number'))))
+  })
 
   // #588: tracks into the queue, in their order, in one go: an album's
   // whole tracklist is one resolve, one titling pass and one rebuild, not

@@ -86,7 +86,13 @@ const config = {
     devUrl: `http://127.0.0.1:${vitePort}`,
     // --strictPort: a taken port fails rather than moving Vite on to the
     // next one, which may be another instance's.
-    beforeDevCommand: `${beforeDevCommand} -- --port ${vitePort} --strictPort`,
+    // --bypass-lock: since 8.4, Vite refuses a second dev server for one
+    // project ("Found another Vite dev process for this project"), whatever
+    // its port. An instance beside `npx tauri dev`, or beside another
+    // instance of this worktree, is exactly that, on a port of its own, and
+    // a second launch on one data dir (#562) has to get as far as the app
+    // to hand over.
+    beforeDevCommand: `${beforeDevCommand} -- --port ${vitePort} --strictPort --bypass-lock`,
   },
 };
 

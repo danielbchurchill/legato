@@ -3,6 +3,8 @@ import { onScanDone } from "../scan/scanner.js";
 import type { Database } from "../sqlite.js";
 import { CACHE_DIR as WAVEFORM_CACHE_DIR } from "../waveform/store.js";
 import { describeWaveformSweep, sweepWaveformCache } from "../waveform/evict.js";
+import { TRASH_DAYS } from "../trash/paths.js";
+import { expireTrash, type Emptied } from "../trash/trash.js";
 import { CACHE_DIR } from "./store.js";
 import { describeCoverSweep, sweepCoverCache } from "./evict.js";
 
@@ -26,9 +28,28 @@ import { describeCoverSweep, sweepCoverCache } from "./evict.js";
 // Off the request loop: the work is directory listings, stats and unlinks,
 // awaited one at a time, and the database reads give way every 10 ms
 // (evict.ts), so a request waits at most about that long behind it.
+//
+// Issue #593: the trash goes last, each time: anything deleted 30 days ago or
+// more is removed for good (trash/trash.ts's expireTrash). Never during a
+// scan, for the reason above, and because a scan's walk and a removal under
+// the same library folder would compete for the same disk. And once a day
+// as well, for a server that runs for weeks without a scan finishing, so
+// the 30 days hold on it too.
 
 export const START_DELAY_MS = 60_000;
 export const RETRY_MS = 60_000;
+export const DAILY_MS = 24 * 60 * 60_000;
+
+/** The trash sweep's line: what went, or nothing when nothing did. */
+export function describeTrashSweep(report: Emptied): Line {
+  if (report.items === 0 && report.waiting === 0) return null;
+  const went =
+    report.items > 0
+      ? `removed ${report.items} item${report.items === 1 ? "" : "s"} deleted ${TRASH_DAYS} days ago or more (${report.fileCount} files, ${report.bytes} bytes)`
+      : "nothing removed";
+  const waiting = report.waiting > 0 ? `; ${report.waiting} wait for a library folder that isn't there` : "";
+  return { level: "info", message: `trash: ${went}${waiting}` };
+}
 
 export type CacheSweeps = {
   /** Asks for a sweep: now, or once nothing is running. */
@@ -54,6 +75,8 @@ export function startCacheSweeps(
     retryMs = RETRY_MS,
     busy = () => scanRunning(db) || recomputeBusy(),
     minAgeMs,
+    dailyMs = DAILY_MS,
+    expire = expireTrash,
   }: {
     cacheDir?: string;
     waveformDir?: string;
@@ -61,6 +84,8 @@ export function startCacheSweeps(
     retryMs?: number;
     busy?: () => boolean;
     minAgeMs?: number;
+    dailyMs?: number;
+    expire?: (db: Database) => Promise<Emptied>;
   } = {},
 ): CacheSweeps {
   let stopped = false;
@@ -108,6 +133,7 @@ export function startCacheSweeps(
         () => sweepWaveformCache(db, { dryRun: false, cacheDir: waveformDir, minAgeMs }),
         describeWaveformSweep,
       );
+      await sweep("trash", () => expire(db), describeTrashSweep);
     })().finally(() => {
       sweeping = null;
       if (again && !stopped) {
@@ -131,6 +157,8 @@ export function startCacheSweeps(
 
   const startTimer = setTimeout(request, startDelayMs);
   startTimer.unref?.();
+  const dailyTimer = setInterval(request, dailyMs);
+  dailyTimer.unref?.();
   const unsubscribe = onScanDone(request);
 
   return {
@@ -144,6 +172,7 @@ export function startCacheSweeps(
       due = false;
       again = false;
       clearTimeout(startTimer);
+      clearInterval(dailyTimer);
       if (waiting) clearTimeout(waiting);
       unsubscribe();
       settle();
