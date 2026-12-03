@@ -3,6 +3,7 @@ import { coverTargetNode, recordCover, resolveCover } from "../cover/extract.js"
 import { storeCover } from "../cover/store.js";
 import { computeFingerprint } from "../match/fingerprint.js";
 import { stripDiscSuffix } from "../match/albumIdentity.js";
+import { matchedByHand, releaseByHand } from "../match/byHand.js";
 import { broadcast } from "../ws.js";
 import { libraryChanged } from "../libraryRevision.js";
 import { ACOUSTID_API_KEY } from "../config.js";
@@ -149,7 +150,20 @@ function recordProvenance(
 // the maintenance view writes the chosen mbid through this exact path,
 // not a separate one — a manually-resolved match should behave
 // identically to a confident automatic one everywhere downstream.
-export function applyMatch(db: Database, nodeId: number, mbid: string, confidence: number): void {
+//
+// Issue #594: except that nothing automatic replaces a match made by hand.
+// A recording one of whose files the owner matched by hand
+// (match/byHand.ts) is left as it is unless `byHand` says this is another
+// decision of theirs. A lookup queued before the decision, or one already
+// waiting on MusicBrainz when it was made, lands here and changes nothing.
+export function applyMatch(
+  db: Database,
+  nodeId: number,
+  mbid: string,
+  confidence: number,
+  { byHand = false }: { byHand?: boolean } = {},
+): void {
+  if (!byHand && matchedByHand(db, nodeId)) return;
   const canonical = db
     .prepare("SELECT id FROM nodes WHERE type = 'recording' AND mbid = ? AND id != ?")
     .get(mbid, nodeId) as { id: number } | undefined;
@@ -233,6 +247,10 @@ function findUnmatchedAlbumSiblings(db: Database, releaseNodeId: number): Siblin
 // point of grouping by album at all.
 async function tryAlbumMatch(db: Database, targetNodeId: number, input: SearchInput): Promise<boolean> {
   if (!input.album || input.releaseNodeId === null) return false;
+  // Issue #594: an album whose release the owner set by hand isn't searched
+  // for again. A track the release didn't place is looked up on its own, so
+  // no other release's details land on the album.
+  if (releaseByHand(db, input.releaseNodeId)) return false;
 
   const siblings = findUnmatchedAlbumSiblings(db, input.releaseNodeId);
   if (siblings.length === 0) return false;
@@ -352,6 +370,13 @@ export async function tryFingerprintMatch(db: Database, nodeId: number): Promise
 }
 
 async function processRecordingLookup(db: Database, job: EnrichJob): Promise<void> {
+  // Issue #594: a recording matched by hand since this was queued has its
+  // answer, and asking MusicBrainz again could only offer another.
+  if (matchedByHand(db, job.node_id)) {
+    db.prepare("UPDATE enrich_jobs SET status = 'done', updated_at = datetime('now') WHERE id = ?").run(job.id);
+    return;
+  }
+
   const input = getSearchInput(db, job.node_id);
   if (!input) {
     // No artist tag to search with at all — text search structurally can't
@@ -449,7 +474,11 @@ async function processCoverArtLookup(db: Database, job: EnrichJob): Promise<void
     )
     .get(releaseNodeId) as { mbid: string } | undefined;
 
-  const releaseGroupMbid = recording ? await lookupReleaseGroupForRecording(recording.mbid) : null;
+  // Issue #594: an album whose release was set by hand takes the cover of
+  // that release's group. A recording's first release, which the lookup
+  // below goes by, can be another record it's on.
+  const releaseGroupMbid =
+    releaseByHand(db, releaseNodeId)?.groupMbid ?? (recording ? await lookupReleaseGroupForRecording(recording.mbid) : null);
   const image = releaseGroupMbid ? await fetchCaaFrontImage(releaseGroupMbid) : null;
 
   if (image) {

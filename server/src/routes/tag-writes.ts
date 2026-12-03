@@ -2,7 +2,8 @@ import path from "node:path";
 import type { Database } from "../sqlite.js";
 import type { FastifyInstance } from "fastify";
 import { computeDiff, type FieldDiff } from "../tagwrite/diff.js";
-import { applyTagWrite, revertTagWrite } from "../tagwrite/writer.js";
+import { revertTagWrite } from "../tagwrite/writer.js";
+import { writeTagWriteRow } from "../tagwrite/rows.js";
 import type { TagFields } from "../tagwrite/fields.js";
 import { filesForNode, planNodeEdit, validateChanges } from "../tagwrite/nodeEdit.js";
 import { applyNodeEdit, identitiesAfter, mergeTarget, undoNodeEdit, type TagEditRow } from "../tagwrite/rename.js";
@@ -87,22 +88,8 @@ export function tagWritesRoutes(db: Database) {
     if (!left) db.prepare("DELETE FROM tag_edits WHERE id = ?").run(editId);
   };
 
-  // Writes one reviewed row to its file. A failure is recorded on the row,
-  // which is how Library health shows it.
-  const writeRow = async (row: TagWriteRow): Promise<{ ok: true } | { ok: false; error: string }> => {
-    const file = fileOf(row.file_id);
-    const diff = JSON.parse(row.diff_json) as FieldDiff[];
-    const changes = Object.fromEntries(diff.map((d) => [d.field, d.newValue])) as TagFields;
-    try {
-      const { writeId, writtenMtime } = await applyTagWrite(file.file_path, changes);
-      db.prepare("UPDATE files SET app_write_marker = ?, last_written_mtime = ? WHERE id = ?").run(writeId, writtenMtime, file.id);
-      db.prepare("UPDATE tag_writes SET status = 'written', written_at = datetime('now') WHERE id = ?").run(row.id);
-      return { ok: true };
-    } catch (err) {
-      db.prepare("UPDATE tag_writes SET status = 'failed', error_message = ? WHERE id = ?").run(message(err), row.id);
-      return { ok: false, error: message(err) };
-    }
-  };
+  // Writes one reviewed row to its file (tagwrite/rows.ts).
+  const writeRow = (row: TagWriteRow) => writeTagWriteRow(db, row);
 
   return async function routes(app: FastifyInstance) {
     app.get("/tag-writes", async () => db.prepare("SELECT * FROM tag_writes ORDER BY id DESC LIMIT 100").all());

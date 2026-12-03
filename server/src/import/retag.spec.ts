@@ -28,6 +28,11 @@ function tags(fields: Partial<Required<TagFields>>): Required<TagFields> {
     label: "",
     releaseType: "",
     releaseDate: "",
+    mbRecordingId: "",
+    mbReleaseId: "",
+    mbReleaseGroupId: "",
+    mbArtistIds: [],
+    mbAlbumArtistIds: [],
     ...fields,
     ...(fields.performers ? { artist: fields.performers[0] ?? "" } : {}),
   };

@@ -1,4 +1,5 @@
 import type { Database } from "./sqlite.js";
+import { matchedByHand, releaseByHand } from "./match/byHand.js";
 
 /* The details panel's Metadata tab (src/panels/NodeDetails.tsx): release
  * date, release type, label and MBID, each with where it came from.
@@ -13,7 +14,8 @@ import type { Database } from "./sqlite.js";
  * even with its MusicBrainz release and label already stored.
  */
 
-export type MetadataSource = "tags" | "musicbrainz";
+/** "hand" is a MusicBrainz match the owner made by hand (#594). */
+export type MetadataSource = "tags" | "musicbrainz" | "hand";
 export type MetadataValue = { value: string; source: MetadataSource };
 export type NodeMetadata = {
   releaseDate: MetadataValue | null;
@@ -75,6 +77,51 @@ function musicbrainz(db: Database, nodeId: number | null, field: string): string
   return row?.value ?? null;
 }
 
+// Issue #594: the release ID the album's files carry (MUSICBRAINZ_ALBUMID,
+// a Picard-tagged album's, or one written by a release set by hand), the
+// one most of them carry when they differ. So a tagged album shows its ID
+// with lookups off, where before only MusicBrainz's own match could.
+function taggedReleaseId(db: Database, releaseNodeId: number): string | null {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT f.id, f.tags_raw FROM edges e JOIN files f ON f.recording_node_id = e.from_node
+        WHERE e.to_node = ? AND e.type = 'appears_on' AND f.missing_since IS NULL`,
+    )
+    .all(releaseNodeId) as { tags_raw: string | null }[];
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    let id: unknown;
+    try {
+      id = (JSON.parse(row.tags_raw ?? "null") as { mbReleaseId?: unknown } | null)?.mbReleaseId;
+    } catch {
+      continue;
+    }
+    if (typeof id === "string" && id.trim() !== "") counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  for (const [id, count] of counts) if (best === null || count > counts.get(best)!) best = id;
+  return best;
+}
+
+// Which ID the MusicBrainz row shows, and where it came from: a match made
+// by hand first, since it's the owner's word, then the files' own tag, then
+// what an automatic match found.
+function mbidOf(db: Database, nodeId: number, type: string, mbid: string | null): MetadataValue | null {
+  if (type === "release") {
+    const hand = releaseByHand(db, nodeId);
+    if (hand) return { value: hand.mbid, source: "hand" };
+    const tagged = taggedReleaseId(db, nodeId);
+    if (tagged) return { value: tagged, source: "tags" };
+    const matched = musicbrainz(db, nodeId, "release_mbid");
+    return matched ? { value: matched, source: "musicbrainz" } : null;
+  }
+  if (type === "recording" && mbid) return { value: mbid, source: matchedByHand(db, nodeId) ? "hand" : "musicbrainz" };
+  // nodes.mbid is set by matching (a track's recording MBID), not read
+  // from a tag, so it counts as MusicBrainz's either way.
+  const own = mbid ?? (type === "artist" ? musicbrainz(db, nodeId, "artist_mbid") : null);
+  return own ? { value: own, source: "musicbrainz" } : null;
+}
+
 function pick(tag: string | null | undefined, fallback: string | null): MetadataValue | null {
   if (tag != null && tag.trim() !== "") return { value: tag, source: "tags" };
   if (fallback != null) return { value: fallback, source: "musicbrainz" };
@@ -88,20 +135,12 @@ export function nodeMetadata(db: Database, nodeId: number): NodeMetadata | null 
 
   const file = representativeFile(db, nodeId, node.type);
   const release = node.type === "release" ? nodeId : node.type === "recording" ? releaseOf(db, nodeId) : null;
-  const ownMbid =
-    node.type === "release"
-      ? musicbrainz(db, nodeId, "release_mbid")
-      : node.type === "artist"
-        ? musicbrainz(db, nodeId, "artist_mbid")
-        : null;
 
   return {
     releaseDate: pick(file?.release_date, musicbrainz(db, release, "first_release_date")),
     // MusicBrainz's lookups don't store a release type, so this is tags only.
     releaseType: pick(file?.release_type, null),
     label: pick(file?.label, musicbrainz(db, release, "label_name")),
-    // nodes.mbid is set by matching (a track's recording MBID), not read
-    // from a tag, so it counts as MusicBrainz's either way.
-    mbid: pick(null, node.mbid ?? ownMbid),
+    mbid: mbidOf(db, nodeId, node.type, node.mbid),
   };
 }

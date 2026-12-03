@@ -1,8 +1,7 @@
 import type { Database } from "../sqlite.js";
 import type { FastifyInstance } from "fastify";
 import { getDuplicatePair, getWorklist } from "../hygiene.js";
-import { matchRecordingByHand } from "../enrich/manualMatch.js";
-import { applyMatch } from "../enrich/worker.js";
+import { applyRecordingByHand, applyReleaseByHand, matchRecordingByHand, reviewReleaseByHand } from "../enrich/manualMatch.js";
 import { broadcast } from "../ws.js";
 
 export function hygieneRoutes(db: Database) {
@@ -61,7 +60,8 @@ export function hygieneRoutes(db: Database) {
           return { error: "not found" };
         }
 
-        applyMatch(db, nodeId, candidate.mbid, candidate.score);
+        // Issue #594: picked by hand, so kept as the owner's (match/byHand.ts).
+        applyRecordingByHand(db, nodeId, candidate.mbid, candidate.score);
         broadcast("hygiene:changed", { nodeId });
         reply.code(204);
       },
@@ -95,6 +95,45 @@ export function hygieneRoutes(db: Database) {
 
         broadcast("hygiene:changed", { nodeId });
         reply.code(204);
+      },
+    );
+
+    // Issue #594: an album's MusicBrainz release, pasted into its details.
+    // The review asks MusicBrainz for the release once and writes nothing;
+    // applying it asks for nothing more (enrich/manualMatch.ts).
+    app.post<{ Params: { albumId: string }; Body: { reference?: string } | undefined }>(
+      "/hygiene/release-match/:albumId",
+      async (request, reply) => {
+        const albumId = Number(request.params.albumId);
+        if (!db.prepare("SELECT id FROM nodes WHERE id = ? AND type = 'release'").get(albumId)) {
+          reply.code(404);
+          return { error: "not found" };
+        }
+        let result;
+        try {
+          result = await reviewReleaseByHand(db, albumId, String(request.body?.reference ?? ""));
+        } catch (err) {
+          request.log.error(err);
+          reply.code(502);
+          return { error: "Couldn't reach MusicBrainz. Try again in a moment." };
+        }
+        if (!result.ok) {
+          reply.code(result.status);
+          return { error: result.error };
+        }
+        return result.review;
+      },
+    );
+
+    app.post<{ Params: { albumId: string }; Body: { token?: string } | undefined }>(
+      "/hygiene/release-match/:albumId/apply",
+      async (request, reply) => {
+        const result = await applyReleaseByHand(db, Number(request.params.albumId), String(request.body?.token ?? ""));
+        if (!result.ok) {
+          reply.code(result.status);
+          return { error: result.error };
+        }
+        return result.applied;
       },
     );
   };

@@ -267,7 +267,13 @@ export function enqueueLookupsInBound(db: Database): void {
 // server can hand to Cover Art Archive (enrich/coverArchive.ts). node_id
 // here is the *release* node, not a recording — see 0014's migration note
 // on enrich_jobs.node_id's job_type-dependent meaning.
+//
+// Issue #594: with lookups off, none, as for every other lookup
+// (enqueueOnce). A match made by hand with lookups off (a release pasted
+// into an album's details, a recording into Library health) used to queue
+// one anyway, and the worker fetched the cover from the Cover Art Archive.
 export function enqueueCoverArtLookupIfNeeded(db: Database, releaseNodeId: number): void {
+  if (!isEnrichmentEnabled(db)) return;
   const existing = db
     .prepare(
       "SELECT id FROM enrich_jobs WHERE node_id = ? AND job_type = 'cover_art_lookup' AND status IN ('queued','running')",

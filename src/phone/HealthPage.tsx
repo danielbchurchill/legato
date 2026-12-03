@@ -27,7 +27,7 @@ type HealthPageProps = {
 }
 
 export function HealthPage({ onOpen }: HealthPageProps) {
-  const { rows, fixes } = useAttention()
+  const { rows, fixes, written } = useAttention()
   const snapshot = useDbSnapshot()
   const scan = useScanStatus()
   const summary = snapshot ? matchSummary(snapshot.matchQuality) : null
@@ -90,6 +90,19 @@ export function HealthPage({ onOpen }: HealthPageProps) {
       <PageGroup label="metadata gaps">
         <PageRow label="Metadata gaps" detail="Missing tags by album, and where to find them" chevron onClick={() => onOpen('gaps')} />
       </PageGroup>
+
+      {/* #594: what's been written to the files, where each can be reverted. */}
+      {written != null && written > 0 && (
+        <PageGroup label="your changes">
+          <PageRow
+            label="Tag writes"
+            detail="Written to your files; each can be reverted"
+            trailing={<span className="mono text-[13px] text-[var(--color-ink-2)]">{formatCount(written)}</span>}
+            chevron
+            onClick={() => onOpen('tag-writes')}
+          />
+        </PageGroup>
+      )}
 
       <PageNote>Fixes are proposed, never applied. You review every change before anything is written to your files.</PageNote>
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TagWrite, WorklistItem } from '../panels/healthData'
-import { attentionRows, matchSummary, pendingFixes, worstStatus, type AttentionRow } from './libraryHealth'
+import { attentionRows, matchSummary, pendingFixes, worstStatus, writtenTagWrites, type AttentionRow } from './libraryHealth'
 
 const duplicate: WorklistItem = {
   type: 'fuzzy_pending',
@@ -58,6 +58,14 @@ describe('pendingFixes', () => {
     expect(
       pendingFixes([tagWrite(1, 'pending_review'), tagWrite(2, 'written'), tagWrite(3, 'reverted'), tagWrite(4, 'pending_review')]),
     ).toBe(2)
+  })
+})
+
+describe('writtenTagWrites', () => {
+  it('counts the tag writes written and not reverted, which the list can revert', () => {
+    expect(writtenTagWrites([tagWrite(1, 'pending_review'), tagWrite(2, 'written'), tagWrite(3, 'reverted'), tagWrite(4, 'written')])).toBe(
+      2,
+    )
   })
 })
 

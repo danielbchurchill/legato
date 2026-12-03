@@ -1,8 +1,8 @@
 import { open } from "node:fs/promises";
 import { parseFile } from "music-metadata";
 import { File as TagLibFile } from "node-taglib-sharp";
-import { stripDiscSuffix } from "../match/albumIdentity.js";
 import { renameCredits } from "../tagwrite/credits.js";
+import { withDiscSuffix } from "../tagwrite/nodeEdit.js";
 import { detectFormat, readFields, unwritableReason, writeFields, type AudioFormat, type TagFields } from "../tagwrite/fields.js";
 
 /* Issue #587: a rename in add music's review step, written into the copies'
@@ -37,15 +37,6 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-// The rule tagwrite/nodeEdit.ts's withDiscSuffix keeps for an album retitled
-// from its details: a file whose album tag ends "(disc 2)" keeps the suffix,
-// so it stays disc 2 of the renamed album (#465's stripDiscSuffix).
-function keepDiscSuffix(title: string, current: string): string {
-  const tag = current.trim();
-  const bare = stripDiscSuffix(tag).title;
-  return bare !== tag && tag.startsWith(bare) ? title + tag.slice(bare.length) : title;
-}
-
 /** The fields a rename writes to one file, given its tags as they are, with
  * only what differs. An artist rename is the details panel's (#464,
  * tagwrite/credits.ts): each credit line that names the old artist has that
@@ -63,7 +54,7 @@ export function retagChanges(current: Required<TagFields>, retag: Retag): TagFie
     if (current.performers.length === 0) changes.artist = to;
     changes.albumArtist = to;
   }
-  if (retag.album !== undefined) changes.album = keepDiscSuffix(retag.album, current.album);
+  if (retag.album !== undefined) changes.album = withDiscSuffix(retag.album, current.album);
   for (const key of Object.keys(changes) as (keyof TagFields)[]) {
     if (String(changes[key]) === String(current[key])) delete changes[key];
   }
