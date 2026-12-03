@@ -183,7 +183,7 @@ describe('the phone library tab', () => {
   it('draws albums two to a row, and opens one with the select the map uses', async () => {
     const { container, onOpenNode } = await render()
     const row = container.querySelector('[aria-label="Albums"] .grid') as HTMLElement
-    expect(row.style.gridTemplateColumns).toBe('repeat(2, minmax(0, 1fr))')
+    expect(row.style.gridTemplateColumns).toBe('repeat(2, minmax(0px, 1fr))')
     const album = container.querySelector<HTMLButtonElement>('button[aria-label="Album 0, Bob Dylan"]')!
     await act(async () => album.click())
     expect(onOpenNode).toHaveBeenCalledWith(100)

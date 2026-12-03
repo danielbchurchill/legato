@@ -113,7 +113,7 @@ describe('Sheet', () => {
     const { sheet } = renderSheet('large')
     // 844 tall with no safe areas: large leaves 64px of map at the top.
     expect(sheet().style.height).toBe('780px')
-    expect(sheet().style.transform).toBe('translate3d(0, 0px, 0)')
+    expect(sheet().style.transform).toBe('translate3d(0px, 0px, 0px)')
   })
 
   it('says what a drag started on, so the mini player dragged up can open up next', () => {
