@@ -339,6 +339,14 @@ function giveBack(db: Database, itemId: number, memories: Memories): Restored {
       playlists.add(entry.playlistId);
     }
 
+    const insertFact = db.prepare(
+      "INSERT OR IGNORE INTO imported_track_facts (file_id, source, rating, date_added, imported_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    for (const fact of memories.importedFacts ?? []) {
+      const file = byPath.get(fact.path);
+      if (file) insertFact.run(file.id, fact.source, fact.rating, fact.dateAdded, fact.importedAt);
+    }
+
     db.prepare("DELETE FROM trash_items WHERE id = ?").run(itemId);
   })();
 

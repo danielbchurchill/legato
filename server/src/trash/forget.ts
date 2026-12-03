@@ -13,7 +13,8 @@ import type { Database } from "../sqlite.js";
 //
 // What a person made of them can't be scanned back, so it's kept in the
 // trash row first, by the files' paths: the play history, the favourites,
-// the playlist entries, and when each track and album was added. A restore attaches each to the node its file
+// the playlist entries, when each track and album was added, and a Music
+// import's ratings. A restore attaches each to the node its file
 // lands on. Everything else derived from the files (edges, lookups, covers,
 // waveforms, positions) is derived again by the scan. A connection drawn by
 // hand, a match made by hand and a tag write waiting for review are not
@@ -38,9 +39,11 @@ export type Memories = {
   /** A favourite track (recording) or the favourite album (recording null). */
   favourites: { recording: number | null; createdAt: string }[];
   playlistEntries: { playlistId: number; recording: number; position: number; addedAt: string }[];
+  /** A Music import's rating and date added for each file (#133). */
+  importedFacts?: { path: string; source: string; rating: number | null; dateAdded: string | null; importedAt: string }[];
 };
 
-export const NO_MEMORIES: Memories = { files: [], albums: [], plays: [], favourites: [], playlistEntries: [] };
+export const NO_MEMORIES: Memories = { files: [], albums: [], plays: [], favourites: [], playlistEntries: [], importedFacts: [] };
 
 const json = (ids: number[]) => JSON.stringify(ids);
 
@@ -76,7 +79,14 @@ export function gatherMemories(db: Database, fileIds: number[], recordings: numb
          FROM playlist_tracks WHERE node_id IN (SELECT value FROM json_each(?)) ORDER BY id`,
     )
     .all(json(recordings)) as Memories["playlistEntries"];
-  return { files, albums, plays, favourites, playlistEntries };
+  const importedFacts = db
+    .prepare(
+      `SELECT f.file_path AS path, t.source, t.rating, t.date_added AS dateAdded, t.imported_at AS importedAt
+         FROM imported_track_facts t JOIN files f ON f.id = t.file_id
+        WHERE t.file_id IN (SELECT value FROM json_each(?))`,
+    )
+    .all(json(fileIds)) as NonNullable<Memories["importedFacts"]>;
+  return { files, albums, plays, favourites, playlistEntries, importedFacts };
 }
 
 type Reference = { table: string; column: string; onDelete: string; notNull: boolean; primaryKey: boolean };

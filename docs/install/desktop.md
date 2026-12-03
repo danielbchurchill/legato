@@ -110,7 +110,7 @@ The server's owner can delete a track or an album from the library: from a row's
 
 Nothing is removed at once. The files move into a folder called `.legato-trash` at the top of the library folder they were in, keeping their path inside it: deleting `Artist/Album` from `/music` moves it to `/music/.legato-trash/Artist/Album`. An album takes its whole folder, cover and booklet included, unless the folder also holds music of something else in the library; then only the album's own files go. A folder left empty is removed, and its artist folder after it. Legato never scans the trash, so a rescan doesn't bring anything back.
 
-Each delete's message has **undo**. Until then, **Settings → library → Trash** lists what's there, when it was deleted and how much space it takes, with **restore** on each. A restore puts the files back where they were and reads them into the library again, with the play history, favourites, playlist entries and date added they had.
+Each delete's message has **undo**. Until then, **Settings → library → Trash** lists what's there, when it was deleted and how much space it takes, with **restore** on each. A restore puts the files back where they were and reads them into the library again, with the play history, favourites, playlist entries, date added and Music-import ratings they had.
 
 The server removes anything in the trash for good 30 days after it was deleted, checking a minute after it starts, after each scan and once a day, never during a scan. **empty trash now** removes all of it at once, after asking: that can't be undone. A library folder on a drive that isn't connected keeps its trash until the drive is back.
 

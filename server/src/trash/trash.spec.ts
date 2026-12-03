@@ -169,6 +169,7 @@ describe("restoring", () => {
     db.prepare("UPDATE nodes SET created_at = '2025-01-02 03:04:05' WHERE id IN (?, ?)").run(first, album);
     const fileId = (db.prepare("SELECT id FROM files WHERE recording_node_id = ?").get(first) as { id: number }).id;
     db.prepare("INSERT INTO plays (recording_node_id, file_id, started_at, ms_played) VALUES (?, ?, '2026-11-01T10:00:00Z', 60000)").run(first, fileId);
+    db.prepare("INSERT INTO imported_track_facts (file_id, source, rating, date_added) VALUES (?, 'applemusic', 80, '2024-05-06')").run(fileId);
     db.prepare("INSERT INTO favourites (node_id) VALUES (?), (?)").run(first, album);
     const playlist = (db.prepare("INSERT INTO playlists (name) VALUES ('Road') RETURNING id").get() as { id: number }).id;
     const other = nodeId("recording", "Second One");
@@ -196,6 +197,10 @@ describe("restoring", () => {
       (db.prepare("SELECT created_at AS at FROM nodes WHERE type = ? AND title = ?").get(type, title) as { at: string }).at;
     expect(added("First One", "recording")).toBe("2025-01-02 03:04:05");
     expect(added("First", "release")).toBe("2025-01-02 03:04:05");
+    const backFile = (db.prepare("SELECT id FROM files WHERE recording_node_id = ?").get(back) as { id: number }).id;
+    expect(db.prepare("SELECT file_id AS f, rating, date_added AS d FROM imported_track_facts").all()).toEqual([
+      { f: backFile, rating: 80, d: "2024-05-06" },
+    ]);
     expect(listTrash(db).items).toEqual([]);
   });
 
