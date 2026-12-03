@@ -47,8 +47,13 @@ fn build_main_window(app: &tauri::App) -> tauri::Result<()> {
   if let Some(dir) = instance.webview_data_dir() {
     window = window.data_directory(dir);
   }
-  if let Some(id) = instance.webview_store_id() {
-    window = window.data_store_identifier(id);
+  // tauri 2.13 renamed data_store_identifier to profile_identifier. On macOS
+  // it's the same WKWebsiteDataStore id, so an instance keeps its session.
+  // On Windows it would now also add a WebView2 profile inside the data
+  // directory above and start that instance's storage afresh, so it stays
+  // macOS-only, as before.
+  if let Some(id) = instance.webview_store_id().filter(|_| cfg!(target_os = "macos")) {
+    window = window.profile_identifier(id);
   }
   window.build()?;
   Ok(())
