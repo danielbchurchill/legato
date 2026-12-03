@@ -1,8 +1,11 @@
 import {
+  ByteVector,
   Id3v2FrameClassType,
   Id3v2FrameIdentifiers,
   Id3v2TextInformationFrame,
+  Id3v2UniqueFileIdentifierFrame,
   Id3v2UserTextInformationFrame,
+  StringType,
   TagTypes,
 } from "node-taglib-sharp";
 import type { CombinedTag, FlacTag, Id3v2Tag, Mpeg4AppleTag, Tag } from "node-taglib-sharp";
@@ -42,6 +45,16 @@ export type TagFields = {
   // as release_date by the very next scan, not shadowed by a DATE/TDRC
   // tag the file already carries.
   releaseDate?: string;
+  // Issue #594: the MusicBrainz IDs a match made by hand writes, each where
+  // Picard writes it and music-metadata reads it (mbIds below): the
+  // recording, the release, its release group, and the IDs of the track's
+  // artists and the album's artists, one per artist. #135's question for
+  // automatic matches stays open, so nothing else writes these.
+  mbRecordingId?: string;
+  mbReleaseId?: string;
+  mbReleaseGroupId?: string;
+  mbArtistIds?: string[];
+  mbAlbumArtistIds?: string[];
 };
 
 export type AudioFormat = "flac" | "mp3" | "mp4";
@@ -180,6 +193,77 @@ function albumArtistOf(tag: Tag, format: AudioFormat): string {
   return values[0] ?? "";
 }
 
+// Issue #594: where each MusicBrainz ID lives, per format, as music-metadata
+// 13 reads it (VorbisTagMapper, ID3v24TagMapper, MP4TagMapper): Vorbis
+// MUSICBRAINZ_* comments; on ID3v2 a UFID frame owned by
+// "http://musicbrainz.org" for the recording (music-metadata reads the
+// recording ID from nowhere else) and TXXX frames for the rest; on MP4
+// ----:com.apple.iTunes freeform atoms. Picard writes the same places. The
+// artist IDs are one value per artist, as Picard writes them.
+type MbIdKey = "mbRecordingId" | "mbReleaseId" | "mbReleaseGroupId" | "mbArtistIds" | "mbAlbumArtistIds";
+const MB_ID_FIELDS: Record<MbIdKey, { vorbis: string; txxx: string; itunes: string }> = {
+  mbRecordingId: { vorbis: "MUSICBRAINZ_TRACKID", txxx: "", itunes: "MusicBrainz Track Id" },
+  mbReleaseId: { vorbis: "MUSICBRAINZ_ALBUMID", txxx: "MusicBrainz Album Id", itunes: "MusicBrainz Album Id" },
+  mbReleaseGroupId: { vorbis: "MUSICBRAINZ_RELEASEGROUPID", txxx: "MusicBrainz Release Group Id", itunes: "MusicBrainz Release Group Id" },
+  mbArtistIds: { vorbis: "MUSICBRAINZ_ARTISTID", txxx: "MusicBrainz Artist Id", itunes: "MusicBrainz Artist Id" },
+  mbAlbumArtistIds: { vorbis: "MUSICBRAINZ_ALBUMARTISTID", txxx: "MusicBrainz Album Artist Id", itunes: "MusicBrainz Album Artist Id" },
+};
+const MB_ID_KEYS = Object.keys(MB_ID_FIELDS) as MbIdKey[];
+const MB_UFID_OWNER = "http://musicbrainz.org";
+
+function ufidFrames(id3: Id3v2Tag): Id3v2UniqueFileIdentifierFrame[] {
+  return id3
+    .getFramesByClassType<Id3v2UniqueFileIdentifierFrame>(Id3v2FrameClassType.UniqueFileIdentifierFrame)
+    .filter((frame) => frame.owner === MB_UFID_OWNER);
+}
+
+// TagLib#'s own musicBrainzTrackId setter adds a second UFID frame beside
+// the first rather than replacing it, and adds an empty one for an empty
+// value, so the frame is replaced here.
+function setRecordingUfid(id3: Id3v2Tag, value: string): void {
+  for (const frame of ufidFrames(id3)) id3.removeFrame(frame);
+  if (value) id3.addFrame(Id3v2UniqueFileIdentifierFrame.fromData(MB_UFID_OWNER, ByteVector.fromString(value, StringType.UTF8)));
+}
+
+function readMbIds(tag: Tag, format: AudioFormat): Required<Pick<TagFields, MbIdKey>> {
+  const values = (key: MbIdKey): string[] => {
+    const field = MB_ID_FIELDS[key];
+    if (format === "flac") return xiphComment(tag).getField(field.vorbis);
+    if (format === "mp4") return appleTag(tag).getItunesStrings(ITUNES_MEAN, field.itunes);
+    const id3 = existingId3v2Tag(tag);
+    if (!id3) return [];
+    if (key === "mbRecordingId") {
+      const frame = ufidFrames(id3)[0];
+      return frame ? [frame.identifier.toString(StringType.UTF8)] : [];
+    }
+    return findUserTextFrame(id3, field.txxx)?.text ?? [];
+  };
+  const one = (key: MbIdKey) => values(key).find((v) => v !== "") ?? "";
+  const list = (key: MbIdKey) => values(key).filter((v) => v !== "");
+  return {
+    mbRecordingId: one("mbRecordingId"),
+    mbReleaseId: one("mbReleaseId"),
+    mbReleaseGroupId: one("mbReleaseGroupId"),
+    mbArtistIds: list("mbArtistIds"),
+    mbAlbumArtistIds: list("mbAlbumArtistIds"),
+  };
+}
+
+// An empty value or list takes the field out, which is what reverting a
+// write to a file that had none does.
+function writeMbIds(tag: Tag, changes: TagFields, format: AudioFormat): void {
+  for (const key of MB_ID_KEYS) {
+    const change = changes[key];
+    if (change === undefined) continue;
+    const values = (Array.isArray(change) ? change : [change]).filter((v) => v !== "");
+    const field = MB_ID_FIELDS[key];
+    if (format === "flac") xiphComment(tag).setFieldAsStrings(field.vorbis, ...values);
+    else if (format === "mp4") appleTag(tag).setItunesStrings(ITUNES_MEAN, field.itunes, ...values);
+    else if (key === "mbRecordingId") setRecordingUfid(getOrCreateId3v2Tag(tag), values[0] ?? "");
+    else setUserText(getOrCreateId3v2Tag(tag), field.txxx, values);
+  }
+}
+
 // bpm/label/releaseType are handled per format below rather than through a
 // single shared code path — verified against what music-metadata (this
 // app's own tag reader) actually reads back for each container, not
@@ -246,6 +330,7 @@ export function readFields(tag: Tag, format: AudioFormat): Required<TagFields> {
       label: xiph.getFieldFirstValue("LABEL") || "",
       releaseType: xiph.getFieldFirstValue("RELEASETYPE") || "",
       releaseDate: xiph.getFieldFirstValue("ORIGINALDATE") || "",
+      ...readMbIds(tag, format),
     };
   }
 
@@ -260,6 +345,7 @@ export function readFields(tag: Tag, format: AudioFormat): Required<TagFields> {
       label: id3?.publisher || "",
       releaseType: id3?.musicBrainzReleaseType || "",
       releaseDate: (id3 && id3.getTextAsString(Id3v2FrameIdentifiers.TDOR)) || "",
+      ...readMbIds(tag, format),
     };
   }
 
@@ -273,6 +359,7 @@ export function readFields(tag: Tag, format: AudioFormat): Required<TagFields> {
     label: apple.getFirstItunesString(ITUNES_MEAN, "LABEL") || "",
     releaseType: apple.musicBrainzReleaseType || "",
     releaseDate: apple.getFirstItunesString(ITUNES_MEAN, "ORIGINALDATE") || "",
+    ...readMbIds(tag, format),
   };
 }
 
@@ -286,6 +373,7 @@ export function writeFields(tag: Tag, changes: TagFields, format: AudioFormat): 
   if (changes.trackNo !== undefined) tag.track = changes.trackNo;
   if (changes.discNo !== undefined) tag.disc = changes.discNo;
   if (changes.genre !== undefined) tag.genres = changes.genre;
+  writeMbIds(tag, changes, format);
 
   if (format === "flac") {
     const xiph = xiphComment(tag);
