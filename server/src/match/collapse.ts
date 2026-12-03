@@ -1,5 +1,6 @@
 import type { Database } from "../sqlite.js";
 import { computeFingerprint } from "./fingerprint.js";
+import { recordingByHand } from "./byHand.js";
 
 type FileRow = {
   id: number;
@@ -85,6 +86,35 @@ function applyOverrideIfPresent(db: Database, file: FileRow): boolean {
   } else {
     setMatch(db, file.id, ensureStandaloneNode(db, file), "manual", 1.0);
   }
+  return true;
+}
+
+// Issue #594: a MusicBrainz match the owner made by hand comes next, ahead
+// of every tier below, so a rescan puts the file back on the recording they
+// chose whatever its tags say: a file Legato couldn't write the IDs into, a
+// write since reverted, or an older ID another tagger left. The file joins
+// the node that already has the recording, or its own node takes it. A node
+// already holding a different recording keeps it for its other files, and
+// this one moves to a node of its own.
+function applyMatchByHand(db: Database, file: FileRow): boolean {
+  const mbid = recordingByHand(db, file.id);
+  if (!mbid) return false;
+
+  const own = db.prepare("SELECT mbid FROM nodes WHERE id = ?").get(file.recording_node_id) as { mbid: string | null } | undefined;
+  if (own?.mbid !== mbid) {
+    const canonical = db
+      .prepare("SELECT id FROM nodes WHERE type = 'recording' AND mbid = ? AND id != ?")
+      .get(mbid, file.recording_node_id) as { id: number } | undefined;
+    if (canonical) {
+      setMatch(db, file.id, canonical.id, "mbid", 1.0);
+      return true;
+    }
+    const nodeId = own?.mbid == null ? file.recording_node_id : ensureStandaloneNode(db, file);
+    db.prepare("UPDATE nodes SET mbid = ?, updated_at = datetime('now') WHERE id = ?").run(mbid, nodeId);
+    setMatch(db, file.id, nodeId, "mbid", 1.0);
+    return true;
+  }
+  setMatch(db, file.id, file.recording_node_id, "mbid", 1.0);
   return true;
 }
 
@@ -210,6 +240,7 @@ export async function collapseFile(db: Database, fileId: number): Promise<void> 
   if (!file) return;
 
   if (applyOverrideIfPresent(db, file)) return;
+  if (applyMatchByHand(db, file)) return;
   if (tryMbidMatch(db, file)) return;
   if (await tryAcoustidMatch(db, file)) return;
   tryFuzzyMatch(db, file);

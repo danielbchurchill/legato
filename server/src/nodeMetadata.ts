@@ -1,4 +1,5 @@
 import type { Database } from "./sqlite.js";
+import { matchedByHand, releaseByHand } from "./match/byHand.js";
 
 /* The details panel's Metadata tab (src/panels/NodeDetails.tsx): release
  * date, release type, label and MBID, each with where it came from.
@@ -13,7 +14,8 @@ import type { Database } from "./sqlite.js";
  * even with its MusicBrainz release and label already stored.
  */
 
-export type MetadataSource = "tags" | "musicbrainz";
+/** "hand" is a MusicBrainz match the owner made by hand (#594). */
+export type MetadataSource = "tags" | "musicbrainz" | "hand";
 export type MetadataValue = { value: string; source: MetadataSource };
 export type NodeMetadata = {
   releaseDate: MetadataValue | null;
@@ -75,6 +77,23 @@ function musicbrainz(db: Database, nodeId: number | null, field: string): string
   return row?.value ?? null;
 }
 
+// Which ID the MusicBrainz row shows, and where it came from: a match made
+// by hand first, since it's the owner's word, then what an automatic match
+// found.
+function mbidOf(db: Database, nodeId: number, type: string, mbid: string | null): MetadataValue | null {
+  if (type === "release") {
+    const hand = releaseByHand(db, nodeId);
+    if (hand) return { value: hand.mbid, source: "hand" };
+    const matched = musicbrainz(db, nodeId, "release_mbid");
+    return matched ? { value: matched, source: "musicbrainz" } : null;
+  }
+  if (type === "recording" && mbid) return { value: mbid, source: matchedByHand(db, nodeId) ? "hand" : "musicbrainz" };
+  // nodes.mbid is set by matching (a track's recording MBID), not read
+  // from a tag, so it counts as MusicBrainz's either way.
+  const own = mbid ?? (type === "artist" ? musicbrainz(db, nodeId, "artist_mbid") : null);
+  return own ? { value: own, source: "musicbrainz" } : null;
+}
+
 function pick(tag: string | null | undefined, fallback: string | null): MetadataValue | null {
   if (tag != null && tag.trim() !== "") return { value: tag, source: "tags" };
   if (fallback != null) return { value: fallback, source: "musicbrainz" };
@@ -88,20 +107,12 @@ export function nodeMetadata(db: Database, nodeId: number): NodeMetadata | null 
 
   const file = representativeFile(db, nodeId, node.type);
   const release = node.type === "release" ? nodeId : node.type === "recording" ? releaseOf(db, nodeId) : null;
-  const ownMbid =
-    node.type === "release"
-      ? musicbrainz(db, nodeId, "release_mbid")
-      : node.type === "artist"
-        ? musicbrainz(db, nodeId, "artist_mbid")
-        : null;
 
   return {
     releaseDate: pick(file?.release_date, musicbrainz(db, release, "first_release_date")),
     // MusicBrainz's lookups don't store a release type, so this is tags only.
     releaseType: pick(file?.release_type, null),
     label: pick(file?.label, musicbrainz(db, release, "label_name")),
-    // nodes.mbid is set by matching (a track's recording MBID), not read
-    // from a tag, so it counts as MusicBrainz's either way.
-    mbid: pick(null, node.mbid ?? ownMbid),
+    mbid: mbidOf(db, nodeId, node.type, node.mbid),
   };
 }
