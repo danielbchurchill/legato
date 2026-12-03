@@ -208,18 +208,6 @@ describe("credit node seeding (#24)", () => {
     expect(producerPos.seed_y).toBeCloseTo((p1.seed_y + p2.seed_y) / 2);
   });
 
-  it("does not position a credit node with no produced_by or engineered_by edge", () => {
-    const db = openDb(":memory:");
-    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
-    const mixer = makeNode(db, "credit", "Someone Who Only Mixed");
-    const { recording } = buildLibrary(db);
-    insertEdge(db, recording, mixer, "mixed_by");
-
-    recomputeTracksLayout(db);
-
-    expect(pos(db, mixer)).toBeUndefined();
-  });
-
   it("drops a credit node's position once its last produced_by/engineered_by edge is gone", () => {
     const db = openDb(":memory:");
     db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
@@ -249,6 +237,113 @@ describe("credit node seeding (#24)", () => {
     db.prepare("INSERT INTO artists (node_id, track_count, album_count) VALUES (?, 1, 0)").run(other);
     insertEdge(db, produced, other, "performed_by");
     insertEdge(db, produced, artist, "produced_by");
+
+    recomputeTracksLayout(db);
+
+    expect(pos(db, artist)).toEqual(pos(db, recording));
+  });
+});
+
+// Issue #592: the map options choose which people the map draws by role, so
+// everyone credited with a role has a place on it, not just producers and
+// engineers.
+describe("seeding people by every role (#592)", () => {
+  function track(db: Database, title: string, artist: number): number {
+    const r = makeNode(db, "recording", title);
+    db.prepare("INSERT INTO recordings (node_id) VALUES (?)").run(r);
+    db.prepare(
+      "INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size) VALUES (?, (SELECT id FROM library_roots LIMIT 1), ?, datetime('now'), 0)",
+    ).run(r, `/fake/${r}.flac`);
+    insertEdge(db, r, artist, "performed_by");
+    return r;
+  }
+
+  it("places someone credited only as a mixer, mastering engineer, player, arranger, conductor, remixer or DJ mixer", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const { recording } = buildLibrary(db);
+    const roles = ["mixed_by", "mastered_by", "performed_credit", "arranged_by", "conducted_by", "remixed_by", "dj_mixed_by"];
+    const people = roles.map((role) => {
+      const person = makeNode(db, "credit", `Only ${role}`);
+      insertEdge(db, recording, person, role);
+      return person;
+    });
+
+    recomputeTracksLayout(db);
+
+    // Each at the middle of the one track that credits them: the track itself.
+    for (const person of people) expect(pos(db, person)).toEqual(pos(db, recording));
+  });
+
+  it("seeds a person at the middle of the tracks of every role they hold", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const artist = makeNode(db, "artist", "Harbour Lights");
+    const person = makeNode(db, "credit", "Mara Quinn");
+    const [produced, mixed, played] = ["One", "Two", "Three"].map((title) => track(db, title, artist)) as [number, number, number];
+    insertEdge(db, produced, person, "produced_by");
+    insertEdge(db, mixed, person, "mixed_by");
+    insertEdge(db, played, person, "performed_credit");
+
+    recomputeTracksLayout(db);
+
+    const tracks = [produced, mixed, played].map((r) => pos(db, r)!);
+    expect(pos(db, person)!.seed_x).toBeCloseTo(tracks.reduce((sum, p) => sum + p.seed_x, 0) / 3);
+    expect(pos(db, person)!.seed_y).toBeCloseTo(tracks.reduce((sum, p) => sum + p.seed_y, 0) / 3);
+  });
+
+  // #274: a scan moves nothing the map has already placed.
+  it("places a new mixer without moving anything an existing map placed", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const { artist, recording } = buildLibrary(db);
+    const second = track(db, "Something", artist);
+    const producer = makeNode(db, "credit", "George Martin");
+    insertEdge(db, recording, producer, "produced_by");
+    recomputeEntities(db);
+    recomputeTracksLayout(db);
+    // The map settled once and saved where everything came to rest.
+    db.prepare("UPDATE positions SET settled_x = seed_x + 3, settled_y = seed_y - 2 WHERE granularity = 'tracks'").run();
+    const placed = () =>
+      db.prepare("SELECT node_id, seed_x, seed_y, seed_version, user_x, user_y, settled_x, settled_y FROM positions ORDER BY node_id").all() as {
+        node_id: number;
+      }[];
+    const before = placed();
+
+    const mixer = makeNode(db, "credit", "Geoff Emerick");
+    insertEdge(db, second, mixer, "mixed_by");
+    recomputeEntities(db);
+    recomputeTracksLayout(db);
+
+    const after = placed();
+    expect(after.filter((row) => row.node_id !== mixer)).toEqual(before);
+    expect(pos(db, mixer)).toEqual(pos(db, second));
+  });
+
+  it("drops a person's place once their last role is gone", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const { recording } = buildLibrary(db);
+    const player = makeNode(db, "credit", "Billy Preston");
+    insertEdge(db, recording, player, "performed_credit");
+    recomputeTracksLayout(db);
+    expect(pos(db, player)).toBeDefined();
+
+    db.prepare("DELETE FROM edges WHERE to_node = ?").run(player);
+    recomputeTracksLayout(db);
+
+    expect(pos(db, player)).toBeUndefined();
+  });
+
+  // #273: someone who is also an artist of yours is the artist node.
+  it("keeps an artist who also mixed a record at the artist's own seed", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const { artist, recording } = buildLibrary(db);
+    const other = makeNode(db, "artist", "Billy Preston");
+    db.prepare("INSERT INTO artists (node_id, track_count, album_count) VALUES (?, 1, 0)").run(other);
+    const mixed = track(db, "That's the Way God Planned It", other);
+    insertEdge(db, mixed, artist, "mixed_by");
 
     recomputeTracksLayout(db);
 
