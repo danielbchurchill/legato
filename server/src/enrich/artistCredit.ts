@@ -1,12 +1,22 @@
 import type { Database } from "../sqlite.js";
 import { deriveRecordingEdges } from "../match/edges.js";
 import { hasArtistCredit, recordArtistCredit } from "../match/evidence.js";
+import { musicBrainzNameKey, recordMusicBrainzArtist } from "../match/musicBrainzArtists.js";
 import { recomputeOffThread } from "../recompute.js";
-import { titleFeaturedArtists } from "../scan/artist-credit.js";
 import { parseTags } from "../scan/tags.js";
 import { broadcast } from "../ws.js";
-import { fetchRecordingArtistCredit, type MbArtistCredit } from "./mbClient.js";
+import {
+  ARTIST_CREDIT_JOB,
+  deferArtistCreditLookup,
+  hasJoinedLine,
+  musicBrainzQuestionsFor,
+  parseCreditLines,
+  recordingLookupSettled,
+} from "./artistCreditQueue.js";
+import { fetchRecordingArtistCredit, searchArtistByAnyName, type MbArtistCredit, type MbArtistNames } from "./mbClient.js";
 import { isEnrichmentEnabled } from "./queue.js";
+
+export { enqueueArtistCreditLookups } from "./artistCreditQueue.js";
 
 // Issue #273: a credit line joined by "," or "&" splits only on evidence
 // (match/evidence.ts), and a library scanned before this kept none of it.
@@ -22,83 +32,18 @@ import { isEnrichmentEnabled } from "./queue.js";
 // none. A recording is queued while either half is outstanding and no job
 // of this type is already waiting for it, so nothing is asked twice, and a
 // recording matched later (by fingerprint, or from the maintenance view)
-// is picked up at the next start.
-
-const JOB_TYPE = "artist_credit_lookup";
-
-// Ahead of the membership crawl, whose queue can run to six figures on a
-// large library (#269): these are a few hundred requests that fix names
-// the map is already showing wrong.
-const PRIORITY = 1;
-
-const JOINED_LINE = /[,&]/;
-
-type CreditLines = {
-  title?: string | null;
-  artist?: string | null;
-  producer?: string[] | null;
-  engineer?: string[] | null;
-  artists?: unknown;
-};
-
-function parseTagsRaw(tagsRaw: string | null): CreditLines | null {
-  if (!tagsRaw) return null;
-  try {
-    return JSON.parse(tagsRaw) as CreditLines;
-  } catch {
-    return null;
-  }
-}
-
-// Issue #591: a title's feature clause ("feat. X & Y") is a line its
-// guests split from by the artist line's rules, so it gathers the same
-// evidence.
-function hasJoinedLine(tags: CreditLines): boolean {
-  return [tags.artist, ...(tags.producer ?? []), ...(tags.engineer ?? []), ...titleFeaturedArtists(tags.title)].some(
-    (line) => line && JOINED_LINE.test(line),
-  );
-}
-
-/** Queues a lookup for every recording with a joined line and evidence
- *  still to gather. Called on every start (index.ts); a library already
- *  caught up queues nothing. Returns how many it queued. */
-export function enqueueArtistCreditLookups(db: Database): number {
-  if (!isEnrichmentEnabled(db)) return 0;
-
-  const rows = db
-    .prepare(
-      `SELECT f.recording_node_id AS nodeId, f.tags_raw AS tagsRaw, n.mbid
-         FROM files f JOIN nodes n ON n.id = f.recording_node_id
-        WHERE f.missing_since IS NULL`,
-    )
-    .all() as { nodeId: number; tagsRaw: string | null; mbid: string | null }[];
-
-  const recordings = new Map<number, { joined: boolean; unread: boolean; mbid: string | null }>();
-  for (const row of rows) {
-    const tags = parseTagsRaw(row.tagsRaw);
-    if (!tags) continue;
-    const recording = recordings.get(row.nodeId) ?? { joined: false, unread: false, mbid: row.mbid };
-    recording.joined ||= hasJoinedLine(tags);
-    recording.unread ||= !("artists" in tags);
-    recordings.set(row.nodeId, recording);
-  }
-
-  const waiting = db.prepare(
-    "SELECT 1 FROM enrich_jobs WHERE node_id = ? AND job_type = ? AND status IN ('queued','running','error')",
-  );
-  const insert = db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status, priority) VALUES (?, ?, 'queued', ?)");
-  let queued = 0;
-  db.transaction(() => {
-    for (const [nodeId, { joined, unread, mbid }] of recordings) {
-      if (!joined) continue;
-      if (!unread && !(mbid && !hasArtistCredit(db, nodeId))) continue;
-      if (waiting.get(nodeId, JOB_TYPE)) continue;
-      insert.run(nodeId, JOB_TYPE, PRIORITY);
-      queued++;
-    }
-  })();
-  return queued;
-}
+// is picked up at the next start or recompute (artistCreditQueue.ts).
+//
+// Issue #607: a third half, for a line nothing else splits, most often a
+// known artist joined to a guest the library has nothing else by: "Willie
+// Nelson & Merle Haggard", on a track MusicBrainz can't match. It asks
+// MusicBrainz's artist search whether the whole line is an artist, and only
+// if it isn't, whether each name on it is (scan/artist-credit.ts's
+// musicBrainzQuestions). Every answer is kept by the name's folded text
+// (match/musicBrainzArtists.ts), so each name is asked about once per
+// library, and a rescan splits the line again without asking. It waits for
+// the recording's own lookup to settle first, since a credit for the
+// recording itself decides before a search by name.
 
 // The people this recording's tags credit, to tell whether a lookup moved
 // anything.
@@ -115,10 +60,40 @@ function personEdges(db: Database, recordingNodeId: number): string {
 
 // An artist that a split creates has no map position or artists-table row
 // until the next recompute. Running one per job would recompute a whole
-// library hundreds of times, so it runs once, when the last queued lookup
-// finishes having changed something. A restart in between loses this
-// flag, and the next scan's recompute does the same work.
+// library hundreds of times, so it runs once, when the last lookup due now
+// finishes having changed something (showSplitLines). A deferred job isn't
+// due, so it doesn't hold that back, and runs its own when it lands. A
+// restart in between loses this flag, and the next scan's recompute does
+// the same work.
 let changedSinceRecompute = false;
+
+// Issue #607: whether one of the artists a search found goes by `name`:
+// its name, an alias or its sort name, folded the way the answer is kept
+// (match/musicBrainzArtists.ts). Never the search's score.
+function artistNamed(name: string, artists: MbArtistNames[]): MbArtistNames | undefined {
+  const key = musicBrainzNameKey(name);
+  if (key === null) return undefined;
+  return artists.find((artist) => artist.names.some((candidate) => musicBrainzNameKey(candidate) === key));
+}
+
+// Each round answers what the last one raised: the whole lines, then the
+// names on the lines MusicBrainz doesn't have whole. A third would only
+// come from the library changing under the job.
+const MOST_QUESTION_ROUNDS = 3;
+
+/** Issue #607: asks MusicBrainz's artist search what this recording's lines
+ *  still need, and keeps each answer as it comes. A failed search throws,
+ *  so the worker retries the job; the answers kept before it stay, and a
+ *  line is never split on part of its answers (splitPart needs them all). */
+async function askMusicBrainz(db: Database, recordingNodeId: number): Promise<void> {
+  for (let round = 0; round < MOST_QUESTION_ROUNDS; round++) {
+    const questions = musicBrainzQuestionsFor(db, recordingNodeId);
+    if (questions.length === 0) return;
+    for (const name of questions) {
+      recordMusicBrainzArtist(db, name, artistNamed(name, await searchArtistByAnyName(name))?.mbid ?? null);
+    }
+  }
+}
 
 /** One recording's lookup. A file that can't be reached (an unmounted
  *  drive) throws, so the worker retries it with back-off. A file that can
@@ -131,7 +106,7 @@ export async function processArtistCreditLookup(db: Database, job: { id: number;
     .all(job.node_id) as { id: number; file_path: string; tags_raw: string | null }[];
 
   for (const file of files) {
-    const tags = parseTagsRaw(file.tags_raw);
+    const tags = parseCreditLines(file.tags_raw);
     if (!tags || "artists" in tags) continue;
     let artists: string[] | null = null;
     try {
@@ -150,18 +125,28 @@ export async function processArtistCreditLookup(db: Database, job: { id: number;
     recordArtistCredit(db, job.node_id, await fetchRecordingArtistCredit(node.mbid));
   }
 
+  // Issue #607: names, once the recording's own lookup has settled and
+  // with lookups on. A job that has to wait steps aside (deferred), and the
+  // worker brings it forward when the recording's lookup settles.
+  let deferred = false;
+  if (isEnrichmentEnabled(db) && musicBrainzQuestionsFor(db, job.node_id).length > 0) {
+    if (recordingLookupSettled(db, job.node_id)) await askMusicBrainz(db, job.node_id);
+    else deferred = true;
+  }
+
   const before = personEdges(db, job.node_id);
   deriveRecordingEdges(db, job.node_id);
   if (personEdges(db, job.node_id) !== before) changedSinceRecompute = true;
 
-  db.prepare("UPDATE enrich_jobs SET status = 'done', updated_at = datetime('now') WHERE id = ?").run(job.id);
+  if (deferred) deferArtistCreditLookup(db, job.id);
+  else db.prepare("UPDATE enrich_jobs SET status = 'done', updated_at = datetime('now') WHERE id = ?").run(job.id);
 
-  const more = db.prepare("SELECT 1 FROM enrich_jobs WHERE job_type = ? AND status = 'queued'").get(JOB_TYPE);
+  const more = db
+    .prepare("SELECT 1 FROM enrich_jobs WHERE job_type = ? AND status = 'queued' AND next_attempt_at <= datetime('now')")
+    .get(ARTIST_CREDIT_JOB);
   if (!more && changedSinceRecompute) {
     changedSinceRecompute = false;
-    await recomputeOffThread(db);
-    // What the canvas already refetches on (src/canvas/useGraphData.ts).
-    broadcast("enrich:applied", { kind: "artist_credit" });
+    await showSplitLines(db);
   }
 }
 
@@ -182,7 +167,7 @@ export function applyMatchedArtistCredit(db: Database, mbid: string, credit: MbA
   const lines = db
     .prepare("SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL")
     .all(node.id) as { tags_raw: string | null }[];
-  if (!lines.some((file) => hasJoinedLine(parseTagsRaw(file.tags_raw) ?? {}))) return;
+  if (!lines.some((file) => hasJoinedLine(parseCreditLines(file.tags_raw) ?? {}))) return;
   const before = personEdges(db, node.id);
   deriveRecordingEdges(db, node.id);
   if (personEdges(db, node.id) !== before) void showSplitLines(db);
@@ -195,7 +180,8 @@ export function applyMatchedArtistCredit(db: Database, mbid: string, credit: MbA
 // reload, or never. A recompute places the new artist and rewrites those
 // tables, and ends in the library:changed the Library follows
 // (libraryRevision.ts). Then enrich:applied, which the map refetches on
-// (src/canvas/useGraphData.ts), as processArtistCreditLookup above sends.
+// (src/canvas/useGraphData.ts). processArtistCreditLookup above ends its
+// batch of lookups here too.
 //
 // One recompute for every split the same moment brings: an album match
 // splits each of its tracks in one loop, and they share the run this

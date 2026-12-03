@@ -166,6 +166,9 @@ if (!ownerExists(db)) {
 // file's ARTISTS tag read again and, for a matched recording, MusicBrainz's
 // artist credit, so it's queued for the enrichment worker
 // (enrich/artistCredit.ts). Both are no-ops on a library that's caught up.
+// Issue #607: so is a line nothing has split yet, whose names MusicBrainz's
+// artist search hasn't been asked about; the first start with #607 queues
+// every such line in the library, with no step from anyone.
 {
   const merged = mergeDuplicatePeople(db);
   if (merged > 0) app.log.info(`people: merged ${merged} credit node(s) into the artist of the same name`);
