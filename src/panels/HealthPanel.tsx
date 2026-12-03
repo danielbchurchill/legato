@@ -21,6 +21,7 @@ import {
   useGapCounts,
   useGapRevision,
   useStats,
+  useArtistLineDecisions,
   useTagWrites,
   useWorklist,
   type GapField,
@@ -85,6 +86,7 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
   const snapshot = useDbSnapshot()
   const { data: worklist } = useWorklist()
   const { data: tagWrites } = useTagWrites()
+  const { data: decisions } = useArtistLineDecisions()
   const gaps = useGapCounts('', useGapRevision(), { albums: true })
   const scan = useScanStatus()
   // A scan ends and the lookups it queued go on, for hours on a new
@@ -203,12 +205,16 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
       )}
 
       {/* #594: what's been written to the files, where each can be reverted.
-       * A write waiting for review is in "needs attention" instead. */}
-      {written > 0 && (
+       * A write waiting for review is in "needs attention" instead. #595:
+       * and the artist lines decided by hand, where each can be undone. */}
+      {(written > 0 || (decisions?.length ?? 0) > 0) && (
         <section className="mt-[20px]">
           <SectionLabel className="h-[24px]">your changes</SectionLabel>
           <ul className="-mx-[8px] mt-[4px]">
-            <HealthRow label="Tag writes" count={written} onClick={() => onOpen('tag-writes')} />
+            {written > 0 && <HealthRow label="Tag writes" count={written} onClick={() => onOpen('tag-writes')} />}
+            {decisions && decisions.length > 0 && (
+              <HealthRow label="Split and joined artists" count={decisions.length} onClick={() => onOpen('artist-lines')} />
+            )}
           </ul>
         </section>
       )}

@@ -18,6 +18,7 @@ import type { DetailsTab } from '../shell/panels'
 import type { usePlayback } from '../playback/usePlayback'
 import { AddToPlaylistButton, RowAddToPlaylist } from './AddToPlaylistButton'
 import { AlbumReleaseMatch } from './AlbumReleaseMatch'
+import { ArtistLineActions } from './ArtistLineActions'
 import { ChangeCover } from './CoverPicker'
 import { DetailRows, type DetailRow } from './DetailRows'
 import { holdAttributes, type HoldRef } from '../phone/trackHold'
@@ -1066,6 +1067,7 @@ export function MetadataTab({
       )}
       {edit.problem && <p className="mt-[8px] text-small text-[var(--color-warn)]">{edit.problem}</p>}
       {node.type === 'release' && <AlbumReleaseMatch albumId={node.id} sheet={sheet} onApplied={reload} />}
+      {node.type === 'artist' && <ArtistLineActions artistId={node.id} sheet={sheet} onOpenNode={onOpenNode} onChanged={reload} />}
       {node.files.length > 0 && (
         <Section
           label="files"

@@ -5,6 +5,7 @@ import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
 import { formatCount } from '../ui/format'
 import type { DbInspectorSnapshot } from './DatabaseInspector'
+import type { LineDecision } from './artistLineWords'
 
 /* Everything Library health shows, from the endpoints that already exist:
  * /stats for the library's size, /db-inspector for the last scan and match
@@ -215,6 +216,12 @@ export function useWorklist() {
 
 export function useTagWrites() {
   return useFetched<TagWrite[]>('/tag-writes', TAG_EVENTS)
+}
+
+/** Issue #595: the artist lines decided by hand, which deciding or undoing
+ * one changes (and says with hygiene:changed). */
+export function useArtistLineDecisions() {
+  return useFetched<LineDecision[]>('/hygiene/artist-lines', ['hygiene:changed', 'enrich:applied'])
 }
 
 /** The gaps list and its counts fetch again once a burst of library or tag

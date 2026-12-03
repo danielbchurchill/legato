@@ -11,10 +11,12 @@ import { useGraph } from '../canvas/graphContext'
 import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
 import { fileFactList, playsAfterMergeLine, type DuplicateFile, type DuplicatePair } from './duplicates'
+import { decisionLine } from './artistLineWords'
 import {
   formatDiffValue,
   formatWhen,
   parseDiff,
+  useArtistLineDecisions,
   useTagWrites,
   useWorklist,
   type GapView,
@@ -52,6 +54,7 @@ export function Worklist({ kind, gapView, onGapViewChange, onBack, onFocusNode }
         {kind === 'enrichment' && <EnrichmentToConfirm onFocusNode={onFocusNode} />}
         {kind === 'tag-writes' && <TagWrites />}
         {kind === 'gaps' && <MetadataGaps view={gapView} onViewChange={onGapViewChange} onFocusNode={onFocusNode} />}
+        {kind === 'artist-lines' && <ArtistLineDecisions />}
       </div>
     </TitledContext.Provider>
   )
@@ -593,6 +596,50 @@ function TagWrites() {
           )
         })}
         {data && data.length === 0 && <Quiet>No tag writes yet. Edits from a track's details land here for review.</Quiet>}
+      </div>
+    </>
+  )
+}
+
+/* ---- Split and joined artists (#595) ---------------------------------------- */
+
+/* Every artist line the owner decided by hand, split or kept whole, the
+ * newest first. Undoing one lets the library's own rules decide the line
+ * again. Neither the decision nor undoing it writes to the files. */
+function ArtistLineDecisions() {
+  const { data, reload } = useArtistLineDecisions()
+  const [undoing, setUndoing] = useState<number | null>(null)
+  const undo = async (id: number) => {
+    setUndoing(id)
+    try {
+      await fetch(`${API}/hygiene/artist-lines/${id}`, { method: 'DELETE' })
+    } finally {
+      setUndoing(null)
+      reload()
+    }
+  }
+  return (
+    <>
+      <Heading title="Split and joined artists" count={data ? data.length : null}>
+        Artist names joined by “,” or “&” that you split into several artists, or kept as one. Undo one and Legato decides it again. Nothing
+        in your files changes either way.
+      </Heading>
+      <div className="flex flex-col gap-[10px]">
+        {(data ?? []).map((decision) => (
+          <Card key={decision.id}>
+            <div className="flex items-start gap-[8px]">
+              <StatusDot status="accent" className="mt-[6px]" />
+              <span className="min-w-0 flex-1 text-[length:var(--text-body)] leading-[20px] [overflow-wrap:anywhere] text-[var(--color-ink)]">
+                {decisionLine(decision)}
+              </span>
+            </div>
+            <span className="text-small text-[var(--color-ink-2)]">decided {formatWhen(decision.decidedAt) ?? ''}</span>
+            <Button variant="secondary" className="self-start" disabled={undoing === decision.id} onClick={() => void undo(decision.id)}>
+              {undoing === decision.id ? 'Undoing…' : 'Undo'}
+            </Button>
+          </Card>
+        ))}
+        {data && data.length === 0 && <Quiet>Nothing decided by hand. A joined artist's details can split it, or keep it as one.</Quiet>}
       </div>
     </>
   )
