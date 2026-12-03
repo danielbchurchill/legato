@@ -200,4 +200,33 @@ describe("startCacheSweeps", () => {
     await sweeps.idle();
     expect(existsSync(orphan)).toBe(true);
   });
+
+  // Issue #593: the trash's 30 days ride on the same schedule.
+  it("empties the trash of what's 30 days old after the caches, says so, and never while a scan runs", async () => {
+    const order: string[] = [];
+    let scanning = true;
+    const expire = async () => {
+      order.push("trash");
+      return { items: 2, fileCount: 7, bytes: 7_000, waiting: 0 };
+    };
+    sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 20, retryMs: 20, busy: () => scanning, expire });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(order).toEqual([]);
+    scanning = false;
+    await until(() => order.length === 1);
+    await sweeps.idle();
+    expect(lines.at(-1)).toEqual({ level: "info", message: "trash: removed 2 items deleted 30 days ago or more (7 files, 7000 bytes)" });
+  });
+
+  it("asks once a day as well, for a server that runs for weeks without a scan", async () => {
+    let runs = 0;
+    const expire = async () => {
+      runs += 1;
+      return { items: 0, fileCount: 0, bytes: 0, waiting: 0 };
+    };
+    sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, dailyMs: 30, busy: () => false, expire });
+    await until(() => runs >= 2);
+    // Nothing went, so nothing is said.
+    expect(lines.filter((l) => l.message.startsWith("trash"))).toEqual([]);
+  });
 });
