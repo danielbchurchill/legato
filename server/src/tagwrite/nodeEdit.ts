@@ -223,12 +223,12 @@ export function planNodeEdit(db: Database, node: NodeRow, changes: NodeEditChang
   return { writes, skipped, rename: renamePlan(node, changes) };
 }
 
-// An album's title is its files' ALBUM tag without a disc suffix (#465's
-// stripDiscSuffix), and a file with no disc tag takes its disc number from
-// the suffix. So a new title keeps each file's own suffix: "Farewells &
-// Fantasies (disc 2)" retitled is "<new title> (disc 2)", and stays disc 2
-// of the same album.
-function withDiscSuffix(title: string, current: string | null | undefined): string {
+/** An album's title is its files' ALBUM tag without a disc suffix (#465's
+ *  stripDiscSuffix), and a file with no disc tag takes its disc number from
+ *  the suffix. So a new title keeps each file's own suffix: "Farewells &
+ *  Fantasies (disc 2)" retitled is "<new title> (disc 2)", and stays disc 2
+ *  of the same album. Add music's rename writes it too (import/retag.ts). */
+export function withDiscSuffix(title: string, current: string | null | undefined): string {
   const tag = (current ?? "").trim();
   const bare = stripDiscSuffix(tag).title;
   return bare !== tag && tag.startsWith(bare) ? title + tag.slice(bare.length) : title;
