@@ -5,9 +5,9 @@
 -- what a restore needs to put them back, and what Settings lists.
 --
 -- memories is JSON (trash/forget.ts's Memories): the play history,
--- favourites and playlist entries the delete took with the nodes, keyed by
--- the files' original paths, which a restore attaches to the nodes the
--- rescanned files land on.
+-- favourites and playlist entries the delete took with the nodes, and when
+-- each track and album was added, keyed by the files' original paths, which
+-- a restore gives back to the nodes the rescanned files land on.
 CREATE TABLE trash_items (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL CHECK (kind IN ('track', 'album')),

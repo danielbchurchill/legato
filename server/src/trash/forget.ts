@@ -12,16 +12,20 @@ import type { Database } from "../sqlite.js";
 // copied into the folder is scanned, and they come back as new nodes.
 //
 // What a person made of them can't be scanned back, so it's kept in the
-// trash row first, by the files' paths: the play history, the favourites
-// and the playlist entries. A restore attaches each to the node its file
+// trash row first, by the files' paths: the play history, the favourites,
+// the playlist entries, and when each track and album was added. A restore attaches each to the node its file
 // lands on. Everything else derived from the files (edges, lookups, covers,
 // waveforms, positions) is derived again by the scan. A connection drawn by
 // hand, a match made by hand and a tag write waiting for review are not
 // kept. Emptying the trash drops the memories with the files.
 
 export type Memories = {
-  /** Each file that went, and the track node it was. */
-  files: { path: string; recording: number }[];
+  /** Each file that went, the track node it was, and when that track was
+   *  added to the library, which a restore gives back so a restored album
+   *  doesn't lead "Recently added". */
+  files: { path: string; recording: number; addedAt?: string }[];
+  /** When each album that went was added, for the same reason. */
+  albums?: { id: number; addedAt: string }[];
   plays: {
     path: string | null;
     recording: number;
@@ -36,14 +40,21 @@ export type Memories = {
   playlistEntries: { playlistId: number; recording: number; position: number; addedAt: string }[];
 };
 
-export const NO_MEMORIES: Memories = { files: [], plays: [], favourites: [], playlistEntries: [] };
+export const NO_MEMORIES: Memories = { files: [], albums: [], plays: [], favourites: [], playlistEntries: [] };
 
 const json = (ids: number[]) => JSON.stringify(ids);
 
 export function gatherMemories(db: Database, fileIds: number[], recordings: number[], releases: number[]): Memories {
   const files = db
-    .prepare(`SELECT file_path AS path, recording_node_id AS recording FROM files WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id`)
+    .prepare(
+      `SELECT f.file_path AS path, f.recording_node_id AS recording, n.created_at AS addedAt
+         FROM files f JOIN nodes n ON n.id = f.recording_node_id
+        WHERE f.id IN (SELECT value FROM json_each(?)) ORDER BY f.id`,
+    )
     .all(json(fileIds)) as Memories["files"];
+  const albums = db
+    .prepare(`SELECT id, created_at AS addedAt FROM nodes WHERE id IN (SELECT value FROM json_each(?))`)
+    .all(json(releases)) as NonNullable<Memories["albums"]>;
   const plays = db
     .prepare(
       `SELECT f.file_path AS path, p.recording_node_id AS recording, p.started_at AS startedAt, p.ms_played AS msPlayed,
@@ -65,7 +76,7 @@ export function gatherMemories(db: Database, fileIds: number[], recordings: numb
          FROM playlist_tracks WHERE node_id IN (SELECT value FROM json_each(?)) ORDER BY id`,
     )
     .all(json(recordings)) as Memories["playlistEntries"];
-  return { files, plays, favourites, playlistEntries };
+  return { files, albums, plays, favourites, playlistEntries };
 }
 
 type Reference = { table: string; column: string; onDelete: string; notNull: boolean; primaryKey: boolean };

@@ -269,6 +269,17 @@ export async function restoreFromTrash(db: Database, itemId: number): Promise<Re
   }
 }
 
+/** The albums these tracks appear on, most of them first. */
+function albumsOf(db: Database, recordings: number[]): { id: number }[] {
+  return db
+    .prepare(
+      `SELECT e.to_node AS id FROM edges e JOIN nodes n ON n.id = e.to_node AND n.type = 'release'
+        WHERE e.type = 'appears_on' AND e.from_node IN (SELECT value FROM json_each(?))
+        GROUP BY e.to_node ORDER BY COUNT(*) DESC, e.to_node`,
+    )
+    .all(JSON.stringify(recordings)) as { id: number }[];
+}
+
 /** Attaches what the delete kept aside to the nodes the files came back as,
  *  and takes the item out of the trash. */
 function giveBack(db: Database, itemId: number, memories: Memories): Restored {
@@ -285,6 +296,17 @@ function giveBack(db: Database, itemId: number, memories: Memories): Restored {
   const playlists = new Set<number>();
 
   db.transaction(() => {
+    // When each was added, as it was: the scan just added them today.
+    const addedBack = db.prepare("UPDATE nodes SET created_at = ? WHERE id = ? AND created_at > ?");
+    for (const file of memories.files) {
+      const now = byPath.get(file.path);
+      if (now && file.addedAt) addedBack.run(file.addedAt, now.recording, file.addedAt);
+    }
+    const earliestAlbum = (memories.albums ?? []).map((a) => a.addedAt).sort()[0];
+    if (earliestAlbum) {
+      for (const { id } of albumsOf(db, [...byPath.values()].map((f) => f.recording))) addedBack.run(earliestAlbum, id, earliestAlbum);
+    }
+
     const insertPlay = db.prepare(
       `INSERT INTO plays (recording_node_id, file_id, started_at, ms_played, source, created_at, play_count)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -303,13 +325,7 @@ function giveBack(db: Database, itemId: number, memories: Memories): Restored {
         continue;
       }
       // The album: the one most of the restored tracks appear on now.
-      const album = db
-        .prepare(
-          `SELECT e.to_node AS id FROM edges e JOIN nodes n ON n.id = e.to_node AND n.type = 'release'
-            WHERE e.type = 'appears_on' AND e.from_node IN (SELECT value FROM json_each(?))
-            GROUP BY e.to_node ORDER BY COUNT(*) DESC, e.to_node LIMIT 1`,
-        )
-        .get(JSON.stringify([...byPath.values()].map((f) => f.recording))) as { id: number } | undefined;
+      const album = albumsOf(db, [...byPath.values()].map((f) => f.recording))[0];
       if (album) insertFavourite.run(album.id, favourite.createdAt);
     }
 

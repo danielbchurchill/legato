@@ -163,9 +163,10 @@ describe("deleting a track", () => {
 });
 
 describe("restoring", () => {
-  it("puts an album back where it was, scans it in, and gives back its plays, favourites and playlist entries", async () => {
+  it("puts an album back where it was, scans it in, and gives back its plays, favourites, playlist entries and date added", async () => {
     const first = nodeId("recording", "First One");
     const album = nodeId("release", "First");
+    db.prepare("UPDATE nodes SET created_at = '2025-01-02 03:04:05' WHERE id IN (?, ?)").run(first, album);
     const fileId = (db.prepare("SELECT id FROM files WHERE recording_node_id = ?").get(first) as { id: number }).id;
     db.prepare("INSERT INTO plays (recording_node_id, file_id, started_at, ms_played) VALUES (?, ?, '2026-11-01T10:00:00Z', 60000)").run(first, fileId);
     db.prepare("INSERT INTO favourites (node_id) VALUES (?), (?)").run(first, album);
@@ -190,6 +191,11 @@ describe("restoring", () => {
     const favourites = (db.prepare("SELECT n.type FROM favourites f JOIN nodes n ON n.id = f.node_id ORDER BY n.type").all() as { type: string }[]).map((r) => r.type);
     expect(favourites).toEqual(["recording", "release"]);
     expect(db.prepare("SELECT node_id AS n FROM playlist_tracks ORDER BY position, id").all()).toEqual([{ n: other }, { n: back }, { n: other }]);
+    // Added when it was first added, not today, so it doesn't lead "Recently added".
+    const added = (title: string, type: string) =>
+      (db.prepare("SELECT created_at AS at FROM nodes WHERE type = ? AND title = ?").get(type, title) as { at: string }).at;
+    expect(added("First One", "recording")).toBe("2025-01-02 03:04:05");
+    expect(added("First", "release")).toBe("2025-01-02 03:04:05");
     expect(listTrash(db).items).toEqual([]);
   });
 
