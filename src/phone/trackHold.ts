@@ -3,16 +3,42 @@ import { LONG_PRESS_MS, holdBroken } from './queueGestures'
 
 /* Press and hold on a track row, in the phone's track lists (#447): an
  * album's or a person's tracks, the library's tracks tab and search's
- * tracks. A row held still for as long as up next's takes to lift
+ * tracks; and on an album (#588): the library's albums, search's albums and
+ * an artist's albums. A row held still for as long as up next's takes to lift
  * (LONG_PRESS_MS, with the same slop, holdBroken) opens that row's menu; a
  * quick tap still plays it, and a finger that moves first is the list's
  * scroll or the sheet's drag, as before.
  *
- * Rows say they can be held with `data-hold-track` (the track's node id).
- * The listeners sit on the list, not on each row, so a virtualised list's
+ * Rows say they can be held with `data-hold-track` (the track's node id)
+ * or `data-hold-release` (an album's), written by holdAttributes. The
+ * listeners sit on the list, not on each row, so a virtualised list's
  * rows can come and go under a finger. Touch events, as up next's are:
  * once the menu is open, the rest of that touch mustn't scroll the list
  * or drag the sheet, and only a non-passive touchmove can stop that. */
+
+/** What a held row is: a track, with its album where the list knows it,
+ * or an album. The title is for the toast a queueing shows. */
+export type HoldTarget = { kind: 'track'; id: number; albumId: number | null; title: string } | { kind: 'album'; id: number; title: string }
+
+/** The data attributes that make a row holdable, and say what it is. */
+export function holdAttributes(target: HoldTarget): Record<string, string> {
+  if (target.kind === 'album') return { 'data-hold-release': String(target.id), 'data-hold-title': target.title }
+  return {
+    'data-hold-track': String(target.id),
+    ...(target.albumId != null ? { 'data-hold-album': String(target.albumId) } : {}),
+    'data-hold-title': target.title,
+  }
+}
+
+/** What a row holdAttributes wrote says it is. */
+export function heldTarget(row: HTMLElement): HoldTarget {
+  const title = row.dataset.holdTitle ?? ''
+  if (row.dataset.holdRelease != null) return { kind: 'album', id: Number(row.dataset.holdRelease), title }
+  const album = row.dataset.holdAlbum
+  return { kind: 'track', id: Number(row.dataset.holdTrack), albumId: album ? Number(album) : null, title }
+}
+
+const HOLDABLE = '[data-hold-track], [data-hold-release]'
 
 type Hold = { id: number; row: HTMLElement; startX: number; startY: number; timer: number; fired: boolean }
 
@@ -31,7 +57,7 @@ export function attachTrackHold(list: HTMLElement, onHold: (row: HTMLElement) =>
   const onTouchStart = (e: TouchEvent) => {
     cancel()
     if (e.touches.length !== 1) return
-    const row = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-hold-track]') : null
+    const row = e.target instanceof Element ? e.target.closest<HTMLElement>(HOLDABLE) : null
     if (!row || !list.contains(row)) return
     const touch = e.touches[0]
     const started: Hold = { id: touch.identifier, row, startX: touch.clientX, startY: touch.clientY, timer: 0, fired: false }
@@ -91,8 +117,11 @@ export function attachTrackHold(list: HTMLElement, onHold: (row: HTMLElement) =>
   }
 }
 
+/** The callback ref a holdable list takes. */
+export type HoldRef = (list: HTMLElement | null) => (() => void) | undefined
+
 /** A callback ref for a track list that opens a row's menu on a hold. */
-export function useTrackHold(onHold: (row: HTMLElement) => void): (list: HTMLElement | null) => (() => void) | undefined {
+export function useTrackHold(onHold: (row: HTMLElement) => void): HoldRef {
   const latest = useRef(onHold)
   latest.current = onHold
   return useCallback((list: HTMLElement | null) => {

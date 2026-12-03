@@ -31,7 +31,7 @@ import {
   type TrackSort,
 } from '../library/types'
 import type { usePlayback } from '../playback/usePlayback'
-import { holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
+import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
 
 /* The phone's library tab (#389, Legato Mobile v2 screen 2), in the sheet
  * at its large detent: chips for albums, artists, tracks and credits, a
@@ -142,7 +142,7 @@ export function PhoneLibrary({ onOpenNode, playback, noLibrary, onShowMap }: Pho
           </Chip>
         ))}
       </div>
-      {entity === 'albums' && <Albums onOpen={onOpenNode} />}
+      {entity === 'albums' && <Albums playback={playback} onOpen={onOpenNode} />}
       {entity === 'artists' && <Artists onOpen={onOpenNode} />}
       {entity === 'tracks' && <Tracks playback={playback} onOpenNode={onOpenNode} />}
       {entity === 'credits' && <Credits onOpen={onOpenNode} />}
@@ -237,14 +237,17 @@ function GridLoading({ round = false, label }: { round?: boolean; label: string 
 
 /* A cover, its title and its artist, as the frame draws a cell. Memoised,
  * with the grid's own onOpen, as the desktop's cells are: the virtualiser
- * re-renders the grid on every scroll event. */
+ * re-renders the grid on every scroll event. Held, it opens the album's
+ * menu (#588, TrackHoldMenu.tsx), and is washed, 4px out round it, while
+ * that's open. */
 const AlbumCell = memo(function AlbumCell({ album, onOpen }: { album: AlbumRow; onOpen: (id: number) => void }) {
   return (
     <button
       type="button"
       onClick={() => onOpen(album.id)}
       aria-label={`${album.title}${album.artistName ? `, ${album.artistName}` : ''}`}
-      className="flex w-full min-w-0 flex-col gap-[8px] text-left"
+      {...holdAlbumProps(album.id, album.title)}
+      className="-m-[4px] flex w-[calc(100%+8px)] min-w-0 flex-col gap-[8px] rounded-[12px] p-[4px] text-left transition-colors duration-[var(--motion-fast)] data-[held]:bg-[var(--color-wash-2)]"
     >
       <CoverArt nodeId={album.id} size="thumb" radius="none" className="aspect-square w-full rounded-[8px]" />
       <span className="flex min-w-0 flex-col">
@@ -255,8 +258,9 @@ const AlbumCell = memo(function AlbumCell({ album, onOpen }: { album: AlbumRow; 
   )
 })
 
-function Albums({ onOpen }: { onOpen: (id: number) => void }) {
+function Albums({ playback, onOpen }: { playback: Playback; onOpen: (id: number) => void }) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const { holdRef, menu } = useTrackHoldMenu({ playback, onOpenNode: onOpen })
   // The frame's order: newest first.
   const [sort, setSort] = useState<{ sort: AlbumSort; dir: SortDir }>({ sort: 'dateAdded', dir: 'desc' })
   const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<AlbumRow>('library/albums', '', sort.sort, sort.dir)
@@ -280,7 +284,7 @@ function Albums({ onOpen }: { onOpen: (id: number) => void }) {
         ) : total === 0 ? (
           <LibraryEmpty title="No albums yet" body="Tracks without an album tag are listed under tracks." />
         ) : (
-          <div style={GRID_GAPS}>
+          <div ref={holdRef} style={GRID_GAPS} className="[-webkit-touch-callout:none]">
             <CoverGrid
               scrollRef={scrollRef}
               rows={rows}
@@ -294,6 +298,7 @@ function Albums({ onOpen }: { onOpen: (id: number) => void }) {
           </div>
         )}
       </Scroller>
+      {menu}
     </>
   )
 }
@@ -467,7 +472,7 @@ const TrackRowView = memo(function TrackRowView({
       onClick={() => onPlay(track)}
       aria-label={`Play ${track.title}${track.artistName ? `, ${track.artistName}` : ''}`}
       aria-current={isPlaying ? 'true' : undefined}
-      {...holdRowProps(track.id, track.albumId)}
+      {...holdRowProps(track.id, track.albumId, track.title)}
       className="flex h-full w-full items-center gap-[12px] rounded-[var(--radius-control)] px-[4px] text-left transition-colors duration-[var(--motion-fast)] data-[held]:bg-[var(--color-wash-2)]"
     >
       <CoverArt nodeId={track.albumId ?? track.id} size="thumb" radius="none" className="size-[40px] rounded-[5px]" />

@@ -97,7 +97,8 @@ export function LibraryView({ onOpenNode, playback, settings, updateSettings, fi
   const scrollToTop = () => scrollRef.current?.scrollTo({ top: 0 })
   // Stable, so the grid's memoised cells don't re-render when playback
   // ticks this view over.
-  const { playAlbum, playNode } = playback
+  // queueTracks is stable already: each row's menu (#588) takes it as is.
+  const { playAlbum, playNode, queueTracks } = playback
   const onPlayAlbum = useCallback((id: number) => void playAlbum(id), [playAlbum])
   const onPlayTrack = useCallback((track: TrackRow) => void playNode(track.id, track.title), [playNode])
 
@@ -176,6 +177,7 @@ export function LibraryView({ onOpenNode, playback, settings, updateSettings, fi
                   dir={albumSort.dir}
                   onOpen={onOpenNode}
                   onPlay={onPlayAlbum}
+                  queueTracks={queueTracks}
                   onShowRecent={() => {
                     scrollToTop()
                     setAlbumSort({ sort: 'dateAdded', dir: 'desc' })
@@ -193,6 +195,7 @@ export function LibraryView({ onOpenNode, playback, settings, updateSettings, fi
                   playing={playback.status.playing}
                   onOpen={onOpenNode}
                   onPlay={onPlayTrack}
+                  queueTracks={queueTracks}
                 />
               )}
             </>

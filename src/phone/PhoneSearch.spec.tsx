@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
 import type { GraphEdge, GraphNode } from '../canvas/useGraphData'
 import type { usePlayback } from '../playback/usePlayback'
+import { ToastProvider } from '../ui/Toast'
 import { SearchField, SearchResultsList } from './PhoneSearch'
 import { usePhoneSearch, type PhoneSearchState } from './searchState'
 
@@ -119,6 +120,7 @@ function fakePlayback(): Playback {
     playAlbum: vi.fn(async () => undefined),
     playPlaylist: vi.fn(async () => undefined),
     playTracks: vi.fn(async () => undefined),
+    queueTracks: vi.fn(async (tracks: readonly unknown[], where: 'next' | 'end') => ({ placed: where, count: tracks.length })),
   } as unknown as Playback
 }
 
@@ -286,5 +288,49 @@ describe('the phone search results', () => {
     const none = render(<Search query="zzz" playback={fakePlayback()} />)
     await answered()
     expect(none.textContent).toContain('No matches for “zzz”')
+  })
+})
+
+// #588: a held album in the results offers what a held track does.
+describe('holding a result on the phone', () => {
+  const touch = (target: Element, type: string) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    const touches = type === 'touchend' ? [] : [{ identifier: 0, clientX: 10, clientY: 10, target }]
+    Object.defineProperty(event, 'touches', { value: touches })
+    target.dispatchEvent(event)
+  }
+  const hold = (target: Element) => {
+    touch(target, 'touchstart')
+    act(() => vi.advanceTimersByTime(400))
+  }
+  const items = () => [...(document.querySelector('[role="menu"]')?.querySelectorAll('[role="menuitem"]') ?? [])].map((b) => b.textContent)
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it("opens an album's menu, and a track's with go to album", async () => {
+    const container = render(
+      <ToastProvider>
+        <Search query="dyl" playback={fakePlayback()} />
+      </ToastProvider>,
+    )
+    await answered()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    hold(button(container, 'Dylan Moss Live'))
+    expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Album')
+    expect(items()).toEqual(['play next', 'add to queue', 'add to playlist'])
+    touch(button(container, 'Dylan Moss Live'), 'touchend')
+    hold(button(container, "Dylan's Dream"))
+    expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Track')
+    expect(items()).toEqual(['play next', 'add to queue', 'add to playlist', 'go to album'])
   })
 })

@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '../ui/Button'
 import { Chip } from '../ui/Chip'
 import { CoverArt } from '../ui/CoverArt'
 import { Icon } from '../ui/Icon'
+import { IconButton } from '../ui/IconButton'
 import { Kbd } from '../ui/Kbd'
+import { isMenuKey, useMenu, type MenuHandle } from '../ui/useMenu'
+import { useToast } from '../ui/toastContext'
 import { SectionLabel } from '../ui/SectionLabel'
 import { formatDuration, plural } from '../ui/format'
 import { ALT_KEY_LABEL, MOD_KEY_LABEL } from '../shell/keys'
@@ -11,9 +14,11 @@ import { useShellLayout } from '../shell/layout'
 import { useGraph } from '../canvas/graphContext'
 import type { usePlayback } from '../playback/usePlayback'
 import { AddToPlaylistButton } from '../panels/AddToPlaylistButton'
+import { MusicMenu } from '../panels/MusicMenu'
+import { queueAndSay } from '../panels/musicActions'
 import {
-  enqueueItem,
   groupResults,
+  musicTarget,
   playItem,
   useReleaseYears,
   useSearchRelations,
@@ -34,7 +39,11 @@ import {
  * way.
  *
  * Keys: ↑↓ move through every row in display order, ↵ opens, ⇧↵ plays,
- * ⌘↵ adds to the queue, ⌥↵ opens a track's playlist picker, esc closes. */
+ * ⌘↵ adds to the queue, ⌥↵ opens a track's playlist picker, esc closes.
+ * A track's or an album's menu (#588: play next, add to queue, add to
+ * playlist) opens from a right-click on its row, from "more" on the
+ * cursor's row, or with Shift+F10 or the Menu key in the field, for the
+ * cursor's row; the field takes the focus back when it closes. */
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'all' },
@@ -62,6 +71,10 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
   const [pickingFor, setPickingFor] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const toast = useToast()
+  // One menu for the list, for whichever row asked for it (#588).
+  const menu = useMenu()
+  const [menuFor, setMenuFor] = useState<Item | null>(null)
   const { hits, pending, items, playlists } = useSearchResults(query)
   const relations = useSearchRelations()
 
@@ -132,6 +145,12 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
     onClose()
   }
 
+  const openMenu = (item: Item, anchor: HTMLElement | { x: number; y: number }, focus: 'first' | 'menu') => {
+    setMenuFor(item)
+    menu.openAt(anchor, { focus, returnTo: inputRef.current })
+  }
+  const menuTarget = menuFor && menu.open ? musicTarget(menuFor) : null
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault()
@@ -143,10 +162,16 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setCursor((c) => Math.max(0, c - 1))
+    } else if (isMenuKey(e) && selected && musicTarget(selected)) {
+      e.preventDefault()
+      const row = document.getElementById(`search-${selected.key}`)
+      if (row) openMenu(selected, row, 'first')
     } else if (e.key === 'Enter' && selected) {
       e.preventDefault()
-      if (e.metaKey || e.ctrlKey) void enqueueItem(selected, playback)
-      else if (e.altKey) {
+      if (e.metaKey || e.ctrlKey) {
+        const target = musicTarget(selected)
+        if (target) void queueAndSay(target, 'end', playback.queueTracks, toast)
+      } else if (e.altKey) {
         if (selected.kind === 'recording') setPickingFor(selected.key)
       } else if (e.shiftKey) play(selected)
       else open(selected)
@@ -215,6 +240,9 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
                   onHover={() => setCursor(0)}
                   picking={pickingFor === top.key}
                   onPickingChange={(next) => pickingChange(top, next)}
+                  menu={menu}
+                  menuOpen={menuTarget != null && menuFor === top}
+                  onMenu={(anchor, focus) => openMenu(top, anchor, focus)}
                 />
               ) : (
                 <div />
@@ -236,6 +264,9 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
                           onHover={() => setCursor(order.indexOf(item))}
                           picking={pickingFor === item.key}
                           onPickingChange={(next) => pickingChange(item, next)}
+                          menu={menu}
+                          menuOpen={menuTarget != null && menuFor === item}
+                          onMenu={(anchor, focus) => openMenu(item, anchor, focus)}
                         />
                       ))}
                     </div>
@@ -264,8 +295,51 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
           <span className="mono ml-auto text-[var(--color-ink-3)]">{plural(trackTotal, 'track')}</span>
         </div>
       </div>
+      {menuTarget && <MusicMenu menu={menu} target={menuTarget} queueTracks={playback.queueTracks} />}
     </div>
   )
+}
+
+/* A result's "more" (#588), for a track or an album: on the cursor's row,
+ * and on whichever row's menu is open. The open one is the menu's own
+ * trigger, so a second click on it closes it. */
+function ResultMore({
+  menu,
+  open,
+  onMenu,
+  size,
+}: {
+  menu: MenuHandle
+  open: boolean
+  onMenu: (anchor: HTMLElement, focus: 'first') => void
+  size?: number
+}) {
+  return (
+    <IconButton
+      icon="more"
+      label="More"
+      size={size}
+      active={open}
+      ref={open ? menu.triggerProps.ref : undefined}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (open) menu.close()
+        else onMenu(e.currentTarget, 'first')
+      }}
+    />
+  )
+}
+
+/* A right-click on a track's or an album's row opens its menu at the
+ * pointer; anything else keeps the browser's own. */
+function contextMenuFor(item: Item, onMenu: (anchor: { x: number; y: number }, focus: 'menu') => void) {
+  if (musicTarget(item) == null) return undefined
+  return (e: MouseEvent) => {
+    e.preventDefault()
+    onMenu({ x: e.clientX, y: e.clientY }, 'menu')
+  }
 }
 
 function Hint({ keys, children }: { keys: string[]; children: ReactNode }) {
@@ -311,6 +385,9 @@ function TopResult({
   onHover,
   picking,
   onPickingChange,
+  menu,
+  menuOpen,
+  onMenu,
 }: {
   item: Item
   subtitle: string
@@ -321,6 +398,10 @@ function TopResult({
   /** A track's playlist picker is open (#447). */
   picking: boolean
   onPickingChange: (open: boolean) => void
+  menu: MenuHandle
+  /** Its menu is open (#588). */
+  menuOpen: boolean
+  onMenu: (anchor: HTMLElement | { x: number; y: number }, focus: 'first' | 'menu') => void
 }) {
   return (
     <div
@@ -328,6 +409,7 @@ function TopResult({
       role="option"
       aria-selected={selected}
       onPointerEnter={onHover}
+      onContextMenu={contextMenuFor(item, onMenu)}
       className={`flex flex-col gap-[10px] self-start rounded-[16px] p-[16px] transition-colors duration-[var(--motion-fast)] ${
         selected ? 'bg-[var(--color-wash-2)]' : 'bg-[var(--color-wash)]'
       }`}
@@ -350,6 +432,7 @@ function TopResult({
           open
         </Button>
         {item.kind === 'recording' && <AddToPlaylistButton nodeId={item.id} open={picking} onOpenChange={onPickingChange} />}
+        {musicTarget(item) && <ResultMore menu={menu} open={menuOpen} onMenu={onMenu} />}
       </div>
     </div>
   )
@@ -357,7 +440,8 @@ function TopResult({
 
 /* A result. A track's row, while it's under the cursor (the pointer or
  * the arrow keys) or its picker is open, has add to playlist at its end
- * (#447), beside the option rather than inside it. */
+ * (#447), beside the option rather than inside it, and a track's or an
+ * album's has "more" there too (#588). */
 function ResultRow({
   item,
   subtitle,
@@ -367,6 +451,9 @@ function ResultRow({
   onHover,
   picking,
   onPickingChange,
+  menu,
+  menuOpen,
+  onMenu,
 }: {
   item: Item
   subtitle: string
@@ -376,11 +463,16 @@ function ResultRow({
   onHover: () => void
   picking: boolean
   onPickingChange: (open: boolean) => void
+  menu: MenuHandle
+  menuOpen: boolean
+  onMenu: (anchor: HTMLElement | { x: number; y: number }, focus: 'first' | 'menu') => void
 }) {
   const track = item.kind === 'recording'
+  const menuable = musicTarget(item) != null
   return (
     <div
       onPointerMove={onHover}
+      onContextMenu={contextMenuFor(item, onMenu)}
       className={`-mx-[8px] flex items-center rounded-[var(--radius-control)] transition-colors duration-[var(--motion-fast)] ${
         selected ? 'bg-[var(--color-wash-2)]' : ''
       }`}
@@ -411,9 +503,10 @@ function ResultRow({
           <span />
         )}
       </button>
-      {track && (selected || picking) && (
-        <span className="-ml-[2px] pr-[8px]">
-          <AddToPlaylistButton nodeId={item.id} size={26} open={picking} onOpenChange={onPickingChange} />
+      {menuable && (selected || picking || menuOpen) && (
+        <span className="-ml-[2px] flex pr-[8px]">
+          {track && <AddToPlaylistButton nodeId={item.id} size={26} open={picking} onOpenChange={onPickingChange} />}
+          <ResultMore menu={menu} open={menuOpen} onMenu={onMenu} size={26} />
         </span>
       )}
     </div>

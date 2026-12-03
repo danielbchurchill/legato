@@ -1,9 +1,11 @@
-import { useEffect, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button } from '../ui/Button'
 import { Chip } from '../ui/Chip'
 import { CoverArt } from '../ui/CoverArt'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
+import { MoreButton } from '../ui/Menu'
+import { useMenu } from '../ui/useMenu'
 import { SectionLabel } from '../ui/SectionLabel'
 import { Skeleton } from '../ui/Skeleton'
 import { StatusDot } from '../ui/StatusDot'
@@ -16,7 +18,10 @@ import type { usePlayback } from '../playback/usePlayback'
 import { AddToPlaylistButton, RowAddToPlaylist } from './AddToPlaylistButton'
 import { ChangeCover } from './CoverPicker'
 import { DetailRows } from './DetailRows'
+import { holdAttributes, type HoldRef } from '../phone/trackHold'
 import { formatBitrate, formatFormat } from './format'
+import { MusicMenu } from './MusicMenu'
+import type { QueueTracks } from './musicActions'
 import { NodeByline } from './NodeByline'
 import { useFavourite } from './useFavourite'
 import { API, type NodeDetail } from './useNodeDetail'
@@ -134,6 +139,7 @@ export function NodeDetails({ nodeId, tab, onTabChange, playback, onFocusNode }:
           <FavouriteButton node={node} />
           {node.type === 'recording' && <AddToPlaylistButton nodeId={node.id} />}
           {node.type === 'release' && <AddToPlaylistButton albumId={node.id} />}
+          {node.type === 'release' && <AlbumMore albumId={node.id} title={node.title} queueTracks={playback.queueTracks} />}
           {(node.type === 'recording' || node.type === 'release' || node.type === 'artist') && (
             <IconButton icon="pencil" label="Edit tags" active={tab === 'metadata'} onClick={() => onTabChange('metadata')} />
           )}
@@ -167,6 +173,18 @@ export function NodeDetails({ nodeId, tab, onTabChange, playback, onFocusNode }:
   )
 }
 
+/* An album's own "more" (#588): its menu, as the library's albums grid
+ * offers it, beside the + it shares with that menu. */
+function AlbumMore({ albumId, title, queueTracks }: { albumId: number; title: string; queueTracks: QueueTracks }) {
+  const menu = useMenu()
+  return (
+    <>
+      <MoreButton menu={menu} size={32} label="More for this album" />
+      <MusicMenu menu={menu} target={{ kind: 'album', id: albumId, title }} queueTracks={queueTracks} />
+    </>
+  )
+}
+
 export function FavouriteButton({ node, sheet = false }: { node: NodeDetail; sheet?: boolean }) {
   const [isFavourite, toggle] = useFavourite(node.id, node.is_favourite)
   return (
@@ -191,38 +209,52 @@ const SHEET_TRACK_TITLE = 'text-[15px] leading-[20px]'
 
 /* A track in an album's (or a person's) list: its play button (the
  * number and the title), then its end, the duration. On the desktop, hover
- * or focus swaps the duration for add to playlist (#447), so the end sits
- * beside the button rather than inside it. In the phone's sheet the
- * duration stays, and a hold on the row opens its menu instead
- * (phone/TrackHoldMenu.tsx), which reads the row's data-hold-* attributes. */
+ * or focus swaps the duration for add to playlist and "more" (#447, #588),
+ * so the end sits beside the button rather than inside it; more, a
+ * right-click on the row or Shift+F10 on its play button opens the track's
+ * menu (musicActions.tsx). In the phone's sheet the duration stays, and a hold
+ * on the row opens its menu instead (phone/TrackHoldMenu.tsx), which reads
+ * the row's data-hold-* attributes. */
 function TrackListRow({
   track,
   sheet,
   height,
   albumId,
+  queueTracks,
   children,
 }: {
-  track: Pick<TracklistEntry, 'id' | 'canonical_duration_ms'>
+  track: Pick<TracklistEntry, 'id' | 'title' | 'canonical_duration_ms'>
   sheet: boolean
   /** The desktop row's height: the overview's 34px, the tracks tab's 42. */
   height: string
   /** The album a phone row's go to album opens, where the list knows it. */
   albumId: number | null
+  queueTracks: QueueTracks
   /** The row's play button. */
   children: ReactNode
 }) {
+  const menu = useMenu()
   const duration = (
     <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{formatDuration(track.canonical_duration_ms)}</span>
   )
   return (
     <li
-      {...(sheet ? { 'data-hold-track': track.id, 'data-hold-album': albumId ?? undefined } : {})}
+      {...(sheet ? holdAttributes({ kind: 'track', id: track.id, albumId, title: track.title }) : menu.rowProps)}
       className={`group grid grid-cols-[minmax(0,1fr)_auto] items-center rounded-[var(--radius-control)] transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)] data-[held]:bg-[var(--color-wash-2)] ${
         sheet ? 'h-[44px] gap-[12px] pr-[4px]' : `${height} gap-[10px] pr-[6px]`
       }`}
     >
       {children}
-      {sheet ? duration : <RowAddToPlaylist nodeId={track.id}>{duration}</RowAddToPlaylist>}
+      {sheet ? (
+        duration
+      ) : (
+        <>
+          <RowAddToPlaylist nodeId={track.id} menu={menu}>
+            {duration}
+          </RowAddToPlaylist>
+          <MusicMenu menu={menu} target={{ kind: 'track', id: track.id, title: track.title }} queueTracks={queueTracks} />
+        </>
+      )}
     </li>
   )
 }
@@ -278,8 +310,9 @@ export function Overview({
   playback: Playback
   onFocusNode: (id: number) => void
   sheet?: boolean
-  /** The phone's: a hold on a track opens its menu (phone/TrackHoldMenu.tsx). */
-  holdRef?: Ref<HTMLOListElement>
+  /** The phone's: a hold on a track or an album opens its menu
+   * (phone/TrackHoldMenu.tsx). */
+  holdRef?: HoldRef
 }) {
   // The phone's sheet lists a producer's or engineer's tracks, as it does a
   // record's (nodeDetailsData.ts).
@@ -343,7 +376,14 @@ export function Overview({
         >
           <ol ref={holdRef} className={`mt-[4px] flex flex-col ${sheet ? '-mx-[4px] [-webkit-touch-callout:none]' : '-mx-[6px]'}`}>
             {tracklist.slice(0, OVERVIEW_TRACKS).map((track, i) => (
-              <TrackListRow key={track.id} track={track} sheet={sheet} height="h-[34px]" albumId={node.type === 'release' ? node.id : null}>
+              <TrackListRow
+                key={track.id}
+                track={track}
+                sheet={sheet}
+                height="h-[34px]"
+                albumId={node.type === 'release' ? node.id : null}
+                queueTracks={playback.queueTracks}
+              >
                 <button
                   type="button"
                   onClick={() =>
@@ -373,7 +413,7 @@ export function Overview({
           label="albums"
           action={node.releases.length > OVERVIEW_TRACKS ? <Button onClick={onShowTracks}>all {node.releases.length}</Button> : undefined}
         >
-          <ReleaseRows releases={node.releases.slice(0, OVERVIEW_TRACKS)} onFocusNode={onFocusNode} sheet={sheet} />
+          <ReleaseRows releases={node.releases.slice(0, OVERVIEW_TRACKS)} onFocusNode={onFocusNode} sheet={sheet} holdRef={holdRef} />
         </Section>
       )}
 
@@ -416,24 +456,31 @@ export function Overview({
 }
 
 /* In the sheet, a record is the handoff's album row: 60px, a 48px cover,
- * the title at 15/500 over 13px. */
+ * the title at 15/500 over 13px. There a hold opens the album's menu
+ * (#588, phone/TrackHoldMenu.tsx). */
 function ReleaseRows({
   releases,
   onFocusNode,
   sheet = false,
+  holdRef,
 }: {
   releases: NodeDetail['releases']
   onFocusNode: (id: number) => void
   sheet?: boolean
+  holdRef?: HoldRef
 }) {
   return (
-    <ul className={`mt-[4px] flex flex-col ${sheet ? '-mx-[4px]' : '-mx-[6px]'}`}>
+    <ul
+      ref={sheet ? holdRef : undefined}
+      className={`mt-[4px] flex flex-col ${sheet ? '-mx-[4px] [-webkit-touch-callout:none]' : '-mx-[6px]'}`}
+    >
       {releases.map((release) => (
         <li key={release.id}>
           <button
             type="button"
             onClick={() => onFocusNode(release.id)}
-            className={`grid w-full items-center rounded-[var(--radius-control)] text-left transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)] ${
+            {...(sheet ? holdAttributes({ kind: 'album', id: release.id, title: release.title }) : {})}
+            className={`grid w-full items-center rounded-[var(--radius-control)] text-left transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)] data-[held]:bg-[var(--color-wash-2)] ${
               sheet
                 ? 'h-[60px] grid-cols-[48px_minmax(0,1fr)_auto] gap-[12px] px-[4px]'
                 : 'h-[48px] grid-cols-[36px_minmax(0,1fr)_auto] gap-[10px] px-[6px]'
@@ -473,13 +520,14 @@ export function TracksTab({
   playback: Playback
   onFocusNode: (id: number) => void
   sheet?: boolean
-  /** The phone's: a hold on a track opens its menu (phone/TrackHoldMenu.tsx). */
-  holdRef?: Ref<HTMLOListElement>
+  /** The phone's: a hold on a track or an album opens its menu
+   * (phone/TrackHoldMenu.tsx). */
+  holdRef?: HoldRef
 }) {
   if (node.type === 'artist')
     return (
       <div className="mt-[8px]">
-        <ReleaseRows releases={node.releases} onFocusNode={onFocusNode} sheet={sheet} />
+        <ReleaseRows releases={node.releases} onFocusNode={onFocusNode} sheet={sheet} holdRef={holdRef} />
       </div>
     )
   const tracks =
@@ -498,7 +546,14 @@ export function TracksTab({
     <>
       <ol ref={holdRef} className={`mt-[8px] flex flex-col ${sheet ? '-mx-[4px] [-webkit-touch-callout:none]' : '-mx-[6px]'}`}>
         {tracks.map((track, i) => (
-          <TrackListRow key={track.id} track={track} sheet={sheet} height="h-[42px]" albumId={node.type === 'release' ? node.id : null}>
+          <TrackListRow
+            key={track.id}
+            track={track}
+            sheet={sheet}
+            height="h-[42px]"
+            albumId={node.type === 'release' ? node.id : null}
+            queueTracks={playback.queueTracks}
+          >
             <button
               type="button"
               onClick={() => void playback.playTracks(tracks, i, node.type === 'release' ? { kind: 'release', nodeId: node.id } : null)}

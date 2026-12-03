@@ -4,7 +4,10 @@ import { CoverArt } from '../ui/CoverArt'
 import { Equaliser } from '../ui/Equaliser'
 import { Icon } from '../ui/Icon'
 import { formatDuration, NO_VALUE } from '../ui/format'
+import { useMenu } from '../ui/useMenu'
 import { RowAddToPlaylist } from '../panels/AddToPlaylistButton'
+import { MusicMenu } from '../panels/MusicMenu'
+import type { QueueTracks } from '../panels/musicActions'
 import { useLibraryPage } from './useLibraryPage'
 import { RowSkeleton, RowsSkeleton } from './LibrarySkeleton'
 import { LibraryEmpty } from './LibraryEmpty'
@@ -23,7 +26,9 @@ import type { SortDir, TrackRow, TrackSort } from './types'
  * glyph on hover or focus, and for the playing track the accent equaliser
  * (with the row washed and its title in the accent). The artist's and the
  * album's names are links that open that artist or album (#451). The time
- * column's duration swaps for add to playlist on hover or focus (#447).
+ * column's duration swaps for add to playlist and "more" on hover or focus
+ * (#447, #588). "More", a right-click anywhere on the row, or Shift+F10 on
+ * anything focused in it opens the track's menu (panels/musicActions.tsx).
  * Clicking anywhere else on a row opens the track's details. */
 
 type Header = { label: string; sort?: TrackSort; align?: 'right' }
@@ -60,6 +65,7 @@ const TrackRowView = memo(function TrackRowView({
   y,
   onOpen,
   onPlay,
+  queueTracks,
 }: {
   track: TrackRow
   index: number
@@ -71,7 +77,9 @@ const TrackRowView = memo(function TrackRowView({
   y: number
   onOpen: (id: number) => void
   onPlay: (track: TrackRow) => void
+  queueTracks: QueueTracks
 }) {
+  const menu = useMenu()
   const cell = (id: TrackColumnId) => {
     switch (id) {
       case 'number':
@@ -147,10 +155,11 @@ const TrackRowView = memo(function TrackRowView({
         )
       }
       case 'time':
-        // Hover or focus swaps the duration for add to playlist (#447).
+        // Hover or focus swaps the duration for add to playlist and more
+        // (#447, #588).
         return (
           <span key={id} role="cell" className="flex justify-end">
-            <RowAddToPlaylist nodeId={track.id} size={28}>
+            <RowAddToPlaylist nodeId={track.id} size={28} menu={menu}>
               <span className="mono text-mono text-[var(--color-ink-2)]">{formatDuration(track.durationMs)}</span>
             </RowAddToPlaylist>
           </span>
@@ -180,12 +189,14 @@ const TrackRowView = memo(function TrackRowView({
       aria-rowindex={index + 1}
       aria-current={isPlaying ? 'true' : undefined}
       onClick={() => onOpen(track.id)}
+      {...menu.rowProps}
       className={`group absolute top-0 left-0 grid h-[var(--library-track-row)] w-full cursor-default items-center rounded-[var(--radius-control)] transition-colors duration-[var(--motion-fast)] ${
         isPlaying ? 'bg-[var(--color-wash-2)]' : 'hover:bg-[var(--color-wash)]'
       }`}
       style={{ ...columns.style, transform: `translateY(${y}px)` }}
     >
       {columns.ids.map(cell)}
+      <MusicMenu menu={menu} target={{ kind: 'track', id: track.id, title: track.title }} queueTracks={queueTracks} />
     </div>
   )
 })
@@ -199,9 +210,11 @@ type TracksTableProps = {
   playing: boolean
   onOpen: (id: number) => void
   onPlay: (track: TrackRow) => void
+  /** The playback hook's queueTracks, for each row's menu (#588). */
+  queueTracks: QueueTracks
 }
 
-export function TracksTable({ scrollRef, sort, dir, onSort, playingId, playing, onOpen, onPlay }: TracksTableProps) {
+export function TracksTable({ scrollRef, sort, dir, onSort, playingId, playing, onOpen, onPlay, queueTracks }: TracksTableProps) {
   const tableRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState<number | null>(null)
@@ -322,6 +335,7 @@ export function TracksTable({ scrollRef, sort, dir, onSort, playingId, playing, 
                 y={y}
                 onOpen={onOpen}
                 onPlay={onPlay}
+                queueTracks={queueTracks}
               />
             )
           })}
