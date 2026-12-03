@@ -69,6 +69,7 @@ function album(source: string, artist: string, title: string, size: number, extr
 type Call = { url: string; body: Record<string, unknown> | null; method: string }
 let calls: Call[]
 let planFor: (body: Record<string, unknown>) => object
+let finished: object
 let root: Root | null = null
 let container: HTMLDivElement
 
@@ -89,7 +90,7 @@ function serve() {
             { n: 1, folder: 0, path: 'Tidal/01.flac', target: 'Fiona Apple/Tidal/01.flac', size: 50 },
           ],
         })
-      if (url.endsWith('/finish')) return Response.json({ files: 2, copied: 2, alreadyThere: 0, notSent: 0, scanJobId: 9 })
+      if (url.endsWith('/finish')) return Response.json(finished)
       return new Response('{}', { status: 404 })
     }),
   )
@@ -104,15 +105,28 @@ beforeEach(async () => {
     if (command === 'import_upload') return { copied: 2, alreadyThere: 0, failed: [], cancelled: false, stopped: null }
     return null
   })
+  finished = { files: 2, copied: 2, alreadyThere: 0, notSent: 0, scanJobId: 9, untagged: [] }
   planFor = (body) => {
-    const overrides = (body.overrides as { source: string; skip?: boolean }[]) ?? []
+    const overrides = (body.overrides as { source: string; artist?: string; album?: string; skip?: boolean }[]) ?? []
     const skipped = new Set(overrides.filter((o) => o.skip).map((o) => o.source))
     return {
       root: { id: 3, path: '/mnt/music/Library', writable: true },
-      albums: [album('Days', 'The Mountain Goats', 'Days', 100), album('Tidal', 'Fiona Apple', 'Tidal', 50)].map((a) => ({
-        ...a,
-        skip: skipped.has(a.source),
-      })),
+      albums: [album('Days', 'The Mountain Goats', 'Days', 100), album('Tidal', 'Fiona Apple', 'Tidal', 50)].map((a) => {
+        // The server's plan (routes/import.ts): a rename names the album
+        // and says what its copies' tags will take.
+        const renamed = overrides.find((o) => o.source === a.source && (o.artist || o.album))
+        return {
+          ...a,
+          ...(renamed
+            ? {
+                artist: renamed.artist ?? a.artist,
+                album: renamed.album ?? a.album,
+                retag: { ...(renamed.artist !== a.artist ? { artist: { from: a.artist, to: renamed.artist } } : {}), album: renamed.album },
+              }
+            : {}),
+          skip: skipped.has(a.source),
+        }
+      }),
       collisions: [],
     }
   }
@@ -153,6 +167,12 @@ async function settle() {
 
 function text() {
   return document.body.textContent ?? ''
+}
+
+function type(label: string, value: string) {
+  const input = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 function button(label: string): HTMLButtonElement {
@@ -275,6 +295,54 @@ describe('ImportMusic', () => {
     await act(async () => sending.resolve({ copied: 2, alreadyThere: 0, failed: [], cancelled: false, stopped: null }))
     await settle()
     expect(text()).toContain('Copied 2 files.')
+  })
+
+  // #587: a rename reaches the copies' tags, and the panel says so.
+  it('says a rename goes into the copies\' tags, and plans with it', async () => {
+    await openWith(['/Users/someone/Downloads'])
+    await act(async () => button('rename').click())
+    expect(text()).toContain('The copies take these names in their tags, not only in their folder names.')
+    expect(text()).toContain('The files on this computer stay as they are.')
+    await act(async () => type('Album', 'All Hail West Texas'))
+    await act(async () => button('save').click())
+    await settle()
+    const last = calls.filter((c) => c.url.endsWith('/import/plan')).at(-1)!
+    expect(last.body!.overrides).toEqual([{ folder: 0, source: 'Days', artist: 'The Mountain Goats', album: 'All Hail West Texas' }])
+    expect(text()).toContain('The Mountain Goats – All Hail West Texas')
+    expect(text()).toContain("renamed: the copies' tags will carry these names")
+  })
+
+  it("names the copies that couldn't take a rename's new names", async () => {
+    finished = {
+      files: 3,
+      copied: 3,
+      alreadyThere: 0,
+      notSent: 0,
+      scanJobId: 9,
+      untagged: [
+        { target: 'Fiona Apple/Tidal/01.ogg', reason: "Legato can't write tags to Ogg files yet, only FLAC, MP3 and M4A" },
+        { target: 'Fiona Apple/Tidal/02.ogg', reason: "Legato can't write tags to Ogg files yet, only FLAC, MP3 and M4A" },
+        { target: 'Fiona Apple/Tidal/03.flac', reason: "Their tags couldn't be written: Unsupported format." },
+      ],
+    }
+    await openWith(['/Users/someone/Downloads'])
+    await act(async () => button('copy 2 albums').click())
+    await settle()
+    expect(text()).toContain("3 files couldn't take the new names, so they read in your library as they were tagged:")
+    expect(text()).toContain("Legato can't write tags to Ogg files yet, only FLAC, MP3 and M4A.")
+    expect(text()).toContain('Fiona Apple/Tidal/01.ogg')
+    expect(text()).toContain('Fiona Apple/Tidal/02.ogg')
+    expect(text()).toContain("Their tags couldn't be written: Unsupported format.")
+    expect(text()).not.toContain('format..')
+  })
+
+  it("says nothing about names when every copy took them, or the server doesn't say", async () => {
+    finished = { files: 2, copied: 2, alreadyThere: 0, notSent: 0, scanJobId: 9 }
+    await openWith(['/Users/someone/Downloads'])
+    await act(async () => button('copy 2 albums').click())
+    await settle()
+    expect(text()).toContain('Copied 2 files.')
+    expect(text()).not.toContain('new names')
   })
 
   it("won't copy while two albums would share a folder", async () => {

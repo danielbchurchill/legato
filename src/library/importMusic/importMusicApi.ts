@@ -14,6 +14,9 @@ export type ChosenFolder = { name: string; root: string; files: ChosenFile[]; ar
 export type Override = { folder: number; source: string; artist?: string; album?: string; skip?: boolean }
 
 export type PlannedFile = { path: string; target: string; size: number; onServer: boolean }
+/** What a rename changes in the copies' tags (#587): the artist from the name
+ * the plan read, the album to its new title. */
+export type Retag = { artist?: { from: string; to: string }; album?: string }
 export type PlannedAlbum = {
   folder: number
   source: string
@@ -29,6 +32,7 @@ export type PlannedAlbum = {
   filesInExistingFolder: number
   bytesToCopy: number
   notes: string[]
+  retag?: Retag | null
   files: PlannedFile[]
 }
 export type Plan = {
@@ -48,7 +52,17 @@ export type UploadResult = {
   cancelled: boolean
   stopped: string | null
 }
-export type Finished = { files: number; copied: number; alreadyThere: number; notSent: number; scanJobId: number | null }
+/** A copy of a renamed album that kept its old names, and why (#587). */
+export type Untagged = { target: string; reason: string }
+export type Finished = {
+  files: number
+  copied: number
+  alreadyThere: number
+  notSent: number
+  scanJobId: number | null
+  /** Absent from a server older than #587. */
+  untagged?: Untagged[]
+}
 
 export const READING_EVENT = 'import://reading'
 export const PROGRESS_EVENT = 'import://progress'
