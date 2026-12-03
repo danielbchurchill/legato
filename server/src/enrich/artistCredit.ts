@@ -177,5 +177,37 @@ export function applyMatchedArtistCredit(db: Database, mbid: string, credit: MbA
   const lines = db
     .prepare("SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL")
     .all(node.id) as { tags_raw: string | null }[];
-  if (lines.some((file) => hasJoinedLine(parseTagsRaw(file.tags_raw) ?? {}))) deriveRecordingEdges(db, node.id);
+  if (!lines.some((file) => hasJoinedLine(parseTagsRaw(file.tags_raw) ?? {}))) return;
+  const before = personEdges(db, node.id);
+  deriveRecordingEdges(db, node.id);
+  if (personEdges(db, node.id) !== before) void showSplitLines(db);
+}
+
+// Issue #590: a match that splits a line used to change the edges and stop
+// there. The artist the split made had no place on the map, the albums and
+// tracks tables still named the whole line, and nothing told an open map
+// or Library to look again, so the split showed after the next scan and a
+// reload, or never. A recompute places the new artist and rewrites those
+// tables, and ends in the library:changed the Library follows
+// (libraryRevision.ts). Then enrich:applied, which the map refetches on
+// (src/canvas/useGraphData.ts), as processArtistCreditLookup above sends.
+//
+// One recompute for every split the same moment brings: an album match
+// splits each of its tracks in one loop, and they share the run this
+// schedules for once the loop is done. recomputeOffThread folds what comes
+// while one runs into the run after it, so a drain that keeps splitting
+// lines recomputes at most back to back, never once a line.
+let showing: Promise<void> | null = null;
+
+/** Places what a split just made and tells open views to look again.
+ *  Exported for the specs, which wait for it. */
+export function showSplitLines(db: Database): Promise<void> {
+  showing ??= new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
+    showing = null;
+    return recomputeOffThread(db).then(
+      () => broadcast("enrich:applied", { kind: "artist_credit" }),
+      (err: unknown) => console.warn(`[artist-credit] recompute after a split failed: ${err instanceof Error ? err.message : String(err)}`),
+    );
+  });
+  return showing;
 }

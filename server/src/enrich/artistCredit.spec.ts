@@ -12,8 +12,12 @@ import { runFfmpeg } from "../test-ffmpeg.js";
 
 mock.module("./mbClient.js", () => ({ fetchRecordingArtistCredit: mock() }));
 
-const { enqueueArtistCreditLookups, processArtistCreditLookup } = await import("./artistCredit.js");
+const { applyMatchedArtistCredit, enqueueArtistCreditLookups, processArtistCreditLookup, showSplitLines } = await import(
+  "./artistCredit.js"
+);
 const { runDueJobs } = await import("./worker.js");
+const { recomputeOffThread } = await import("../recompute.js");
+const { subscribe } = await import("../ws.js");
 
 let db: Database;
 let dir: string;
@@ -183,5 +187,81 @@ describe("artist_credit_lookup", () => {
 
     expect(jobs().map((j) => j.status)).toEqual(["error"]);
     expect(performers(recording)).toEqual(["Cage The Elephant, Alison Mosshart"]);
+  });
+});
+
+// Issue #590: a match that splits a line, shown on an open map and Library
+// without a reload.
+describe("applyMatchedArtistCredit", () => {
+  function listen(): { events: { event: string; payload: { kind?: string } }[]; stop: () => void } {
+    const events: { event: string; payload: { kind?: string } }[] = [];
+    const stop = subscribe((message) => events.push(JSON.parse(message)));
+    return { events, stop };
+  }
+
+  it("places the artist a split makes, then sends what the Library and the map refetch on", async () => {
+    const recording = scannedBefore(path.join(dir, "under-pressure.flac"), { artist: "Queen & David Bowie", artists: null }, "mb-pressure");
+    await recomputeOffThread(db);
+    const { events, stop } = listen();
+    try {
+      applyMatchedArtistCredit(db, "mb-pressure", [
+        { name: "Queen", artist: "Queen", joinphrase: " & " },
+        { name: "David Bowie", artist: "David Bowie", joinphrase: "" },
+      ]);
+      expect(performers(recording)).toEqual(["Queen", "David Bowie"]);
+      await showSplitLines(db);
+    } finally {
+      stop();
+    }
+
+    const bowie = db.prepare("SELECT id FROM nodes WHERE type = 'artist' AND title = 'David Bowie'").get() as { id: number };
+    expect(db.prepare("SELECT 1 AS placed FROM positions WHERE node_id = ? AND granularity = 'tracks'").get(bowie.id)).toEqual({
+      placed: 1,
+    });
+    // The track's artist in the Library is the line's first artist now.
+    const trackArtist = db.prepare("SELECT n.title FROM recordings r JOIN nodes n ON n.id = r.artist_node_id WHERE r.node_id = ?");
+    expect(trackArtist.get(recording)).toEqual({ title: "Queen" });
+    expect(events.map((e) => [e.event, e.payload.kind])).toEqual([
+      ["library:changed", undefined],
+      ["enrich:applied", "artist_credit"],
+    ]);
+  });
+
+  it("runs one recompute for the tracks an album match splits together", async () => {
+    const first = scannedBefore(path.join(dir, "1.flac"), { artist: "Queen & David Bowie", artists: null }, "mb-one");
+    const second = scannedBefore(path.join(dir, "2.flac"), { artist: "Queen & David Bowie", artists: null }, "mb-two");
+    const credit = [
+      { name: "Queen", artist: "Queen", joinphrase: " & " },
+      { name: "David Bowie", artist: "David Bowie", joinphrase: "" },
+    ];
+    const { events, stop } = listen();
+    try {
+      applyMatchedArtistCredit(db, "mb-one", credit);
+      applyMatchedArtistCredit(db, "mb-two", credit);
+      await showSplitLines(db);
+    } finally {
+      stop();
+    }
+
+    expect([performers(first), performers(second)]).toEqual([
+      ["Queen", "David Bowie"],
+      ["Queen", "David Bowie"],
+    ]);
+    expect(events.filter((e) => e.event === "library:changed")).toHaveLength(1);
+    expect(events.filter((e) => e.event === "enrich:applied")).toHaveLength(1);
+  });
+
+  it("leaves the map alone when the match splits nothing", async () => {
+    const recording = scannedBefore(path.join(dir, "sg.flac"), { artist: "Simon & Garfunkel", artists: null }, "mb-sg");
+    const { events, stop } = listen();
+    try {
+      applyMatchedArtistCredit(db, "mb-sg", [{ name: "Simon & Garfunkel", artist: "Simon & Garfunkel", joinphrase: "" }]);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    } finally {
+      stop();
+    }
+
+    expect(performers(recording)).toEqual(["Simon & Garfunkel"]);
+    expect(events).toEqual([]);
   });
 });
