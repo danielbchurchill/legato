@@ -5,6 +5,7 @@ import { clientAddress, isTunnelAddress } from "../auth/clientAddress.js";
 import { isAudioFile } from "../scan/walk.js";
 import { collisions, findReleases, place, relativeToRelease, type ChosenFolder, type FileTags, type Release } from "../import/plan.js";
 import { albumContents, surveyRoot } from "../import/survey.js";
+import type { Retag } from "../import/retag.js";
 import {
   FREE_SPACE_HEADROOM_BYTES,
   ImportFileError,
@@ -109,16 +110,28 @@ function readOverrides(body: PlanBody, folderCount: number): Override[] {
 }
 
 /** A rename replaces the guessed name and its notes, as the person has now
- * said what it is. */
+ * said what it is. It names the album's folders, and since #587 the copies'
+ * tags too: the scan after the copy reads the tags, so a rename that only
+ * moved the folders came undone. The retag says what changed from the names
+ * the plan read, which is what the tags are rewritten from. */
 function applyOverrides(releases: Release[], overrides: Override[]): { releases: Release[]; skipped: Set<Release> } {
   const skipped = new Set<Release>();
   const renamed = releases.map((release) => {
     const override = overrides.find((o) => o.folder === release.folder && o.source === release.source);
     if (!override) return release;
-    const next =
-      override.artist || override.album
-        ? { ...release, artist: override.artist ?? release.artist, album: override.album ?? release.album, notes: [] }
-        : release;
+    let next = release;
+    if (override.artist || override.album) {
+      const retag: Retag = {};
+      if (override.artist && override.artist !== release.artist) retag.artist = { from: release.artist, to: override.artist };
+      if (override.album && override.album !== release.album) retag.album = override.album;
+      next = {
+        ...release,
+        artist: override.artist ?? release.artist,
+        album: override.album ?? release.album,
+        notes: [],
+        ...(retag.artist || retag.album !== undefined ? { retag } : {}),
+      };
+    }
     if (override.skip) skipped.add(next);
     return next;
   });
@@ -167,6 +180,7 @@ export function planFor(rootPath: string, folders: ChosenFolder[], overrides: Ov
       filesInExistingFolder: release.onServer.size,
       bytesToCopy: files.filter((file) => !file.onServer).reduce((sum, file) => sum + file.size, 0),
       notes: release.notes,
+      retag: release.retag ?? null,
       files,
     };
   });
@@ -269,6 +283,9 @@ export function importRoutes(db: Database, options: { now?: () => number } = {})
       copied: values.filter((how) => how === "copied").length,
       alreadyThere: values.filter((how) => how === "already_there").length,
       notSent: session.files.length - session.done.size,
+      // Copies of a renamed album that kept their old names (#587), for the
+      // done step to name.
+      untagged: [...session.untagged].map(([n, reason]) => ({ target: session.files[n]!.target, reason })),
     };
   };
 
@@ -314,7 +331,7 @@ export function importRoutes(db: Database, options: { now?: () => number } = {})
         .flatMap((album) =>
           album.files
             .filter((file) => !file.onServer)
-            .map((file) => ({ folder: album.folder, path: file.path, target: file.target, size: file.size })),
+            .map((file) => ({ folder: album.folder, path: file.path, target: file.target, size: file.size, retag: album.retag })),
         );
       const bytes = files.reduce((sum, file) => sum + file.size, 0);
       const free = freeBytes(root.path);
@@ -333,11 +350,11 @@ export function importRoutes(db: Database, options: { now?: () => number } = {})
       const session = newSession(
         root.id,
         root.path,
-        files.map(({ target, size }) => ({ target, size })),
+        files.map(({ target, size, retag }) => ({ target, size, ...(retag ? { retag } : {}) })),
         now(),
       );
       sessions.set(session.id, session);
-      return { sessionId: session.id, bytes, files: files.map((file, n) => ({ n, ...file })) };
+      return { sessionId: session.id, bytes, files: files.map(({ retag: _retag, ...file }, n) => ({ n, ...file })) };
     });
 
     app.put<{ Params: { id: string; n: string } }>("/import/sessions/:id/files/:n", async (request, reply) => {

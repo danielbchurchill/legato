@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -83,4 +83,26 @@ describe("writeSessionFile", () => {
     body.push(null);
     expect(await first).toBe("copied");
   });
+
+  // #587: a renamed album's tags are written into the copy, never into a
+  // file that was already there.
+  it("leaves a file that's already at the target as it is, rename or not", async () => {
+    session = newSession(1, root, [{ target: "Artist/Album/01.flac", size: 10, retag: { album: "New Album" } }]);
+    mkdirSync(path.join(root, "Artist/Album"), { recursive: true });
+    writeFileSync(path.join(root, "Artist/Album/01.flac"), "0123456789");
+    const status = await writeSessionFile(session, 0, chunks("0123456789"), { contentLength: 10, mtimeMs: null });
+    expect(status).toBe("already_there");
+    expect(readFileSync(path.join(root, "Artist/Album/01.flac"), "utf8")).toBe("0123456789");
+    expect(session.untagged.size).toBe(0);
+  });
+
+  it("still copies a renamed album's file whose tags can't be written, and says why", async () => {
+    session = newSession(1, root, [{ target: "Artist/Album/01.flac", size: 10, retag: { album: "New Album" } }]);
+    const status = await writeSessionFile(session, 0, chunks("not a flac"), { contentLength: 10, mtimeMs: null });
+    expect(status).toBe("copied");
+    expect(readFileSync(path.join(root, "Artist/Album/01.flac"), "utf8")).toBe("not a flac");
+    expect(session.untagged.get(0)).toStartWith("Their tags couldn't be written: ");
+    expect(leftovers()).toEqual(["01.flac"]);
+  });
 });
+

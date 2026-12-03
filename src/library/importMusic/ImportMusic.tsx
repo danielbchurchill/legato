@@ -36,6 +36,7 @@ import {
   type Progress as UploadProgress,
   type Session,
   type UploadResult,
+  type Untagged,
 } from './importMusicApi'
 
 /* Adding music from the desktop app (#530): choose or drop folders, see
@@ -428,6 +429,9 @@ function AlbumRow({
           <div className="flex flex-col gap-[var(--spacing-xs)]">
             <TextField label="Artist" value={artist} onChange={setArtist} onEnter={save} onEscape={() => onEdit(false)} autoFocus />
             <TextField label="Album" value={title} onChange={setTitle} onEnter={save} onEscape={() => onEdit(false)} />
+            <p className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">
+              The copies take these names in their tags, not only in their folder names. The files on this computer stay as they are.
+            </p>
             <div className="flex gap-[var(--spacing-sm)]">
               <Button size="sm" onClick={save}>
                 save
@@ -462,6 +466,9 @@ function AlbumRow({
               {album.alreadyOnServer} of {album.files.length} files already there, left as they are
             </p>
           )
+        )}
+        {album.retag && (
+          <p className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">renamed: the copies' tags will carry these names</p>
         )}
         {album.notes.map((note) => (
           <p key={note} className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">
@@ -518,6 +525,7 @@ function Done({ step }: { step: Extract<Step, { kind: 'done' }> }) {
           {!scanned && <Spinner size={14} className="ml-[8px] inline-block align-middle" />}
         </p>
       )}
+      {finished?.untagged && finished.untagged.length > 0 && <KeptOldNames files={finished.untagged} />}
       {result.failed.length > 0 && (
         <div className="flex flex-col gap-[2px]">
           <p className="text-[var(--color-bad)]">{count(result.failed.length, 'file')} weren't copied:</p>
@@ -530,6 +538,46 @@ function Done({ step }: { step: Extract<Step, { kind: 'done' }> }) {
           </ul>
         </div>
       )}
+    </div>
+  )
+}
+
+/* #587: copies of a renamed album whose tags couldn't take the new names (an
+ * Ogg, Opus, WAV or APE file, or tags that couldn't be read) are still
+ * copied, under the new folders, and read in the library as they were
+ * tagged. Grouped by why, since an album's files mostly share one reason. */
+function KeptOldNames({ files }: { files: Untagged[] }) {
+  const byReason = new Map<string, string[]>()
+  for (const file of files) byReason.set(file.reason, [...(byReason.get(file.reason) ?? []), file.target])
+  // Twenty names at most, across the groups.
+  let room = 20
+  const groups = [...byReason].map(([reason, targets]) => {
+    const listed = targets.slice(0, room)
+    room -= listed.length
+    return { reason: reason.replace(/\.$/, ''), targets, listed }
+  })
+  const one = files.length === 1
+  return (
+    <div className="flex flex-col gap-[2px]">
+      <p className="text-[var(--color-ink)]">
+        {count(files.length, 'file')} couldn't take the new names, so {one ? 'it reads' : 'they read'} in your library as{' '}
+        {one ? 'it was' : 'they were'} tagged:
+      </p>
+      {groups.map(({ reason, targets, listed }) => (
+        <div key={reason} className="flex flex-col gap-[2px]">
+          <p className="text-[length:var(--text-sm)] text-[var(--color-ink-2)]">{reason}.</p>
+          <ul className="flex flex-col gap-[2px]">
+            {listed.map((target) => (
+              <li key={target} className={`${MONO} truncate text-[length:var(--text-sm)] text-[var(--color-ink-2)]`}>
+                {target}
+              </li>
+            ))}
+            {listed.length < targets.length && (
+              <li className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">and {targets.length - listed.length} more</li>
+            )}
+          </ul>
+        </div>
+      ))}
     </div>
   )
 }

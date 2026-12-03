@@ -1,5 +1,6 @@
 import { isJunkName } from "../scan/junk.js";
 import { isAudioFile } from "../scan/walk.js";
+import type { Retag } from "./retag.js";
 
 // Adding music from the desktop app (#530), its first step (#529): where
 // each album in a set of chosen folders would go, worked out before
@@ -34,6 +35,8 @@ export type Release = {
   album: string;
   /** Why a name was guessed rather than read from the tags. */
   notes: string[];
+  /** A rename from the review step, which the copies' tags take (#587). */
+  retag?: Retag;
 };
 
 /** The library root as it is: artist folders and the album folders in each. */
