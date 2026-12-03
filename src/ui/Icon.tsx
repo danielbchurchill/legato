@@ -9,6 +9,7 @@ import cloud from '../assets/icons/cloud.svg?raw'
 import computer from '../assets/icons/computer.svg?raw'
 import copy from '../assets/icons/copy.svg?raw'
 import database from '../assets/icons/database.svg?raw'
+import deleteGlyph from '../assets/icons/delete.svg?raw'
 import eye from '../assets/icons/eye.svg?raw'
 import fastForward from '../assets/icons/fast-forward.svg?raw'
 import filter from '../assets/icons/filter.svg?raw'
@@ -110,7 +111,10 @@ import volumeMute from '../assets/icons/volume-mute.svg?raw'
  * Library health, and its row in the phone's Settings.
  *
  * `copy` (proicons "Copy", two stacked sheets) copies a MusicBrainz ID from
- * the details panel's metadata tab (#589). */
+ * the details panel's metadata tab (#589).
+ *
+ * `delete` (proicons "Delete", a bin) deletes a track or an album from its
+ * details, into the trash (#593). */
 const GLYPHS = {
   add,
   'arrow-left': arrowLeft,
@@ -123,6 +127,7 @@ const GLYPHS = {
   computer,
   copy,
   database,
+  delete: deleteGlyph,
   eye,
   'fast-forward': fastForward,
   filter,
