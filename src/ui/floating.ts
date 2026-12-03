@@ -28,6 +28,16 @@ const OPPOSITE: Record<Placement, Placement> = { top: 'bottom', bottom: 'top', l
 
 export type FloatingPosition = { top: number; left: number; placement: Placement; anchorWidth: number }
 
+/* Something to float off that isn't an element: the point a right-click
+ * opened a row's menu at (Menu.tsx). It never moves, so a scroll or resize
+ * measures it to the same place. */
+export type VirtualAnchor = { getBoundingClientRect(): DOMRect }
+
+/** A zero-size anchor at a point in the viewport. */
+export function pointAnchor(x: number, y: number): VirtualAnchor {
+  return { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) }
+}
+
 function fits(side: Placement, anchor: DOMRect, box: DOMRect, gap: number): boolean {
   switch (side) {
     case 'top':
@@ -90,7 +100,7 @@ export function useAnchoredPosition({
   deps = [],
 }: {
   open: boolean
-  anchorRef: RefObject<HTMLElement | null>
+  anchorRef: RefObject<HTMLElement | VirtualAnchor | null>
   floatingRef: RefObject<HTMLElement | null>
   placement?: Placement
   align?: Align
@@ -116,7 +126,7 @@ export function useAnchoredPosition({
     measure()
     const resizeObserver = new ResizeObserver(measure)
     resizeObserver.observe(box)
-    resizeObserver.observe(anchor)
+    if (anchor instanceof Element) resizeObserver.observe(anchor)
     window.addEventListener('scroll', measure, true)
     window.addEventListener('resize', measure)
     return () => {

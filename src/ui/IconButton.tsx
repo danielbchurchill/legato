@@ -1,4 +1,4 @@
-import type { MouseEvent, Ref } from 'react'
+import type { KeyboardEvent, MouseEvent, Ref } from 'react'
 import { Icon, type IconName } from './Icon'
 import { Tooltip } from './Tooltip'
 import type { Placement } from './floating'
@@ -22,6 +22,8 @@ type IconButtonProps = {
   icon: IconName
   label: string
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void
+  /** A menu button's ↓ and ↑, which open its menu (Menu.tsx). */
+  onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void
   size?: number
   active?: boolean
   /** Solid glyph for an on state that needs more than the wash (a favourite). */
@@ -46,12 +48,14 @@ type IconButtonProps = {
   'aria-pressed'?: boolean
   'aria-expanded'?: boolean
   'aria-haspopup'?: 'dialog' | 'menu' | 'listbox' | true
+  'aria-controls'?: string
 }
 
 export function IconButton({
   icon,
   label,
   onClick,
+  onKeyDown,
   size = 32,
   active = false,
   filled = false,
@@ -71,6 +75,7 @@ export function IconButton({
       ref={ref}
       type="button"
       onClick={onClick}
+      onKeyDown={onKeyDown}
       disabled={disabled}
       aria-label={label}
       {...aria}
