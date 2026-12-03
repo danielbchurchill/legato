@@ -508,6 +508,16 @@ const TAG_STATUS: Record<TagWrite['status'], { dot: Status; label: (t: TagWrite)
   reverted: { dot: 'idle', label: (t) => `reverted ${formatWhen(t.reverted_at) ?? ''}`.trim() },
 }
 
+/* The fields a tag write names by their code, in words. Issue #594's IDs
+ * are a match made by hand's; the rest read as they are. */
+const FIELD_WORDS: Record<string, string> = {
+  mbRecordingId: 'MusicBrainz recording',
+  mbReleaseId: 'MusicBrainz release',
+  mbReleaseGroupId: 'MusicBrainz release group',
+  mbArtistIds: 'MusicBrainz artists',
+  mbAlbumArtistIds: 'MusicBrainz album artists',
+}
+
 export function DiffRows({
   diff,
 }: {
@@ -517,7 +527,7 @@ export function DiffRows({
     <ul className="flex flex-col gap-[2px]">
       {diff.map((d) => (
         <li key={d.field} className="flex min-w-0 flex-wrap items-baseline gap-x-[6px] text-[length:var(--text-secondary)] leading-[18px]">
-          <span className="text-[var(--color-ink-2)]">{d.field}</span>
+          <span className="text-[var(--color-ink-2)]">{FIELD_WORDS[d.field] ?? d.field}</span>
           <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-3)] line-through">
             {formatDiffValue(d.oldValue) || NO_VALUE}
           </span>

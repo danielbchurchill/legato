@@ -17,6 +17,7 @@ import { useGraph } from '../canvas/graphContext'
 import type { DetailsTab } from '../shell/panels'
 import type { usePlayback } from '../playback/usePlayback'
 import { AddToPlaylistButton, RowAddToPlaylist } from './AddToPlaylistButton'
+import { AlbumReleaseMatch } from './AlbumReleaseMatch'
 import { ChangeCover } from './CoverPicker'
 import { DetailRows, type DetailRow } from './DetailRows'
 import { holdAttributes, type HoldRef } from '../phone/trackHold'
@@ -823,7 +824,7 @@ function NewConnection({
 
 /* ---- Metadata, edit, review ---------------------------------------------------- */
 
-type MetadataValue = { value: string; source: 'tags' | 'musicbrainz' }
+type MetadataValue = { value: string; source: 'tags' | 'musicbrainz' | 'hand' }
 type NodeMetadata = Record<'releaseDate' | 'releaseType' | 'label' | 'mbid', MetadataValue | null>
 type NodeTags = { type: string; values: Draft }
 
@@ -833,15 +834,20 @@ type NodeTags = { type: string; values: Draft }
 function metadataValue(entry: MetadataValue | null): ReactNode {
   if (!entry) return NO_VALUE
   if (entry.source === 'tags') return entry.value
+  // A MusicBrainz match the owner made by hand (#594).
+  const hand = entry.source === 'hand'
   return (
-    <span className="flex min-w-0 items-baseline gap-[6px]" title="From MusicBrainz. Not in this file's tags.">
+    <span
+      className="flex min-w-0 items-baseline gap-[6px]"
+      title={hand ? 'Matched on MusicBrainz by you.' : "From MusicBrainz. Not in this file's tags."}
+    >
       {/* Beside the MusicBrainz row's copy button an ID truncates: the whole
        * of it on hover (DESIGN.md, nothing truncated without a way to read
        * it). */}
       <span className="truncate" title={entry.value}>
         {entry.value}
       </span>
-      <span className="shrink-0 text-small text-[var(--color-ink-3)]">MusicBrainz</span>
+      <span className="shrink-0 text-small text-[var(--color-ink-3)]">{hand ? 'set by you' : 'MusicBrainz'}</span>
     </span>
   )
 }
@@ -1059,6 +1065,7 @@ export function MetadataTab({
         </Button>
       )}
       {edit.problem && <p className="mt-[8px] text-small text-[var(--color-warn)]">{edit.problem}</p>}
+      {node.type === 'release' && <AlbumReleaseMatch albumId={node.id} sheet={sheet} onApplied={reload} />}
       {node.files.length > 0 && (
         <Section
           label="files"
