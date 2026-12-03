@@ -316,10 +316,11 @@ describe('InsightsPanel', () => {
     })
   })
 
-  describe('rows with witness tracks, and steps the map has no line for (#504)', () => {
+  describe('rows with witness tracks (#504)', () => {
     // Mara Quinn produced Harbour Lights (track 11) and Velvet Signals
     // (track 12). Ana Ruiz produced Paper Towers (track 13) and arranged
-    // Static Birds (track 14), and the map has no line for an arranger.
+    // Static Birds (track 14): the map has a line for an arranger since
+    // #592, as for every role.
     // Harbour Lights and Velvet Signals are on track 15 together, and Iron
     // Coast Records put out an album each by Velvet Signals (21) and Paper
     // Towers (22).
@@ -347,6 +348,7 @@ describe('InsightsPanel', () => {
         [13, 90],
         [13, 22],
         [14, 86],
+        [14, 90],
         [15, 71],
         [15, 78],
       ] as [number, number][],
@@ -383,15 +385,15 @@ describe('InsightsPanel', () => {
       expect(onShowOnMap).toHaveBeenLastCalledWith([84, 86])
     })
 
-    it("lights a bridge's tracks once producers are shown, but none for a credit the map has no line for", async () => {
+    it("lights a bridge's tracks once producers are shown, an arranger's with them", async () => {
       answer = rows
       const { container, onShowOnMap } = await render({ ...map, settings: producersShown })
       showRow(container, 'Bridges', 'Mara Quinn links')
       expect(onShowOnMap).toHaveBeenLastCalledWith([75, 71, 78, 11, 12])
-      // Track 13 ties Ana Ruiz to Paper Towers. Track 14, which she
-      // arranged, would hang off Static Birds.
+      // Track 13 ties Ana Ruiz to Paper Towers, and track 14, which she
+      // arranged, ties her to Static Birds.
       showRow(container, 'Bridges', 'Ana Ruiz links')
-      expect(onShowOnMap).toHaveBeenLastCalledWith([90, 84, 86, 13])
+      expect(onShowOnMap).toHaveBeenLastCalledWith([90, 84, 86, 13, 14])
     })
 
     it('lights shared producers by the same rule', async () => {
@@ -433,17 +435,17 @@ describe('InsightsPanel', () => {
     const show = (container: HTMLElement) =>
       act(() => card(container).querySelector<HTMLButtonElement>('button[aria-label="Show the way on the map"]')!.click())
 
-    it('names a step through an arranger the map draws, and lights no track for it', async () => {
+    it('lights a step through an arranger the map draws like any other, and names nothing', async () => {
       answer = ready({ pathSuggestion: { from: statics, to: towers } })
       path = throughArranger
       const { container, onShowOnMap } = await render({ ...map, settings: producersShown })
-      expect(card(container).textContent).toContain("The map doesn't draw a line to Ana Ruiz, arranger, so that part of the way isn't lit.")
+      expect(card(container).textContent).not.toContain("The map doesn't draw")
       show(container)
-      // Both ends of the arranger step, and the producer step's track.
-      expect(onShowOnMap).toHaveBeenCalledWith([86, 90, 84, 13])
+      // Every node of the way, and each step's track.
+      expect(onShowOnMap).toHaveBeenCalledWith([86, 90, 84, 14, 13])
     })
 
-    it('names a step with no line and a node the map leaves out in one sentence', async () => {
+    it('names only the node the map leaves out on a way through an arranger', async () => {
       answer = ready({ pathSuggestion: { from: statics, to: velvet } })
       path = {
         nodes: [statics, ruiz, towers, ironCoast, velvet],
@@ -455,32 +457,19 @@ describe('InsightsPanel', () => {
         focus: [86, 90, 84, 81, 78, 14, 13, 22, 21],
       }
       const { container, onShowOnMap } = await render({ ...map, settings: producersShown })
-      expect(card(container).textContent).toContain(
-        "The map doesn't draw a line to Ana Ruiz, arranger, or Iron Coast Records, label, so those parts of the way aren't lit.",
-      )
+      expect(card(container).textContent).toContain("The map doesn't draw Iron Coast Records, label, so that part of the way isn't lit.")
       show(container)
-      expect(onShowOnMap).toHaveBeenCalledWith([86, 90, 84, 78, 13])
+      expect(onShowOnMap).toHaveBeenCalledWith([86, 90, 84, 78, 14, 13])
     })
 
-    it('names an arranger the map hides as hidden, not as a missing line', async () => {
+    it('names an arranger the map hides by every role on the way', async () => {
       answer = ready({ pathSuggestion: { from: statics, to: towers } })
       path = throughArranger
       const { container, onShowOnMap } = await render({ ...map, settings: producersHidden })
       const text = card(container).textContent
       expect(text).toContain("The map doesn't draw Ana Ruiz, arranger, producer, so that part of the way isn't lit.")
-      expect(text).not.toContain('a line to')
       show(container)
       expect(onShowOnMap).toHaveBeenCalledWith([86, 84])
-    })
-
-    it('names a step with no line on the phone too, as a pill', async () => {
-      answer = ready({ pathSuggestion: { from: statics, to: towers } })
-      path = throughArranger
-      const { container } = await render({ ...map, settings: producersShown, phone: true })
-      expect(card(container).textContent).toContain("The map doesn't draw a line to Ana Ruiz, arranger, so that part of the way isn't lit.")
-      const names = [...card(container).querySelectorAll('p button')].filter((b) => b.textContent === 'Ana Ruiz')
-      expect(names).toHaveLength(1)
-      expect(names[0]!.className).toContain('touch-target')
     })
   })
 

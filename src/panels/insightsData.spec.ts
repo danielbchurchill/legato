@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import serverLinks from '../../server/src/insights/links.ts?raw'
+import serverRoles from '../../server/src/creditRoles.ts?raw'
 import serverNodes from '../../server/src/routes/nodes.ts?raw'
 import { RAIL_ITEMS, railOwner } from '../shell/panels'
 import {
   cardsWithSomethingToSay,
   hiddenSteps,
-  NO_LINE_KINDS,
+  pathFocus,
   peakDecade,
   roleWords,
   stepWords,
@@ -46,7 +47,7 @@ describe('stepWords', () => {
   })
 })
 
-describe('hiddenSteps (#504)', () => {
+describe('hiddenSteps', () => {
   const ref = (id: number, title: string, type = 'artist') => ({ id, title, type })
   // Harbour Lights was conducted by Leo Park, who remixed Velvet Signals.
   const harbour = ref(71, 'Harbour Lights')
@@ -61,30 +62,39 @@ describe('hiddenSteps (#504)', () => {
     focus: [71, 92, 78],
   }
 
-  it('names a conductor or remixer the map draws once, by every step it has no line for', () => {
-    expect(hiddenSteps(path, () => true)).toEqual([{ node: park, role: 'conductor, remixer', line: true }])
+  // #592: the map has a line for every role, these included.
+  it('names nothing on a way whose every node the map draws, a conductor and a remixer included', () => {
+    expect(hiddenSteps(path, () => true)).toEqual([])
   })
 
-  it("names only the steps whose other end the map draws, and an end it doesn't as hidden", () => {
-    expect(hiddenSteps(path, (id) => id !== 78)).toEqual([
-      { node: park, role: 'conductor', line: true },
-      { node: velvet, role: 'artist', line: false },
-    ])
+  it('names a node the map leaves out once, by everything it is on the way', () => {
+    expect(hiddenSteps(path, (id) => id !== 92)).toEqual([{ node: park, role: 'conductor, remixer' }])
+    expect(hiddenSteps(path, (id) => id !== 78)).toEqual([{ node: velvet, role: 'artist' }])
   })
 
-  it('names nothing for a credit the map has a line for', () => {
-    const produced = { ...path, links: path.links.map((link) => ({ ...link, kind: 'producer' as const })) }
-    expect(hiddenSteps(produced, () => true)).toEqual([])
+  it('lights a step through a conductor like any other', () => {
+    // Track 1 is conducted by Leo Park and by Harbour Lights; track 2 was
+    // remixed by him and is Velvet Signals'.
+    const edges = [
+      { from_node: 1, to_node: 71 },
+      { from_node: 1, to_node: 92 },
+      { from_node: 2, to_node: 92 },
+      { from_node: 2, to_node: 78 },
+    ]
+    expect(pathFocus({ ...path, focus: [71, 92, 78, 1, 2] }, () => true, edges)).toEqual([71, 92, 78, 1, 2])
   })
 
-  it("has no line for exactly the credits whose edges aren't among the map's edge types", () => {
-    // The map's edge types (server/src/routes/nodes.ts) and the credit edge
-    // each kind of step comes from (server/src/insights/links.ts), read from
-    // the server's source so the two can't drift apart.
-    const drawn = new Set([...serverNodes.match(/const EDGE_TYPES = \[([\s\S]*?)\];/)![1]!.matchAll(/"(\w+)"/g)].map((m) => m[1]))
+  it("has a line on the map for every credit a step can come from", () => {
+    // The map's edge types (server/src/routes/nodes.ts, with every role in
+    // server/src/creditRoles.ts) and the credit edge each kind of step comes
+    // from (server/src/insights/links.ts), read from the server's source so
+    // the two can't drift apart.
+    const listed = (source: string) => [...source.matchAll(/"(\w+)"/g)].map((m) => m[1])
+    const drawn = new Set([...listed(serverNodes.match(/const EDGE_TYPES = \[([\s\S]*?)\];/)![1]!), ...listed(serverRoles)])
+    expect(serverNodes).toContain('...CREDIT_ROLE_EDGES')
     const credits = [...serverLinks.match(/export const CREDIT_KINDS[^{]*\{([\s\S]*?)\};/)![1]!.matchAll(/(\w+): "(\w+)"/g)]
     expect(credits.length).toBeGreaterThan(0)
-    expect(new Set(credits.filter(([, edge]) => !drawn.has(edge!)).map(([, , kind]) => kind))).toEqual(NO_LINE_KINDS)
+    expect(credits.filter(([, edge]) => !drawn.has(edge!)).map(([, , kind]) => kind)).toEqual([])
   })
 })
 
