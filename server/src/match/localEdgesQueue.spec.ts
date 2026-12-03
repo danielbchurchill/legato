@@ -448,6 +448,27 @@ describe("a recompute's local edges (#323)", () => {
     expect(db.prepare("SELECT id FROM nodes WHERE id = ?").get(joined)).toBeUndefined();
   });
 
+  // Issue #591: tags_raw has always kept the title, so the first start of a
+  // build whose rules read it derives every file (index.ts's
+  // localEdgesOwed) and the guests appear, with no rescan.
+  it("links the guests titles name on the first run of rules that read them", () => {
+    const title = "Baby I'm Bleeding (feat. Danny Brown)";
+    const { recording } = addFile("/music/J/1.flac", { artist: "JPEGMAFIA", title, album: "All My Heroes" });
+    // What the rules before #591 left: the performer, and no edge from the title.
+    const insertArtist = db.prepare("INSERT INTO nodes (type, title) VALUES ('artist', ?) RETURNING id");
+    const jpegmafia = (insertArtist.get("JPEGMAFIA") as { id: number }).id;
+    db.prepare("INSERT INTO edges (from_node, to_node, type, source) VALUES (?, ?, 'performed_by', 'local')").run(recording, jpegmafia);
+    db.exec("DELETE FROM local_edges_pending");
+    db.prepare("UPDATE local_edges_rules SET hash = 'a build before #591' WHERE id = 1").run();
+
+    recompute(db);
+
+    expect(linked(recording, "featured_artist")).toEqual(["Danny Brown"]);
+    expect(db.prepare("SELECT 1 AS placed FROM positions p JOIN nodes n ON n.id = p.node_id WHERE n.title = 'Danny Brown'").get()).toEqual({
+      placed: 1,
+    });
+  });
+
   it("derives every file on the first run after the migration, which stores no rules", () => {
     const files = [1, 2].map((n) => addFile(`/music/${n}/1.flac`, { artist: `Artist ${n}` }));
     // What the migration leaves on a library that already has its edges.

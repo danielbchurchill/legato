@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { extraCreditedArtists, splitArtistCredit, withLibrary, type ArtistEvidence } from "./artist-credit.js";
+import { extraCreditedArtists, splitArtistCredit, titleFeaturedArtists, withLibrary, type ArtistEvidence } from "./artist-credit.js";
 
 describe("splitArtistCredit", () => {
   it("splits a semicolon-joined credit into its artists", () => {
@@ -254,6 +254,78 @@ describe("splitArtistCredit with the library", () => {
       expect(splitArtistCredit("AC/DC", library("AC", "DC"))).toEqual(["AC/DC"]);
       expect(splitArtistCredit("Sunn O)))", library("Sunn", "O"))).toEqual(["Sunn O)))"]);
     });
+  });
+});
+
+// Issue #591: a guest named in the title.
+describe("titleFeaturedArtists", () => {
+  it("reads every bracketed feature clause the issue names", () => {
+    expect(titleFeaturedArtists("Baby I'm Bleeding (feat. Danny Brown)")).toEqual(["Danny Brown"]);
+    expect(titleFeaturedArtists("Baby I'm Bleeding (feat Danny Brown)")).toEqual(["Danny Brown"]);
+    expect(titleFeaturedArtists("Baby I'm Bleeding [ft. Danny Brown]")).toEqual(["Danny Brown"]);
+    expect(titleFeaturedArtists("Baby I'm Bleeding (ft Danny Brown)")).toEqual(["Danny Brown"]);
+    expect(titleFeaturedArtists("Baby I'm Bleeding (featuring Danny Brown)")).toEqual(["Danny Brown"]);
+    expect(titleFeaturedArtists("Baby I'm Bleeding (FEAT. Danny Brown)")).toEqual(["Danny Brown"]);
+  });
+
+  it("reads an unbracketed feat. at the end of the title", () => {
+    expect(titleFeaturedArtists("Baby I'm Bleeding feat. Danny Brown")).toEqual(["Danny Brown"]);
+    expect(titleFeaturedArtists("Baby I'm Bleeding FEAT. Danny Brown")).toEqual(["Danny Brown"]);
+    // A bracket after it is the title's again, not the guest's.
+    expect(titleFeaturedArtists("Baby I'm Bleeding feat. Danny Brown [Remastered 2021]")).toEqual(["Danny Brown"]);
+  });
+
+  it("counts with only inside brackets", () => {
+    expect(titleFeaturedArtists("Stay (with Justin Bieber)")).toEqual(["Justin Bieber"]);
+    expect(titleFeaturedArtists("Stay [With Justin Bieber]")).toEqual(["Justin Bieber"]);
+    expect(titleFeaturedArtists("Dances with Wolves")).toEqual([]);
+    expect(titleFeaturedArtists("Walking with a Ghost")).toEqual([]);
+  });
+
+  it("finds no guest in a title that only looks like a clause", () => {
+    for (const title of [
+      "Live at the Feat",
+      "A Remarkable Feat of Engineering",
+      "Feat. of Clay",
+      "Live in Ft. Worth",
+      "Heart of the Feat (Live)",
+      "Without You (Remastered)",
+      "Featherweight",
+      "The Feature",
+      "Song (Danny Brown Remix)",
+      "Sunn O))) (Live)",
+    ]) {
+      expect({ title, guests: titleFeaturedArtists(title) }).toEqual({ title, guests: [] });
+    }
+    expect(titleFeaturedArtists(null)).toEqual([]);
+    expect(titleFeaturedArtists("")).toEqual([]);
+  });
+
+  it("reads every clause in the title, in order, once each", () => {
+    expect(titleFeaturedArtists("Song (feat. Danny Brown) [with Kenny Beats]")).toEqual(["Danny Brown", "Kenny Beats"]);
+    expect(titleFeaturedArtists("Song (feat. Danny Brown) [Remix] feat. danny brown")).toEqual(["Danny Brown"]);
+  });
+
+  // The rules an artist line splits by: separators always, "," and "&" on
+  // evidence, "and" never.
+  it("splits several guests in one clause by the artist line's rules", () => {
+    expect(titleFeaturedArtists("Song (feat. Danny Brown; Kenny Beats)")).toEqual(["Danny Brown", "Kenny Beats"]);
+    expect(titleFeaturedArtists("Song (feat. Danny Brown & Kenny Beats)")).toEqual(["Danny Brown & Kenny Beats"]);
+    expect(titleFeaturedArtists("Song (feat. Danny Brown & Kenny Beats)", ["Danny Brown", "Kenny Beats"])).toEqual([
+      "Danny Brown",
+      "Kenny Beats",
+    ]);
+    expect(titleFeaturedArtists("Song (feat. Robyn, Lykke Li & Danny Brown)", ["Robyn", "Lykke Li", "Danny Brown"])).toEqual([
+      "Robyn",
+      "Lykke Li",
+      "Danny Brown",
+    ]);
+    expect(titleFeaturedArtists("Song (feat. Robyn, Peter Bjorn and John)", ["Robyn", "Peter Bjorn and John"])).toEqual([
+      "Robyn",
+      "Peter Bjorn and John",
+    ]);
+    expect(titleFeaturedArtists("Song feat. Earth, Wind & Fire")).toEqual(["Earth, Wind & Fire"]);
+    expect(titleFeaturedArtists("Song (with Simon & Garfunkel)", ["Paul Simon", "Art Garfunkel"])).toEqual(["Simon & Garfunkel"]);
   });
 });
 

@@ -482,6 +482,131 @@ describe("deriveLocalEdges — lines the library splits", () => {
   });
 });
 
+// Issue #591: a guest named in the track's title is linked the way a guest
+// in its tags is.
+describe("deriveLocalEdges — guests the title names", () => {
+  function derived(tags: Record<string, unknown>): number {
+    const fileId = insertFile(tags);
+    deriveLocalEdges(db, fileId);
+    return recordingOf(fileId);
+  }
+
+  function linksTo(recording: number, title: string): string[] {
+    return (
+      db
+        .prepare(
+          `SELECT e.type FROM edges e JOIN nodes n ON n.id = e.to_node
+            WHERE e.from_node = ? AND n.title = ? AND e.source = 'local' ORDER BY e.type`,
+        )
+        .all(recording, title) as { type: string }[]
+    ).map((r) => r.type);
+  }
+
+  it("gives a guest in the title the featured_artist edge a guest in the ARTISTS tag gets", () => {
+    const fromTitle = derived({ artist: "JPEGMAFIA", title: "Baby I'm Bleeding (feat. Danny Brown)" });
+    const fromTags = derived({ artist: "JPEGMAFIA", title: "Baby I'm Bleeding", featuredArtists: ["Danny Brown"] });
+
+    expect(edgesFrom(fromTitle).filter((e) => e.other_type === "artist")).toEqual(
+      edgesFrom(fromTags).filter((e) => e.other_type === "artist"),
+    );
+    expect(personEdges(fromTitle, "featured_artist")).toEqual(["Danny Brown"]);
+    expect(personEdges(fromTitle, "performed_by")).toEqual(["JPEGMAFIA"]);
+  });
+
+  it("reads each form the issue names", () => {
+    for (const title of [
+      "Song (feat. Danny Brown)",
+      "Song [ft. Danny Brown]",
+      "Song (featuring Danny Brown)",
+      "Song feat. Danny Brown",
+      "Song (with Danny Brown)",
+    ]) {
+      expect({ title, guests: personEdges(derived({ artist: "JPEGMAFIA", title }), "featured_artist") }).toEqual({
+        title,
+        guests: ["Danny Brown"],
+      });
+    }
+  });
+
+  it("links no one from a title that only looks like a clause", () => {
+    for (const title of ["Dances with Wolves", "Live at the Feat", "Live in Ft. Worth", "A Remarkable Feat of Engineering"]) {
+      expect({ title, guests: personEdges(derived({ artist: "Kevin Costner", title }), "featured_artist") }).toEqual({ title, guests: [] });
+    }
+  });
+
+  it("links a guest who is already an artist in the library to that artist's node", () => {
+    const own = derived({ artist: "Danny Brown", title: "Ain't It Funny" });
+    const danny = nodeNamed("artist", "Danny Brown")!;
+    const guest = derived({ artist: "JPEGMAFIA", title: "Baby I'm Bleeding (feat. danny brown)" });
+
+    expect(edgesFrom(guest).find((e) => e.type === "featured_artist")?.other_id).toBe(danny);
+    expect(edgesFrom(own).find((e) => e.type === "performed_by")?.other_id).toBe(danny);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM nodes WHERE type = 'artist' AND lower(title) = 'danny brown'").get()).toEqual({ n: 1 });
+  });
+
+  it("splits several guests in one clause by the artist line's rules", () => {
+    const evidenced = derived({
+      artist: "JPEGMAFIA",
+      title: "Song (feat. Danny Brown & Kenny Beats)",
+      artists: ["JPEGMAFIA", "Danny Brown", "Kenny Beats"],
+      featuredArtists: ["Danny Brown", "Kenny Beats"],
+    });
+    expect(personEdges(evidenced, "featured_artist")).toEqual(["Danny Brown", "Kenny Beats"]);
+
+    const credited = insertFile({ artist: "JPEGMAFIA", title: "Song (feat. Robyn, Lykke Li & Kenny Beats)" });
+    recordArtistCredit(db, recordingOf(credited), [
+      { name: "JPEGMAFIA", artist: "JPEGMAFIA", joinphrase: " feat. " },
+      { name: "Robyn", artist: "Robyn", joinphrase: ", " },
+      { name: "Lykke Li", artist: "Lykke Li", joinphrase: " & " },
+      { name: "Kenny Beats", artist: "Kenny Beats", joinphrase: "" },
+    ]);
+    deriveLocalEdges(db, credited);
+    expect(personEdges(recordingOf(credited), "featured_artist")).toEqual(["Robyn", "Lykke Li", "Kenny Beats"]);
+
+    expect(personEdges(derived({ artist: "JPEGMAFIA", title: "Song (feat. Danny Brown; Kenny Beats)" }), "featured_artist")).toEqual([
+      "Danny Brown",
+      "Kenny Beats",
+    ]);
+    // Nothing says these are two, so they stay one, as in an artist line.
+    expect(personEdges(derived({ artist: "JPEGMAFIA", title: "Song (feat. Simon & Garfunkel)" }), "featured_artist")).toEqual([
+      "Simon & Garfunkel",
+    ]);
+  });
+
+  it("gives a guest named in both the title and the tags one edge", () => {
+    const inArtist = derived({ artist: "JPEGMAFIA feat. Danny Brown", title: "Song (feat. Danny Brown)" });
+    expect(linksTo(inArtist, "Danny Brown")).toEqual(["performed_by"]);
+
+    const inArtists = derived({ artist: "JPEGMAFIA", title: "Song (feat. Danny Brown)", featuredArtists: ["Danny Brown"] });
+    expect(linksTo(inArtists, "Danny Brown")).toEqual(["featured_artist"]);
+
+    const theArtist = derived({ artist: "Danny Brown", title: "Song (with Danny Brown)" });
+    expect(linksTo(theArtist, "Danny Brown")).toEqual(["performed_by"]);
+  });
+
+  it("leaves the title as tagged and writes no file", () => {
+    const fileId = insertFile({ artist: "JPEGMAFIA", title: "Baby I'm Bleeding (feat. Danny Brown)" });
+    db.prepare("UPDATE nodes SET title = ? WHERE id = ?").run("Baby I'm Bleeding (feat. Danny Brown)", recordingOf(fileId));
+    const before = db.prepare("SELECT tags_raw, file_mtime FROM files WHERE id = ?").get(fileId);
+    deriveLocalEdges(db, fileId);
+
+    expect(db.prepare("SELECT title FROM nodes WHERE id = ?").get(recordingOf(fileId))).toEqual({
+      title: "Baby I'm Bleeding (feat. Danny Brown)",
+    });
+    expect(db.prepare("SELECT tags_raw, file_mtime FROM files WHERE id = ?").get(fileId)).toEqual(before);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM tag_writes").get()).toEqual({ n: 0 });
+  });
+
+  it("re-derives a guest away when the title loses the clause", () => {
+    const fileId = insertFile({ artist: "JPEGMAFIA", title: "Song (feat. Danny Brown)" });
+    deriveLocalEdges(db, fileId);
+    db.prepare("UPDATE files SET tags_raw = ? WHERE id = ?").run(JSON.stringify({ artist: "JPEGMAFIA", title: "Song" }), fileId);
+    deriveLocalEdges(db, fileId);
+
+    expect(personEdges(recordingOf(fileId), "featured_artist")).toEqual([]);
+  });
+});
+
 function makeCredit(title: string): number {
   return (db.prepare("INSERT INTO nodes (type, title) VALUES ('credit', ?) RETURNING id").get(title) as { id: number }).id;
 }
