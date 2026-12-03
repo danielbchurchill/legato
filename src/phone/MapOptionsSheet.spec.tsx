@@ -6,6 +6,8 @@ import { forceSettingsFromSettings, matchPreset } from '../canvas/mapPresets'
 import { NODE_TYPES, nodeSizeSettingKey } from '../canvas/nodeTypes'
 import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
+import { GraphDataContext, type GraphData } from '../canvas/graphContext'
+import type { GraphEdge, GraphNode } from '../canvas/useGraphData'
 import { MapOptionsBody, MapOptionsHeader } from './MapOptionsSheet'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -33,6 +35,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/* The map's graph, for the key: a track by an artist, with a session player
+ * on it. */
+function graph(): GraphData {
+  const nodes = [
+    { id: 1, type: 'artist' },
+    { id: 11, type: 'recording' },
+    { id: 92, type: 'credit' },
+  ] as GraphNode[]
+  return {
+    nodes,
+    edges: [
+      { id: 1, from_node: 11, to_node: 1, type: 'performed_by' },
+      { id: 2, from_node: 11, to_node: 92, type: 'performed_credit' },
+    ] as GraphEdge[],
+    loading: false,
+    refetch: async () => {},
+    byId: new Map(nodes.map((node) => [node.id, node])),
+  }
+}
+
 function render(settings: Settings) {
   const updateSettings = vi.fn(async (_partial: Settings) => undefined)
   const onDone = vi.fn()
@@ -52,10 +74,14 @@ function render(settings: Settings) {
   act(() =>
     root.render(
       createElement(
-        Fragment,
-        null,
-        createElement(MapOptionsHeader, { onDone }),
-        createElement(MapOptionsBody, { settings, updateSettings, mapPresets }),
+        GraphDataContext.Provider,
+        { value: graph() },
+        createElement(
+          Fragment,
+          null,
+          createElement(MapOptionsHeader, { onDone }),
+          createElement(MapOptionsBody, { settings, updateSettings, mapPresets }),
+        ),
       ),
     ),
   )
@@ -84,12 +110,31 @@ describe("the phone's map options sheet (#467)", () => {
     expect(mapPresets.applyPreset).toHaveBeenCalledWith('sprawl')
   })
 
-  it('shows and hides the same kinds of node as the chips over the map, each chip a 44px target', () => {
-    const { button, updateSettings } = render({ showCreditNodes: 'true' })
-    expect(button('people').getAttribute('aria-pressed')).toBe('true')
+  it('shows and hides the same kinds of node and roles as the chips over the map, each chip a 44px target', () => {
+    const { container, button, updateSettings } = render({ showProducers: 'true' })
+    const people = [...container.querySelectorAll('section')].find((section) => section.firstElementChild?.textContent === 'people')!
+    expect([...people.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+      'producers',
+      'engineers',
+      'mixers',
+      'mastering',
+      'players',
+      'others',
+    ])
+    expect(button('producers').getAttribute('aria-pressed')).toBe('true')
+    expect(button('players').getAttribute('aria-pressed')).toBe('false')
     expect(button('albums').className).toContain('touch-target')
-    act(() => button('people').click())
-    expect(updateSettings).toHaveBeenLastCalledWith({ showCreditNodes: 'false' })
+    expect(button('others').className).toContain('touch-target')
+    act(() => button('producers').click())
+    act(() => button('players').click())
+    expect(updateSettings.mock.calls).toEqual([[{ showProducers: 'false' }], [{ showPlayers: 'true' }]])
+  })
+
+  // #592: as the desktop's popover does.
+  it("keys only the lines the map draws, a player's once players are shown", () => {
+    const key = (settings: Settings) => [...render(settings).container.querySelectorAll('ul li')].map((li) => li.textContent)
+    expect(key({})).toEqual(['artist'])
+    expect(key({ showPlayers: 'true' })).toEqual(['artist', 'player'])
   })
 
   it("has the desktop's four switches at the phone's size, producer labels beside artist labels", () => {

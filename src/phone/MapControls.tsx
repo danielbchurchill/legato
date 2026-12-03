@@ -1,6 +1,6 @@
-import type { Ref } from 'react'
+import { Fragment, type Ref } from 'react'
 import { Icon } from '../ui/Icon'
-import { SHOW, isOn, type ShowKey } from '../panels/mapShow'
+import { PEOPLE, SHOW, isOn, type ShowKey } from '../panels/mapShow'
 import type { Settings } from '../hooks/useSettings'
 
 /* What floats over the map on the phone (#389, Legato Mobile v2 "Floating
@@ -10,16 +10,26 @@ import type { Settings } from '../hooks/useSettings'
  * from each side, and fade away as the sheet comes up to large, where the
  * sheet's own dim covers the map. */
 
-/* The handoff's labels, but for its "credits", which the app calls people
- * (mapShow.ts), and each type's colour on the map. The chips show
+/* The handoff's labels and each type's colour on the map. The chips show
  * and hide the same node types the desktop's map options do: the same
  * settings, so the map is the same on both. */
-const CHIP: Record<ShowKey, { label: string; color: string }> = {
-  showArtists: { label: 'artists', color: 'var(--color-node-artist)' },
-  showReleases: { label: 'albums', color: 'var(--color-node-release)' },
-  showTracks: { label: 'tracks', color: 'var(--color-node-recording)' },
-  showCreditNodes: { label: 'people', color: 'var(--color-node-credit)' },
+const KIND_COLOR: Record<ShowKey, string> = {
+  showArtists: 'var(--color-node-artist)',
+  showReleases: 'var(--color-node-release)',
+  showTracks: 'var(--color-node-recording)',
 }
+
+/* #592: the handoff's one "credits" chip, which the app called people, is a
+ * chip per role, as in the map options. Every person is the same colour on
+ * the map, so every role's chip carries it. Nine chips don't fit one row at
+ * 390px, so they stay one row that scrolls sideways, as the four already
+ * did where they ran past the edge, the roles after a hairline. One row
+ * keeps the map the controls cover where it was (MAP_CONTROLS_CLEARANCE),
+ * and a thumb reaches every chip by sliding the row. */
+const CHIPS = [
+  ...SHOW.map(({ key, label, defaultOn }) => ({ key, label, defaultOn, color: KIND_COLOR[key] })),
+  ...PEOPLE.map(({ key, label, defaultOn }) => ({ key, label, defaultOn, color: 'var(--color-node-credit)' })),
+]
 
 /* How far under the status bar the controls end (6 + 48 + 10 + 32), and
  * 16px more: where anything laid out on the map under them starts. The
@@ -82,33 +92,35 @@ export function MapControls({ settings, updateSettings, onOpenSearch, onOpenSett
         >
           <Icon name="sliders" size={16} />
         </button>
-        {/* The chips scroll sideways where a phone can't fit all four
-         * beside the button: 390px leaves the last few pixels of the
-         * fourth past the edge. Padded so each chip's 44px target isn't
+        {/* The chips scroll sideways, since a phone can't fit all nine
+         * beside the button. Padded so each chip's 44px target isn't
          * clipped. */}
         <div
           role="group"
           aria-label="Show on the map"
-          className="scrollbar-none -my-[6px] flex min-w-0 flex-1 gap-[6px] overflow-x-auto py-[6px] pr-[16px]"
+          className="scrollbar-none -my-[6px] flex min-w-0 flex-1 items-center gap-[6px] overflow-x-auto py-[6px] pr-[16px]"
         >
-          {SHOW.map(({ key, defaultOn }) => {
+          {CHIPS.map(({ key, label, defaultOn, color }, i) => {
             const on = isOn(settings, key, defaultOn)
             return (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={on}
-                onClick={() => void updateSettings({ [key]: String(!on) })}
-                // 32px tall, inside a 44px target. No shadow: the handoff's
-                // chips are flat glass.
-                className={`glass relative inline-flex h-[32px] shrink-0 items-center gap-[6px] rounded-[16px] px-[12px] text-secondary font-medium whitespace-nowrap before:absolute before:inset-x-0 before:-inset-y-[6px] before:content-[''] ${
-                  on ? 'text-[var(--color-ink)]' : 'text-[var(--color-ink-2)]'
-                }`}
-                style={{ boxShadow: 'none' }}
-              >
-                <span aria-hidden="true" className="size-[8px] rounded-full" style={{ background: CHIP[key].color }} />
-                {CHIP[key].label}
-              </button>
+              <Fragment key={key}>
+                {/* Where the kinds end and the people begin. */}
+                {i === SHOW.length && <span aria-hidden="true" className="mx-[2px] h-[20px] w-px shrink-0 bg-[var(--color-line-strong)]" />}
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => void updateSettings({ [key]: String(!on) })}
+                  // 32px tall, inside a 44px target. No shadow: the handoff's
+                  // chips are flat glass.
+                  className={`glass relative inline-flex h-[32px] shrink-0 items-center gap-[6px] rounded-[16px] px-[12px] text-secondary font-medium whitespace-nowrap before:absolute before:inset-x-0 before:-inset-y-[6px] before:content-[''] ${
+                    on ? 'text-[var(--color-ink)]' : 'text-[var(--color-ink-2)]'
+                  }`}
+                  style={{ boxShadow: 'none' }}
+                >
+                  <span aria-hidden="true" className="size-[8px] rounded-full" style={{ background: color }} />
+                  {label}
+                </button>
+              </Fragment>
             )
           })}
         </div>

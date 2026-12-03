@@ -7,13 +7,14 @@ import { Button } from '../ui/Button'
 import type { MapPresetId } from '../canvas/mapPresets'
 import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
-import { SHOW, isOn } from './mapShow'
-import { MAP_LAYOUTS, MAP_LINES, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOptionDefaults } from './mapOptionSettings'
+import { PEOPLE, SHOW, isOn } from './mapShow'
+import { MAP_LAYOUTS, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOptionDefaults, useMapLines } from './mapOptionSettings'
 
 /* The map options popover, opened from the map toolbar. It replaces the
  * shipped Music Map settings panel with the choices that change how the
- * map reads: a layout preset, which kinds of node to show, four switches,
- * and five sliders: three forces, node size and line width (#467).
+ * map reads: a layout preset, which kinds of node to show and which people
+ * by role (#592), four switches, and five sliders: three forces, node size
+ * and line width (#467).
  * Everything saves to the server's settings, so it's per library rather
  * than per device, and another device's change shows here as it's made.
  * The phone lays out the same options in a sheet (phone/MapOptionsSheet.tsx).
@@ -23,7 +24,8 @@ import { MAP_LAYOUTS, MAP_LINES, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOp
  * selected, rather than claiming a preset the map isn't in.
  *
  * Under the switches is the key to the line colours (MAP_LINES): what a
- * track's lines lead to. It's the one place the app says what they mean. */
+ * track's lines lead to. It's the one place the app says what they mean,
+ * and it names only the lines the map is drawing (useMapLines). */
 
 type MapOptionsProps = {
   settings: Settings
@@ -50,19 +52,9 @@ export function MapOptions({ settings, updateSettings, mapPresets }: MapOptionsP
         />
       </div>
 
-      <div className="flex flex-col gap-[8px]">
-        <SectionLabel>show</SectionLabel>
-        <div className="flex flex-wrap gap-[6px]">
-          {SHOW.map((item) => {
-            const on = isOn(settings, item.key, item.defaultOn)
-            return (
-              <Chip key={item.key} active={on} onClick={() => void updateSettings({ [item.key]: String(!on) })}>
-                {item.label}
-              </Chip>
-            )
-          })}
-        </div>
-      </div>
+      <ShowChips label="show" items={SHOW} settings={settings} updateSettings={updateSettings} />
+      {/* #592: people by role, each its own setting, all off on a new map. */}
+      <ShowChips label="people" items={PEOPLE} settings={settings} updateSettings={updateSettings} />
 
       <div className="flex flex-col gap-[10px]">
         {MAP_SWITCHES.map((item) => (
@@ -103,21 +95,58 @@ export function MapOptions({ settings, updateSettings, mapPresets }: MapOptionsP
   )
 }
 
+/* A labelled row of show chips, wrapping onto a second line where they
+ * don't fit beside each other. */
+function ShowChips({
+  label,
+  items,
+  settings,
+  updateSettings,
+}: {
+  label: string
+  items: readonly { key: string; label: string; defaultOn: boolean }[]
+  settings: Settings
+  updateSettings: (partial: Settings) => Promise<void>
+}) {
+  return (
+    <div className="flex flex-col gap-[8px]">
+      <SectionLabel>{label}</SectionLabel>
+      <div className="flex flex-wrap gap-[6px]">
+        {items.map((item) => {
+          const on = isOn(settings, item.key, item.defaultOn)
+          return (
+            <Chip key={item.key} active={on} onClick={() => void updateSettings({ [item.key]: String(!on) })}>
+              {item.label}
+            </Chip>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 /* The key to the line colours, in two columns so six rows cost the popover
- * three. Each swatch is a short line, as it is on the map. */
+ * three. Each swatch is a short line, as it is on the map. The grey row
+ * names every role it stands for, so it takes both columns. With nothing
+ * drawn that it could name, the key isn't there. */
 function MapLineKey({ settings }: { settings: Settings }) {
+  const rows = useMapLines(settings)
+  if (rows.length === 0) return null
   return (
     <div className="flex flex-col gap-[8px]">
       <SectionLabel>a track's lines lead to its</SectionLabel>
       <ul className="grid grid-cols-2 gap-x-[12px] gap-y-[6px]">
-        {MAP_LINES.map((line) => (
-          <li key={line.label} className="flex items-center gap-[8px] text-small text-[var(--color-ink-2)]">
+        {rows.map(({ line, label }) => (
+          <li
+            key={line.token + line.label}
+            className={`flex items-center gap-[8px] text-small text-[var(--color-ink-2)] ${line.type === null ? 'col-span-2' : ''}`}
+          >
             <span
               aria-hidden="true"
               className="h-[2px] w-[14px] shrink-0 rounded-full"
               style={{ background: mapLineColour(settings, line) }}
             />
-            {line.label}
+            {label}
           </li>
         ))}
       </ul>

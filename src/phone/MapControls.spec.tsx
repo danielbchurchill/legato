@@ -30,24 +30,36 @@ function render(settings: Settings, hidden = false) {
 }
 
 describe('MapControls', () => {
-  it("shows the node types the map shows, by the desktop's own settings and defaults", () => {
-    const { chip } = render({})
+  it("shows the node types and roles the map shows, by the desktop's own settings and defaults", () => {
+    const { container, chip } = render({})
     expect(chip('artists').getAttribute('aria-pressed')).toBe('true')
     expect(chip('albums').getAttribute('aria-pressed')).toBe('true')
     expect(chip('tracks').getAttribute('aria-pressed')).toBe('true')
-    // Producers and engineers are on the map until switched off, as on
-    // the desktop.
-    expect(chip('people').getAttribute('aria-pressed')).toBe('true')
-    expect(render({ showCreditNodes: 'false' }).chip('people').getAttribute('aria-pressed')).toBe('false')
+    // #592: a chip per role, every one off on a new map, as on the desktop.
+    const roles = ['producers', 'engineers', 'mixers', 'mastering', 'players', 'others']
+    for (const role of roles) expect(chip(role).getAttribute('aria-pressed'), role).toBe('false')
+    expect(render({ showMixers: 'true' }).chip('mixers').getAttribute('aria-pressed')).toBe('true')
+    // One row: the kinds, a hairline, then the roles, all in the group that
+    // scrolls sideways.
+    const group = container.querySelector('[role="group"]')!
+    expect([...group.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['artists', 'albums', 'tracks', ...roles])
+    expect(group.children[3]!.tagName).toBe('SPAN')
+    expect(group.className).toContain('overflow-x-auto')
   })
 
   it('toggles the same settings the map options do', () => {
-    const { chip, updateSettings } = render({ showTracks: 'false', showCreditNodes: 'true' })
+    const { chip, updateSettings } = render({ showTracks: 'false', showProducers: 'true' })
     expect(chip('tracks').getAttribute('aria-pressed')).toBe('false')
     act(() => chip('tracks').click())
-    act(() => chip('people').click())
+    act(() => chip('producers').click())
+    act(() => chip('players').click())
     act(() => chip('artists').click())
-    expect(updateSettings.mock.calls).toEqual([[{ showTracks: 'true' }], [{ showCreditNodes: 'false' }], [{ showArtists: 'false' }]])
+    expect(updateSettings.mock.calls).toEqual([
+      [{ showTracks: 'true' }],
+      [{ showProducers: 'false' }],
+      [{ showPlayers: 'true' }],
+      [{ showArtists: 'false' }],
+    ])
   })
 
   it('draws inactive types in ink-2 and active ones in ink', () => {

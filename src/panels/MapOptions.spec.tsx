@@ -6,6 +6,8 @@ import { forceSettingsFromSettings, matchPreset } from '../canvas/mapPresets'
 import { NODE_TYPES, nodeSizeSettingKey } from '../canvas/nodeTypes'
 import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
+import { GraphDataContext, type GraphData } from '../canvas/graphContext'
+import type { GraphEdge, GraphNode } from '../canvas/useGraphData'
 import { MapOptions } from './MapOptions'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -38,22 +40,60 @@ function fakePresets(settings: Settings): MapPresetHistory {
   return { current, activePreset: matchPreset(current), applyPreset: vi.fn(), restoreDefaults: vi.fn(), undo: vi.fn(), canUndo: false }
 }
 
+/* The map's graph, for the key: an artist's track on an album, produced by
+ * a person who also mixed another of its tracks. */
+const NODES = [
+  [1, 'artist'],
+  [11, 'recording'],
+  [12, 'recording'],
+  [21, 'release'],
+  [75, 'credit'],
+] as const
+const EDGES = [
+  [11, 1, 'performed_by'],
+  [12, 1, 'performed_by'],
+  [11, 21, 'appears_on'],
+  [11, 75, 'produced_by'],
+  [12, 75, 'mixed_by'],
+] as const
+
+function graph(): GraphData {
+  const nodes = NODES.map(([id, type]) => ({ id, type }) as GraphNode)
+  return {
+    nodes,
+    edges: EDGES.map(([from, to, type], i) => ({ id: i + 1, from_node: from, to_node: to, type }) as GraphEdge),
+    loading: false,
+    refetch: async () => {},
+    byId: new Map(nodes.map((node) => [node.id, node])),
+  }
+}
+
 function render(settings: Settings) {
   const updateSettings = vi.fn(async (_partial: Settings) => undefined)
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
   roots.push(root)
-  act(() => root.render(createElement(MapOptions, { settings, updateSettings, mapPresets: fakePresets(settings) })))
+  act(() =>
+    root.render(
+      createElement(
+        GraphDataContext.Provider,
+        { value: graph() },
+        createElement(MapOptions, { settings, updateSettings, mapPresets: fakePresets(settings) }),
+      ),
+    ),
+  )
   const switchFor = (label: string) => container.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!
   const slider = (label: string) => container.querySelector<HTMLElement>(`[role="slider"][aria-label="${label}"]`)!
   const press = (el: HTMLElement, key: string) => act(() => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
-  return { container, updateSettings, switchFor, slider, press }
+  const chip = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label)!
+  const key = () => [...container.querySelectorAll('ul li')].map((li) => li.textContent)
+  return { container, updateSettings, switchFor, slider, press, chip, key }
 }
 
 describe('the map options popover (#467)', () => {
   it('has a producer labels switch beside artist labels, on until it is turned off', () => {
-    const { container, switchFor, updateSettings } = render({ showCreditNodes: 'true' })
+    const { container, switchFor, updateSettings } = render({ showProducers: 'true' })
     const switches = [...container.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label'))
     expect(switches.indexOf('People labels')).toBe(switches.indexOf('Artist labels') + 1)
     expect(switchFor('People labels').getAttribute('aria-checked')).toBe('true')
@@ -104,6 +144,45 @@ describe('the map options popover (#467)', () => {
       showCreditLabels: 'true',
       forceRepelStrength: '150',
       showArtistLabels: 'true',
+    })
+  })
+
+  // #592: people by role.
+  it('shows the three kinds, then a chip per role under people, every role off on a new map', () => {
+    const { container, chip } = render({})
+    const labels = [...container.querySelectorAll('button[aria-pressed]')].map((b) => b.textContent)
+    expect(labels).toEqual(['artists', 'albums', 'tracks', 'producers', 'engineers', 'mixers', 'mastering', 'players', 'others'])
+    expect(chip('artists').getAttribute('aria-pressed')).toBe('true')
+    for (const role of ['producers', 'engineers', 'mixers', 'mastering', 'players', 'others']) {
+      expect(chip(role).getAttribute('aria-pressed'), role).toBe('false')
+    }
+    expect(container.textContent).toContain('people')
+  })
+
+  it('saves each role on its own', () => {
+    const { chip, updateSettings } = render({ showMixers: 'true' })
+    act(() => chip('players').click())
+    act(() => chip('mixers').click())
+    expect(updateSettings.mock.calls).toEqual([[{ showPlayers: 'true' }], [{ showMixers: 'false' }]])
+  })
+
+  it("keys only the lines the map draws: no person's on a new map", () => {
+    expect(render({}).key()).toEqual(['artist', 'album'])
+    // A producer who also mixed draws both lines.
+    expect(render({ showProducers: 'true' }).key()).toEqual(['artist', 'album', 'producer', 'mixer'])
+  })
+
+  it('restores every role to off with the rest', () => {
+    const { chip, updateSettings } = render({ showProducers: 'true', showOtherPeople: 'true' })
+    act(() => chip('Restore defaults').click())
+    expect(updateSettings.mock.calls[0][0]).toMatchObject({
+      showProducers: 'false',
+      showEngineers: 'false',
+      showMixers: 'false',
+      showMastering: 'false',
+      showPlayers: 'false',
+      showOtherPeople: 'false',
+      showTracks: 'true',
     })
   })
 })

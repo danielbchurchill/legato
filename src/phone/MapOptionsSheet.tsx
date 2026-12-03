@@ -9,8 +9,8 @@ import { TouchLayoutContext } from '../ui/touchLayout'
 import type { MapPresetId } from '../canvas/mapPresets'
 import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
-import { MAP_LAYOUTS, MAP_LINES, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOptionDefaults } from '../panels/mapOptionSettings'
-import { SHOW, isOn } from '../panels/mapShow'
+import { MAP_LAYOUTS, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOptionDefaults, useMapLines } from '../panels/mapOptionSettings'
+import { PEOPLE, SHOW, isOn } from '../panels/mapShow'
 
 /* The map options on the phone (#467): everything the desktop's popover
  * holds (panels/MapOptions.tsx), from the same settings, in the sheet.
@@ -69,18 +69,12 @@ export function MapOptionsBody({ settings, updateSettings, mapPresets }: MapOpti
         </Group>
 
         <Group label="show">
-          {/* 32px chips, 12px apart down the rows, so each 44px target
-           * meets the next without covering it. */}
-          <div className="flex flex-wrap gap-x-[8px] gap-y-[12px]">
-            {SHOW.map((item) => {
-              const on = isOn(settings, item.key, item.defaultOn)
-              return (
-                <Chip key={item.key} size="lg" active={on} onClick={() => void updateSettings({ [item.key]: String(!on) })}>
-                  {item.label}
-                </Chip>
-              )
-            })}
-          </div>
+          <ShowChips items={SHOW} settings={settings} updateSettings={updateSettings} />
+        </Group>
+
+        {/* #592: people by role, as the desktop's popover has them. */}
+        <Group label="people">
+          <ShowChips items={PEOPLE} settings={settings} updateSettings={updateSettings} />
         </Group>
 
         <Group label="labels and layout">
@@ -99,21 +93,7 @@ export function MapOptionsBody({ settings, updateSettings, mapPresets }: MapOpti
           </div>
         </Group>
 
-        {/* The key to the line colours, as the desktop's popover has it. */}
-        <Group label="a track's lines lead to its">
-          <ul className="grid grid-cols-2 gap-x-[12px] gap-y-[10px]">
-            {MAP_LINES.map((line) => (
-              <li key={line.label} className="flex items-center gap-[10px] text-[15px] leading-[20px] text-[var(--color-ink-2)]">
-                <span
-                  aria-hidden="true"
-                  className="h-[3px] w-[16px] shrink-0 rounded-full"
-                  style={{ background: mapLineColour(settings, line) }}
-                />
-                {line.label}
-              </li>
-            ))}
-          </ul>
-        </Group>
+        <LineKey settings={settings} />
 
         <Group label="forces and sizes">
           {/* Each label sits closer to its own track than to the slider
@@ -141,5 +121,52 @@ export function MapOptionsBody({ settings, updateSettings, mapPresets }: MapOpti
         </Button>
       </div>
     </TouchLayoutContext.Provider>
+  )
+}
+
+/* 32px chips, 12px apart down the rows, so each 44px target meets the next
+ * without covering it. */
+function ShowChips({
+  items,
+  settings,
+  updateSettings,
+}: {
+  items: readonly { key: string; label: string; defaultOn: boolean }[]
+  settings: Settings
+  updateSettings: (partial: Settings) => Promise<void>
+}) {
+  return (
+    <div className="flex flex-wrap gap-x-[8px] gap-y-[12px]">
+      {items.map((item) => {
+        const on = isOn(settings, item.key, item.defaultOn)
+        return (
+          <Chip key={item.key} size="lg" active={on} onClick={() => void updateSettings({ [item.key]: String(!on) })}>
+            {item.label}
+          </Chip>
+        )
+      })}
+    </div>
+  )
+}
+
+/* The key to the line colours, as the desktop's popover has it: only the
+ * lines the map is drawing, the grey row across both columns. */
+function LineKey({ settings }: { settings: Settings }) {
+  const rows = useMapLines(settings)
+  if (rows.length === 0) return null
+  return (
+    <Group label="a track's lines lead to its">
+      <ul className="grid grid-cols-2 gap-x-[12px] gap-y-[10px]">
+        {rows.map(({ line, label }) => (
+          <li
+            key={line.token + line.label}
+            className={`flex items-center gap-[10px] text-[15px] leading-[20px] text-[var(--color-ink-2)] ${line.type === null ? 'col-span-2' : ''}`}
+          >
+            <span aria-hidden="true" className="h-[3px] w-[16px] shrink-0 rounded-full" style={{ background: mapLineColour(settings, line) }} />
+            {label}
+          </li>
+        ))}
+      </ul>
+    </Group>
   )
 }

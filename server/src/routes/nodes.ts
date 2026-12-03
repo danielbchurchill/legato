@@ -10,6 +10,7 @@ import { nodeCredits } from "../nodeCredits.js";
 import { nodeMetadata } from "../nodeMetadata.js";
 import { broadcast } from "../ws.js";
 import { playTotal } from "../playCounts.js";
+import { CREDIT_ROLE_EDGES } from "../creditRoles.js";
 
 // The one combined graph is always 'tracks' now (since the 2026-08-29 map
 // rework) — 'granularity' persists only because `positions` still keys
@@ -28,16 +29,19 @@ const GRANULARITY = "tracks";
 // draw, and doesn't need a synthetic one for "these belong together" on
 // top of that (physics + the real hierarchy edges already cluster an
 // artist's tracks near that artist node on their own).
+//
+// Issue #592: every role a person is credited with (CREDIT_ROLE_EDGES), not
+// just producer, engineer, mixer and player, since the map options choose
+// which people the map draws by role, and the client reads each person's
+// roles from these lines rather than asking per node. The ones with no
+// colour of their own draw in the map's fallback grey.
 const EDGE_TYPES = [
   "performed_by",
   "appears_on",
   "released_in",
   "featured_artist",
   "released_on",
-  "produced_by",
-  "engineered_by",
-  "performed_credit",
-  "mixed_by",
+  ...CREDIT_ROLE_EDGES,
   // Issue #61: artist-to-artist band membership (enrich/members.ts) — the
   // one edge type in this list that never touches a recording, drawn
   // directly between two artist nodes.

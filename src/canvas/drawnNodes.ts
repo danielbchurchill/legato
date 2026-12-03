@@ -1,13 +1,22 @@
 import type Graph from 'graphology'
 
 /* What the map draws, for what a focus lights and frames (#482). A node can
- * be left off the map two ways. Producers are taken out of the graph while
- * the map options hide them (Canvas.tsx's syncGraph), and a label never
+ * be left off the map two ways. A person is taken out of the graph while the
+ * map options hide every role they hold (inGraph, #592), and a label never
  * reaches it, since the server gives labels no place on the map. The show
  * chips hide artists, albums and tracks where they stand instead: those stay
  * in the graph, and the reducers draw them as hidden. */
 
 export type ShownKinds = { showArtists: boolean; showReleases: boolean; showTracks: boolean }
+
+/** Whether a node goes into the map's graph, and so its physics (#24,
+ * #592): a person only while the map draws them, by their roles
+ * (mapShow.ts's drawsPerson). Every other node the server placed does. An
+ * artist of yours who also produced is an artist node, so this never asks
+ * about them (#273). */
+export function inGraph(node: { id: number; type: string }, drawsPerson: (id: number) => boolean): boolean {
+  return node.type !== 'credit' || drawsPerson(node.id)
+}
 
 /** Whether the show chips hide a kind of node the graph keeps. */
 export function hiddenByShow(type: string | undefined, show: ShownKinds): boolean {

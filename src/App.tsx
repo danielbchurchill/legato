@@ -26,7 +26,7 @@ import { isSharedMapSetting, mapSwitchOn } from './panels/mapOptionSettings'
 import { CollectionsPanel } from './panels/CollectionsPanel'
 import { HealthPanel } from './panels/HealthPanel'
 import { InsightsPanel } from './panels/InsightsPanel'
-import { mapDraws } from './panels/mapShow'
+import { useMapDraws, useShownRoles } from './panels/mapShow'
 import { SettingsPanel } from './panels/SettingsPanel'
 import { AccountPanel } from './panels/AccountPanel'
 import { NowPlaying } from './panels/NowPlaying'
@@ -300,7 +300,8 @@ function Workspace({
   const showArtists = settings.showArtists !== 'false'
   const showReleases = settings.showReleases !== 'false'
   const showTracks = settings.showTracks !== 'false'
-  const showCreditNodes = mapDraws(settings, 'credit')
+  const shownRoles = useShownRoles(settings)
+  const mapDraws = useMapDraws(settings)
   const showArtistLabels = settings.showArtistLabels !== 'false'
   const showCreditLabels = settings.showCreditLabels !== 'false'
   const colourEdgesByType = mapSwitchOn(settings, 'colourEdgesByType')
@@ -509,7 +510,7 @@ function Workspace({
       case 'worklist':
         return <HealthPanel view={leftView} onNavigate={setLeftView} onFocusNode={focusNode} />
       case 'insights':
-        return <InsightsPanel onOpenNode={openDetails} onShowOnMap={showOnMap} drawsKind={(type) => mapDraws(settings, type)} />
+        return <InsightsPanel onOpenNode={openDetails} onShowOnMap={showOnMap} drawsNode={mapDraws} />
       case 'settings':
         return (
           <SettingsPanel
@@ -553,7 +554,7 @@ function Workspace({
       showArtists={showArtists}
       showReleases={showReleases}
       showTracks={showTracks}
-      showCreditNodes={showCreditNodes}
+      shownRoles={shownRoles}
       showArtistLabels={showArtistLabels}
       showCreditLabels={showCreditLabels}
       colourEdgesByType={colourEdgesByType}

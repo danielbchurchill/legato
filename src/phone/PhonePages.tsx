@@ -8,7 +8,7 @@ import { Icon } from '../ui/Icon'
 import { TouchLayoutContext } from '../ui/touchLayout'
 import { HealthPage } from './HealthPage'
 import { InsightsPanel } from '../panels/InsightsPanel'
-import { mapDraws } from '../panels/mapShow'
+import { useMapDraws } from '../panels/mapShow'
 import { openPhoneNode } from './nodeDetail'
 import { SettingsPage } from './SettingsPage'
 import { closePhonePages, closePhonePagesThen, popPhonePage, pushPhonePage, usePhonePages, worklistOf, type PhonePage } from './navigation'
@@ -100,14 +100,13 @@ export function PhonePages({
     // A name opens its detail over the map, and back from it goes to the
     // map: a detail opens in the sheet, which a pushed page covers.
     content = (
-      <InsightsPanel
-        phone
+      <PhoneInsights
+        settings={settings}
         onOpenNode={(id) => closePhonePagesThen(() => openPhoneNode(id))}
         onShowOnMap={(ids) => {
           closePhonePages()
           onShowAllOnMap(ids)
         }}
-        drawsKind={(type) => mapDraws(settings, type)}
       />
     )
   } else {
@@ -191,4 +190,19 @@ function PageFrame({ page, platform, back, children }: { page: PushedPage; platf
       </div>
     </section>
   )
+}
+
+/* Insights' page, which says what the map leaves out by the map options'
+ * chips: a person by their roles, read from the map's graph (#592). */
+function PhoneInsights({
+  settings,
+  onOpenNode,
+  onShowOnMap,
+}: {
+  settings: Settings
+  onOpenNode: (id: number) => void
+  onShowOnMap: (ids: number[]) => void
+}) {
+  const drawsNode = useMapDraws(settings)
+  return <InsightsPanel phone onOpenNode={onOpenNode} onShowOnMap={onShowOnMap} drawsNode={drawsNode} />
 }

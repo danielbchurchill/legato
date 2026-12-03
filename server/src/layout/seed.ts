@@ -2,6 +2,7 @@ import type { Database } from "../sqlite.js";
 import { writeInChunks } from "../writeInChunks.js";
 import { computeClusteredSeeds, type ClusterInput, type Seed } from "./cluster.js";
 import { seedBridgeMembers } from "../entities/bridges.js";
+import { CREDIT_ROLE_EDGES } from "../creditRoles.js";
 
 export type { Seed };
 
@@ -21,6 +22,9 @@ function isPositionsLocked(db: Database): boolean {
     | undefined;
   return row?.value === "true";
 }
+
+// The role edges as an SQL list. Constants, so inlining them is safe.
+const ROLE_LIST = CREDIT_ROLE_EDGES.map((type) => `'${type}'`).join(", ");
 
 // seed_version only bumps when the computed position actually differs — a
 // no-op recompute (nothing about the underlying data changed) must leave
@@ -101,8 +105,9 @@ export function trackCellInputs(db: Database): ClusterInput[] {
 // randomness on first paint, not something that has to be precise the way
 // a permanent static layout would.
 //
-// #24: credit nodes (producers/engineers) join release/artist as a third
-// centroid-seeded entity type below. Before this, 'credit' nodes existed in
+// #24: credit nodes (the people credited on a track, every role of them
+// since #592) join release/artist as a third centroid-seeded entity type
+// below. Before this, 'credit' nodes existed in
 // the DB (match/edges.ts and enrich/credits.ts both write them) but never
 // got a position row at all, so routes/nodes.ts's `/nodes` — which serves
 // the graph by joining on this table — never returned them: the data was
@@ -128,20 +133,20 @@ export function recomputeTracksLayout(
   // Issue #466: a bridge member, the one artists row with no tracks, starts
   // between the artists it links (entities/bridges.ts).
   const bridgeSeeds = seedBridgeMembers(db, artistSeeds);
-  // #24: 'credit' nodes (producer/engineer people — server/src/match/edges.ts's
-  // local-tag credits and server/src/enrich/credits.ts's MusicBrainz-relation
-  // credits both write these) get seeded the same way, scoped to nodes
-  // actually credited as a producer or engineer on some recording. Other
-  // credit roles (mixer, mastering engineer, arranger, ...) also land on
-  // 'credit' nodes via the same findOrCreateCreditNode, but are deliberately
-  // left unpositioned here — #24 is scoped to producer/engineer nodes, not a
-  // general "every kind of session credit" graph. The entitySql is derived
-  // from the edges themselves, not a `SELECT id FROM nodes WHERE type =
-  // 'credit'` universe (unlike releaseSeeds/artistSeeds above, which do have
-  // a dedicated table naming every such entity) — there's no "credit"-scoped
-  // catalogue table to enumerate against, and scoping to the edges directly
-  // means a credit node with only e.g. a mixed_by edge never round-trips
-  // through an upsert-then-immediately-deleted cycle below.
+  // #24: 'credit' nodes (the people credited on a track who aren't artists
+  // of yours: server/src/match/edges.ts's local-tag credits and
+  // server/src/enrich/credits.ts's MusicBrainz-relation credits both write
+  // these) get seeded the same way. The entitySql is derived from the edges
+  // themselves, not a `SELECT id FROM nodes WHERE type = 'credit'` universe
+  // (unlike releaseSeeds/artistSeeds above, which do have a dedicated table
+  // naming every such entity): there's no "credit"-scoped catalogue table to
+  // enumerate against, and scoping to the edges means a credit node no edge
+  // credits never round-trips through an upsert-then-immediately-deleted
+  // cycle below.
+  //
+  // Issue #592: every role, where #24 seeded only producers and engineers,
+  // so the map options' chip for each role has someone to draw. A person's
+  // seed is the middle of every track any role of theirs is on.
   //
   // Issue #273: a producer who also performs is one artist node now, and
   // keeps the artist seed above. Seeding it again here would move it to the
@@ -150,8 +155,8 @@ export function recomputeTracksLayout(
     db,
     seeds,
     `SELECT DISTINCT e.to_node AS node_id FROM edges e JOIN nodes n ON n.id = e.to_node AND n.type = 'credit'
-      WHERE e.type IN ('produced_by', 'engineered_by')`,
-    ["produced_by", "engineered_by"],
+      WHERE e.type IN (${ROLE_LIST})`,
+    [...CREDIT_ROLE_EDGES],
   );
 
   const locked = options?.ignoreLock ? false : isPositionsLocked(db);
@@ -166,7 +171,7 @@ export function recomputeTracksLayout(
   // the old separate albums/artists granularities) — upsertSeeds only ever
   // inserts/updates the sets handed to it above, it never deletes what it
   // didn't write, so anything outside "a recording that still has a file,
-  // a release, an artist, or a produced_by/engineered_by credit" would
+  // a release, an artist, or a person credited with a role (#592)" would
   // otherwise linger forever — the last of those is also what retires a
   // credit node's position again once its last qualifying edge is gone
   // (a corrected tag, a re-match), the same way a deleted release/artist
@@ -184,7 +189,7 @@ export function recomputeTracksLayout(
             WHERE n.type = 'recording' AND EXISTS (SELECT 1 FROM files f WHERE f.recording_node_id = n.id)
            UNION SELECT node_id FROM albums
            UNION SELECT node_id FROM artists
-           UNION SELECT DISTINCT to_node FROM edges WHERE type IN ('produced_by', 'engineered_by')
+           UNION SELECT DISTINCT to_node FROM edges WHERE type IN (${ROLE_LIST})
          )`,
     )
     .all() as { nodeId: number }[];
@@ -193,7 +198,7 @@ export function recomputeTracksLayout(
        AND NOT EXISTS (SELECT 1 FROM nodes n JOIN files f ON f.recording_node_id = n.id WHERE n.id = ? AND n.type = 'recording')
        AND NOT EXISTS (SELECT 1 FROM albums WHERE node_id = ?)
        AND NOT EXISTS (SELECT 1 FROM artists WHERE node_id = ?)
-       AND NOT EXISTS (SELECT 1 FROM edges WHERE to_node = ? AND type IN ('produced_by', 'engineered_by'))`,
+       AND NOT EXISTS (SELECT 1 FROM edges WHERE to_node = ? AND type IN (${ROLE_LIST}))`,
   );
   writeInChunks(db, stale, ({ nodeId }) => remove.run(nodeId, nodeId, nodeId, nodeId, nodeId));
 }
@@ -201,7 +206,7 @@ export function recomputeTracksLayout(
 // An entity's initial seed in the combined graph: the centroid of whichever
 // of its own recordings already have a seed position (a release via its
 // recordings' appears_on edges, an artist via their performed_by edges, a
-// credit node via the recordings that credit it produced_by/engineered_by —
+// credit node via the recordings that credit it with any role (#592) —
 // recording is always the edge's from_node side in every case). An entity
 // with no such recordings yet (freshly matched, nothing scanned under it)
 // falls back to the origin rather than being left out — still gets *a*
@@ -210,8 +215,8 @@ export function recomputeTracksLayout(
 // isn't silently dropped" reasoning upsertSeeds' locked branch already
 // applies one level down.
 //
-// edgeTypes is plural (#24) — a credit node can be reached by either
-// produced_by or engineered_by, both counting toward the same centroid,
+// edgeTypes is plural (#24) — a credit node can be reached by any of its
+// roles (CREDIT_ROLE_EDGES, #592), all counting toward the same centroid,
 // unlike release/artist which each have exactly one qualifying edge type.
 function centroidSeeds(
   db: Database,

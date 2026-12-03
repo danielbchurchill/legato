@@ -9,7 +9,8 @@ import { useGraph } from './graphContext'
 import { EDGE_COLOR } from './edgeTypes'
 import { edgeWidthPx } from './edgeWidth'
 import { computeClusters } from './clusters'
-import { boxOf, drawnKeys, hiddenByShow } from './drawnNodes'
+import { boxOf, drawnKeys, hiddenByShow, inGraph } from './drawnNodes'
+import { drawsPerson, personRoles, type PeopleKey } from '../panels/mapShow'
 import { createForceSimulation, type ForceSimulationHandle, type SimNodeInput } from './forceSimulation'
 import { useScanStatus } from '../hooks/useScanStatus'
 import { FOLLOW_EASE_PER_TICK, FOLLOW_TARGET_EVERY_TICKS, cameraMoved, easeBBoxToward, type BBox } from './followBuild'
@@ -558,23 +559,23 @@ function hasPosition(node: GraphNode): boolean {
  * the ones it added at their saved resting spot (#274), which the
  * simulation shows as they are.
  *
- * Producer and engineer credits are opt-in (#24) and are left out of the
- * graph entirely when off, physics included: they're new to an
- * already-tuned map. The other "show" toggles only hide nodes at render
- * time (the node reducer), so hiding tracks doesn't change the shape of the
- * map, only what's drawn on it. */
+ * A person whose roles are all hidden is left out of the graph entirely,
+ * physics included (inGraph, #24, #592): a person the map options hide
+ * shouldn't pull on the map they're not drawn on. The other "show" toggles
+ * only hide nodes at render time (the node reducer), so hiding tracks
+ * doesn't change the shape of the map, only what's drawn on it. */
 function syncGraph(
   graph: Graph,
   nodes: GraphNode[],
   edges: GraphEdge[],
-  showCreditNodes: boolean,
+  drawsPerson: (id: number) => boolean,
   sizeOf: (node: GraphNode) => number,
   colors: ThemeColors,
 ): Map<string, Point> {
   const wantedNodes = new Map<string, GraphNode>()
   for (const node of nodes) {
     if (!hasPosition(node)) continue // no position yet — nothing to plot
-    if (node.type === 'credit' && !showCreditNodes) continue
+    if (!inGraph(node, drawsPerson)) continue
     wantedNodes.set(nodeKey(node.id), node)
   }
 
@@ -640,13 +641,14 @@ type Props = {
   showArtists: boolean
   showReleases: boolean
   showTracks: boolean
-  /** Map options "show producers" (#24) — unlike the three above, this
-   * gates whether credit nodes exist in the graph at all. */
-  showCreditNodes: boolean
+  /** Map options' role chips (#592): a person is drawn while any role they
+   * hold is on. Unlike the three above, this gates whether a person is in
+   * the graph at all. useShownRoles keeps it one set until a chip moves. */
+  shownRoles: ReadonlySet<PeopleKey>
   /** Map options "artist labels". */
   showArtistLabels: boolean
-  /** Map options "producer labels" (#467): with it off, producer and
-   * engineer nodes stay on the map without their names. */
+  /** Map options "People labels" (#467): with it off, people stay on the
+   * map without their names. */
   showCreditLabels: boolean
   /** Map options "colour edges by type": type hues on every edge, not just
    * a selection's cluster. */
@@ -705,8 +707,8 @@ export type CanvasHandle = {
   /** #468: lights a set of nodes and only the edges between them, and
    * frames them in the map the shell leaves showing, selecting nothing: an
    * Insights card's bridge, family or path, shown whole. Nodes the map
-   * doesn't draw (#482: a hidden producer, a label, a kind the show chips
-   * hide) are left out of both. Selecting a node, clicking the empty map or
+   * doesn't draw (#482: a person whose roles are hidden, a label, a kind
+   * the show chips hide) are left out of both. Selecting a node, clicking the empty map or
    * another call ends it. False, changing nothing, when the map draws none
    * of them. */
   focusNodes: (nodeIds: number[]) => boolean
@@ -747,7 +749,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     showArtists,
     showReleases,
     showTracks,
-    showCreditNodes,
+    shownRoles,
     showArtistLabels,
     showCreditLabels,
     colourEdgesByType,
@@ -905,7 +907,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
 
   // #468: frames a set as frameNode frames a cluster, its middle at the
   // middle of the map left showing, and lights it in place of any hover.
-  // #482: only what the map draws. A hidden producer or a label is lit by
+  // #482: only what the map draws. A hidden person or a label is lit by
   // nobody, so its place mustn't widen the frame or move its middle.
   const focusNodes = useCallback(
     (nodeIds: number[]): boolean => {
@@ -2207,7 +2209,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           return OTHER_SIZE
       }
     }
-    const addedAtRest = syncGraph(graph, nodes, edges, showCreditNodes, sizeOf, themeColorsRef.current)
+    const roles = personRoles(edges)
+    const addedAtRest = syncGraph(graph, nodes, edges, (id) => drawsPerson(roles.get(id), shownRoles), sizeOf, themeColorsRef.current)
     onStatsRef.current?.({ nodes: graph.order, edges: graph.size })
     const saved = savedPositionsRef.current
     for (const key of saved.keys()) if (!graph.hasNode(key)) saved.delete(key)
@@ -2242,7 +2245,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         followBuildRef.current = { camera: { x, y, ratio, angle } }
       }
     }
-  }, [nodes, edges, loading, showCreditNodes, clusters, visibleArea])
+  }, [nodes, edges, loading, shownRoles, clusters, visibleArea])
 
   // Each artist's glow colour: the average of its records' cover colours
   // (eight at most — enough to find the mean), or its own photo's for an
