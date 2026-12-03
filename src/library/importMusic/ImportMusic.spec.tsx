@@ -9,8 +9,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const invoke = vi.fn()
 const wsHandlers = new Map<string, (payload?: unknown) => void>()
+// What the Rust side emits (import://reading, import://progress), by name.
+const tauriEvents = new Map<string, (event: { payload: unknown }) => void>()
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: (...args: unknown[]) => invoke(...args) }))
-vi.mock('@tauri-apps/api/event', () => ({ listen: () => Promise.resolve(() => {}) }))
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: (name: string, handler: (event: { payload: unknown }) => void) => {
+    tauriEvents.set(name, handler)
+    return Promise.resolve(() => tauriEvents.delete(name))
+  },
+}))
 vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ onDragDropEvent: () => Promise.resolve(() => {}) }) }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 vi.mock('../../config/serverHost', () => ({ API_BASE: 'http://192.0.2.1:8910/api/v1' }))
@@ -23,7 +30,7 @@ vi.mock('../../hooks/useWs', () => ({
 
 const { ImportMusic } = await import('./ImportMusic')
 const { openImportMusic } = await import('./openImportMusic')
-const { localPath, formatBytes } = await import('./importMusicApi')
+const { localPath, formatBytes, PROGRESS_EVENT, READING_EVENT } = await import('./importMusicApi')
 
 const FOLDERS = [
   {
@@ -137,6 +144,7 @@ afterEach(() => {
   root = null
   document.body.innerHTML = ''
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 async function settle() {
@@ -156,6 +164,25 @@ function button(label: string): HTMLButtonElement {
 async function openWith(paths: string[]) {
   await act(async () => openImportMusic(paths))
   await settle()
+}
+
+async function emit(name: string, payload: unknown) {
+  const handler = tauriEvents.get(name)
+  if (!handler) throw new Error(`nothing listens for ${name}`)
+  await act(async () => handler({ payload }))
+}
+
+function bar(label: string): HTMLElement {
+  const found = document.querySelector(`[role="progressbar"][aria-label="${label}"]`)
+  if (!found) throw new Error(`no "${label}" bar in: ${text()}`)
+  return found as HTMLElement
+}
+
+/** A promise the test settles itself, for a call that's still running. */
+function pending<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
 }
 
 describe('ImportMusic', () => {
@@ -204,6 +231,50 @@ describe('ImportMusic', () => {
     expect(text()).toContain('Legato is adding them to your library')
     await act(async () => wsHandlers.get('scan:done')?.({ jobId: 9 }))
     expect(text()).toContain('in your library now')
+  })
+
+  // #586: Progress takes 0 to 100, and a fraction left both bars at the start.
+  it('fills the reading bar by tracks read', async () => {
+    const reading = pending<typeof FOLDERS>()
+    invoke.mockImplementation(async (command: string) => (command === 'import_read_folders' ? reading.promise : null))
+    await openWith(['/Users/someone/Downloads'])
+    await emit(READING_EVENT, { done: 3, total: 4 })
+    expect(bar('Reading the folders').getAttribute('aria-valuenow')).toBe('75')
+    expect(text()).toContain('reading tags · 3 of 4 tracks')
+    await act(async () => reading.resolve(FOLDERS))
+    await settle()
+  })
+
+  it('fills the copying bar by bytes sent, and says how long is left once it knows', async () => {
+    const sending = pending<object>()
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'import_read_folders') return FOLDERS
+      if (command === 'import_upload') return sending.promise
+      return null
+    })
+    await openWith(['/Users/someone/Downloads'])
+    await act(async () => button('copy 2 albums').click())
+    await settle()
+    expect(bar('Copying').getAttribute('aria-valuenow')).toBe('0')
+
+    // One byte a second of 150: after the warm-up, 144 bytes are about 2 min.
+    const clock = vi.spyOn(Date, 'now')
+    const at = async (seconds: number, done: number) => {
+      clock.mockReturnValue(1_000_000 + seconds * 1000)
+      await emit(PROGRESS_EVENT, { n: 0, fileBytes: done, fileSize: 100, doneBytes: done, totalBytes: 150 })
+    }
+    await at(0, 0)
+    await at(3, 3)
+    expect(text()).not.toContain('left')
+    await at(6, 6)
+    expect(text()).toContain('6 bytes of 150 bytes · about 2 min left')
+    await at(30, 30)
+    expect(bar('Copying').getAttribute('aria-valuenow')).toBe('20')
+    expect(text()).toContain('1 of 2 files · 30 bytes of 150 bytes · about 2 min left')
+
+    await act(async () => sending.resolve({ copied: 2, alreadyThere: 0, failed: [], cancelled: false, stopped: null }))
+    await settle()
+    expect(text()).toContain('Copied 2 files.')
   })
 
   it("won't copy while two albums would share a folder", async () => {
