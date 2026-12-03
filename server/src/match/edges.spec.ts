@@ -597,6 +597,53 @@ describe("deriveLocalEdges — guests the title names", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM tag_writes").get()).toEqual({ n: 0 });
   });
 
+  // The rules an artist line splits by include #590's: names the library
+  // already knows from some other line.
+  it("splits a clause's guests on artists the library already knows", () => {
+    derived({ artist: "Danny Brown", title: "Ain't It Funny" });
+    derived({ artist: "Kenny Beats", title: "Still" });
+
+    expect(personEdges(derived({ artist: "JPEGMAFIA", title: "Song (feat. Danny Brown & Kenny Beats)" }), "featured_artist")).toEqual([
+      "Danny Brown",
+      "Kenny Beats",
+    ]);
+    expect(personEdges(derived({ artist: "JPEGMAFIA", title: "Song feat. Danny Brown, Kenny Beats" }), "featured_artist")).toEqual([
+      "Danny Brown",
+      "Kenny Beats",
+    ]);
+  });
+
+  it("makes a guest the title names alone an artist the library knows for other lines", () => {
+    derived({ artist: "Cage The Elephant", title: "Cigarette Daydreams" });
+    derived({ artist: "The Kills", title: "Doing It to Death (feat. Alison Mosshart)" });
+
+    expect(personEdges(derived({ artist: "Cage The Elephant, Alison Mosshart" }), "performed_by")).toEqual([
+      "Cage The Elephant",
+      "Alison Mosshart",
+    ]);
+  });
+
+  // As with two artist lines: a split the library made, in a title or not,
+  // never makes a name known to another line.
+  // Three titles, so each line derived still has two others naming him: the
+  // one being derived has dropped its own edges, which alone would hide it.
+  it("never rests a split on another title's split the library made", () => {
+    const others = ["Kenny Beats", "Robyn", "Lykke Li"];
+    for (const artist of others) derived({ artist, title: `${artist} Song` });
+    const own = insertFile({ artist: "Danny Brown", title: "Ain't It Funny" });
+    deriveLocalEdges(db, own);
+    const songs = others.map((guest) => insertFile({ artist: "JPEGMAFIA", title: `Song (feat. Danny Brown & ${guest})` }));
+    for (const fileId of songs) deriveLocalEdges(db, fileId);
+    const guests = () => songs.map((fileId) => personEdges(recordingOf(fileId), "featured_artist"));
+    expect(guests()).toEqual(others.map((guest) => ["Danny Brown", guest]));
+
+    // His own record goes missing: only the splits still name him.
+    db.prepare("UPDATE files SET missing_since = datetime('now') WHERE id = ?").run(own);
+    for (const fileId of songs) deriveLocalEdges(db, fileId);
+
+    expect(guests()).toEqual(others.map((guest) => [`Danny Brown & ${guest}`]));
+  });
+
   it("re-derives a guest away when the title loses the clause", () => {
     const fileId = insertFile({ artist: "JPEGMAFIA", title: "Song (feat. Danny Brown)" });
     deriveLocalEdges(db, fileId);

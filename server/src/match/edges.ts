@@ -339,16 +339,18 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
 }
 
 // Issue #590: the artist nodes named after a whole joined line, with each
-// recording whose performer line still credits one. It reads every artist
-// node's title, by an index whose first column is the type: there's no
-// index on what a title contains, and the titles with a joiner are few.
+// recording whose performer line still credits one, or, from #591, whose
+// title's feature clause does. It reads every artist node's title, by an
+// index whose first column is the type: there's no index on what a title
+// contains, and the titles with a joiner are few.
 const JOINED_LINES_SQL = `SELECT DISTINCT n.title, e.from_node AS recording FROM nodes n
-    JOIN edges e ON e.to_node = n.id AND e.source = 'local' AND e.type = 'performed_by'
+    JOIN edges e ON e.to_node = n.id AND e.source = 'local' AND e.type IN ('performed_by', 'featured_artist')
    WHERE n.type = 'artist' AND (instr(n.title, ',') > 0 OR instr(n.title, '&') > 0)`;
 
 /** Issue #590: the present files of every recording that still credits a
  *  line joined by "," or "&" as one artist, when its line, split again
- *  now, would no longer credit it: the library has come to know every
+ *  now, would no longer credit it (its artist line, or since #591 the
+ *  guests its title names, "feat. X & Y"): the library has come to know every
  *  name on it since the line was last derived. The order of arrival is why.
  *  "Cage The Elephant, Alison Mosshart", scanned before the albums that
  *  name its artists, splits once they're in, but nothing about the old file
@@ -376,7 +378,12 @@ export function filesTheLibraryNowSplits(db: Database): number[] {
     if (splitArtistCredit(title, withLibrary([], nodeExists)).length < 2) continue;
     const tags = parseTagsRaw((lastFile.get(recording) as { tags_raw: string | null } | undefined)?.tags_raw ?? null);
     if (!tags) continue;
-    const credited = splitArtistCredit(tags.artist, performerEvidence(db, recording, tags)).map(artistNameKey);
+    const evidence = performerEvidence(db, recording, tags);
+    const credited = [
+      ...splitArtistCredit(tags.artist, evidence),
+      ...extraCreditedArtists(tags.artist, tags.featuredArtists),
+      ...titleFeaturedArtists(tags.title, evidence),
+    ].map(artistNameKey);
     if (!credited.includes(artistNameKey(title))) recordings.add(recording);
   }
 

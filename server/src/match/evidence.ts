@@ -1,6 +1,6 @@
 import type { Database } from "../sqlite.js";
 import type { MbArtistCredit } from "../enrich/mbClient.js";
-import { extraCreditedArtists, splitArtistCredit, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
+import { extraCreditedArtists, splitArtistCredit, titleFeaturedArtists, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
 import { artistNameKey, artistsByKeyQuery } from "./artistLookup.js";
 
 // Issue #273: the names that let splitArtistCredit (scan/artist-credit.ts)
@@ -60,7 +60,8 @@ function explicitPerformerEvidence(db: Database, recordingNodeId: number, tags: 
 // the one the split name would then find) that another recording with a
 // file credits as its performer or featured artist, by a line that names it
 // without the library's help: on its own, through the separators, or
-// through that recording's own ARTISTS tag or MusicBrainz credit.
+// through that recording's own ARTISTS tag or MusicBrainz credit. A guest
+// its title names (#591) counts the same way.
 //
 // That last condition is what makes the order of arrival not matter. Two
 // joined lines that share a name nobody credits alone ("Cage The Elephant,
@@ -80,11 +81,12 @@ const CREDITED_ELSEWHERE_SQL = `SELECT DISTINCT e.from_node AS recording FROM no
      AND EXISTS (SELECT 1 FROM files f WHERE f.recording_node_id = e.from_node AND f.missing_since IS NULL)
    LIMIT 50`;
 
-type LineTags = EvidenceTags & { artist?: string | null };
+type LineTags = EvidenceTags & { artist?: string | null; title?: string | null };
 
 /** Names a recording's own tags credit as performers without asking the
  *  library: its artist line split by the separators and its own evidence,
- *  and its featured artists. */
+ *  its featured artists, and the guests its title names, split the same
+ *  way (#591). */
 function namesCreditedOnTheirOwn(db: Database, recordingNodeId: number): Set<string> {
   const files = db
     .prepare("SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL")
@@ -98,9 +100,11 @@ function namesCreditedOnTheirOwn(db: Database, recordingNodeId: number): Set<str
       continue;
     }
     if (!tags) continue;
+    const explicit = explicitPerformerEvidence(db, recordingNodeId, tags);
     const credited = [
-      ...splitArtistCredit(tags.artist, explicitPerformerEvidence(db, recordingNodeId, tags)),
+      ...splitArtistCredit(tags.artist, explicit),
       ...extraCreditedArtists(tags.artist, tags.featuredArtists),
+      ...titleFeaturedArtists(tags.title, explicit),
     ];
     for (const name of credited) keys.add(artistNameKey(name));
   }

@@ -469,6 +469,26 @@ describe("a recompute's local edges (#323)", () => {
     });
   });
 
+  it("splits a title's guests once the albums that name them arrive", () => {
+    const song = addFile("/music/J/1.flac", { artist: "JPEGMAFIA", title: "Song (feat. Danny Brown & Kenny Beats)", album: "Veteran" });
+    recompute(db);
+    expect(linked(song.recording, "featured_artist")).toEqual(["Danny Brown & Kenny Beats"]);
+
+    for (const [filePath, artist] of [
+      ["/music/Danny/1.flac", "Danny Brown"],
+      ["/music/Kenny/1.flac", "Kenny Beats"],
+    ] as const) {
+      deriveLocalEdges(db, addFile(filePath, { artist, album: artist }).fileId);
+    }
+    expect(pendingPaths()).not.toContain("/music/J/1.flac");
+    recompute(db);
+
+    expect(linked(song.recording, "featured_artist")).toEqual(["Danny Brown", "Kenny Beats"]);
+    expect(db.prepare("SELECT id FROM nodes WHERE title = 'Danny Brown & Kenny Beats'").get()).toBeUndefined();
+    expectSameAsDerivingEveryFile();
+    expect(deriveChangedLocalEdges(db)).toEqual({ files: 0, everyFile: false });
+  });
+
   it("derives every file on the first run after the migration, which stores no rules", () => {
     const files = [1, 2].map((n) => addFile(`/music/${n}/1.flac`, { artist: `Artist ${n}` }));
     // What the migration leaves on a library that already has its edges.
