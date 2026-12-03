@@ -1,7 +1,7 @@
 import type { Database } from "../sqlite.js";
 import { writeInChunks } from "../writeInChunks.js";
 import { albumFolder } from "./albumIdentity.js";
-import { deriveLocalEdges } from "./edges.js";
+import { deriveLocalEdges, filesTheLibraryNowSplits } from "./edges.js";
 import { LOCAL_EDGE_RULES_HASH } from "./localEdgeRules.js";
 import { ALBUM_FOLDER_SQL, AlbumFolders, albumFolderParams } from "./releases.js";
 
@@ -14,6 +14,10 @@ import { ALBUM_FOLDER_SQL, AlbumFolders, albumFolderParams } from "./releases.js
 // folder, so a file's arrival, departure or new tags can move its
 // neighbours' album too. When the rules themselves have changed since every
 // file was last derived (match/localEdgeRules.ts), it derives every file.
+// Issue #590: after either, it derives the files whose line joined by ","
+// or "&" the library would now split (match/edges.ts's
+// filesTheLibraryNowSplits), which no trigger can queue: what changed is
+// another file, and nothing in it names the joined line.
 
 type Pending = { id: number; path: string };
 
@@ -62,6 +66,16 @@ export function deriveChangedLocalEdges(db: Database): DerivedLocalEdges {
   const albums = new AlbumFolders(db);
   writeInChunks(db, files, (id) => deriveLocalEdges(db, id, albums));
 
+  // Issue #590: a line joined by "," or "&" splits once every name on it is
+  // an artist the library knows from another line, and a file that arrived
+  // above can be what makes it one. The old line's file queued nothing, so
+  // the lines that would split now are found and derived here. Those
+  // splits never make a name known to another line (match/evidence.ts's
+  // libraryArtists counts only lines that name it without the library), so
+  // one sweep after the pass is all it takes.
+  const splits = filesTheLibraryNowSplits(db);
+  writeInChunks(db, splits, (id) => deriveLocalEdges(db, id, albums));
+
   // Only once every file above has committed: a run that stops partway
   // leaves the queue, and the stored rules, for the next one to finish.
   const read = pending.length > 0 ? pending[pending.length - 1]!.id : 0;
@@ -69,5 +83,5 @@ export function deriveChangedLocalEdges(db: Database): DerivedLocalEdges {
     if (read > 0) db.prepare("DELETE FROM local_edges_pending WHERE id <= ?").run(read);
     if (everyFile) db.prepare("UPDATE local_edges_rules SET hash = ? WHERE id = 1").run(LOCAL_EDGE_RULES_HASH);
   })();
-  return { files: files.length, everyFile };
+  return { files: files.length + splits.length, everyFile };
 }
