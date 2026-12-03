@@ -2,9 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { BALANCED_FORCE_SETTINGS, MAP_PRESETS, matchPreset, forceSettingsFromSettings } from '../canvas/mapPresets'
 import { NODE_TYPES, nodeSizeSettingKey, resolveNodeSizeMultipliers } from '../canvas/nodeTypes'
 import { resolveEdgeWidthScale } from '../canvas/edgeWidth'
-import { MAP_LINES, MAP_SLIDERS, MAP_SWITCHES, isSharedMapSetting, mapLineColour, mapOptionDefaults, mapSwitchOn } from './mapOptionSettings'
+import {
+  MAP_LINES,
+  MAP_SLIDERS,
+  MAP_SWITCHES,
+  drawnLines,
+  isSharedMapSetting,
+  lineEnds,
+  mapLineColour,
+  mapOptionDefaults,
+  mapSwitchOn,
+} from './mapOptionSettings'
 import { edgeTypes } from '../canvas/edgeTypes'
-import { isOn, mapDraws } from './mapShow'
+import { PEOPLE, ROLE_OF, isOn, mapDraws, personRoles } from './mapShow'
 
 const slider = (label: string) => MAP_SLIDERS.find((s) => s.label === label)!
 
@@ -72,19 +82,26 @@ describe('the map options (#467)', () => {
     expect(matchPreset(forceSettingsFromSettings(restored))).toBe('balanced')
     expect(restored).toMatchObject({
       showArtists: 'true',
-      showCreditNodes: 'true',
+      showProducers: 'false',
+      showPlayers: 'false',
       showArtistLabels: 'true',
       colourEdgesByType: 'true',
       nodePositionsLocked: 'false',
     })
+    // Every role goes back off with the rest, in the same write (#592).
+    for (const role of PEOPLE) expect(mapOptionDefaults()[role.key], role.key).toBe('false')
+    expect(mapOptionDefaults()).not.toHaveProperty('showCreditNodes')
   })
 
-  // A first map shows what joins its artists, in colour, without anyone
-  // having to find the options: producers drawn, and lines coloured by kind.
-  it('draws producers and colours the lines until someone turns either off', () => {
-    expect(mapDraws({}, 'credit')).toBe(true)
+  // #592: a first map shows the library's own music, in colour, and no
+  // people until a role chip is turned on. Lines stay coloured by kind.
+  it('draws no people and colours the lines until someone changes either', () => {
+    const quinn = { id: 75, type: 'credit' }
+    const roles = personRoles([{ to_node: 75, type: 'produced_by' }])
+    expect(mapDraws({}, quinn, roles)).toBe(false)
+    expect(mapDraws({}, { id: 1, type: 'artist' }, roles)).toBe(true)
     expect(mapSwitchOn({}, 'colourEdgesByType')).toBe(true)
-    expect(mapDraws({ showCreditNodes: 'false' }, 'credit')).toBe(false)
+    expect(mapDraws({ showProducers: 'true' }, quinn, roles)).toBe(true)
     expect(mapSwitchOn({ colourEdgesByType: 'false' }, 'colourEdgesByType')).toBe(false)
     expect(mapSwitchOn({}, 'nodePositionsLocked')).toBe(false)
   })
@@ -101,6 +118,10 @@ describe('the map options (#467)', () => {
       if (type === 'released_in' || type === 'released_on') continue
       expect(keyed.has(type), type).toBe(true)
     }
+    // And every credit line is in a row, the ones without a colour of their
+    // own in the grey one.
+    const rowed = new Set<string>(MAP_LINES.flatMap((line) => line.types))
+    for (const type of ROLE_OF.keys()) expect(rowed.has(type), type).toBe(true)
   })
 
   it("shares the map's settings live, and nothing else", () => {
@@ -110,5 +131,62 @@ describe('the map options (#467)', () => {
     for (const key of ['viewMode', 'repeatMode', 'audioDevice', 'replaygainMode', 'enrichmentEnabled', 'reducedMotionForced']) {
       expect(isSharedMapSetting(key)).toBe(false)
     }
+  })
+})
+
+// #592: the key names only the lines the map can draw.
+describe("the key to the line colours (#592)", () => {
+  // Harbour Lights (1) has track 11 on album 21. Mara Quinn (75) produced
+  // it and mixed track 12, Leo Park (92) plays on it, and Velvet Signals (2),
+  // an artist of yours, produced track 12 and is in a band with Harbour
+  // Lights.
+  const nodes = new Map(
+    [
+      [1, 'artist'],
+      [2, 'artist'],
+      [11, 'recording'],
+      [12, 'recording'],
+      [21, 'release'],
+      [75, 'credit'],
+      [92, 'credit'],
+      [81, 'label'],
+    ].map(([id, type]) => [id as number, { type: type as string }]),
+  )
+  nodes.delete(81) // a label has no place on the map
+  const edges = [
+    [11, 1, 'performed_by'],
+    [12, 1, 'performed_by'],
+    [11, 21, 'appears_on'],
+    [11, 75, 'produced_by'],
+    [12, 75, 'mixed_by'],
+    [11, 92, 'performed_credit'],
+    [12, 2, 'produced_by'],
+    [2, 1, 'member_of'],
+    [11, 81, 'released_on'],
+  ].map(([from, to, type]) => ({ from_node: from as number, to_node: to as number, type: type as string }))
+  const ends = lineEnds(nodes, edges)
+  const rows = (settings: Record<string, string>) => drawnLines(settings, ends).map((row) => row.label)
+
+  it("names no person's line on a first map, but a producer who is an artist of yours draws one", () => {
+    // Velvet Signals' producer line is drawn with every role off (#273).
+    expect(rows({})).toEqual(['artist', 'album', 'guest or bandmate', 'producer'])
+    expect(rows({ showArtists: 'false' })).toEqual(['album'])
+  })
+
+  it('names the grey lines by the roles drawing them, and a role the person holds beside a shown one', () => {
+    expect(rows({ showPlayers: 'true' })).toEqual(['artist', 'album', 'guest or bandmate', 'producer', 'player'])
+    // Mara Quinn is drawn as a producer, and her mixing line with her.
+    expect(rows({ showProducers: 'true', showPlayers: 'true' }).at(-1)).toBe('mixer or player')
+    expect(rows({ showMixers: 'true' }).at(-1)).toBe('mixer')
+  })
+
+  it('names nothing for lines whose tracks are hidden, and nothing at all when no line can be drawn', () => {
+    expect(rows({ showTracks: 'false', showProducers: 'true', showPlayers: 'true' })).toEqual(['guest or bandmate'])
+    expect(rows({ showTracks: 'false', showArtists: 'false' })).toEqual([])
+  })
+
+  it('works the ends out once per fetch of the graph', () => {
+    expect(lineEnds(nodes, edges)).toBe(ends)
+    expect(lineEnds(new Map(nodes), edges)).not.toBe(ends)
   })
 })

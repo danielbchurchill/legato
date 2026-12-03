@@ -11,28 +11,29 @@ export type Ref = { id: number; title: string; type: string }
 
 /** What a name and a map button do: open a node's details, and light nodes
  * on the map. The panel's caller says how, for the desktop or the phone,
- * and which kinds of node the map options draw (#482). */
+ * and which nodes the map options draw (#482): a kind by its chip, and a
+ * person by their roles (#592, mapShow.ts's mapDraws). */
 export type InsightsActions = {
   onOpenNode: (id: number) => void
   onShowOnMap: (ids: number[]) => void
-  drawsKind: (type: string) => boolean
+  drawsNode: (node: { id: number; type: string }) => boolean
 }
 
 export const InsightsActionsContext = createContext<InsightsActions>({
   onOpenNode: () => {},
   onShowOnMap: () => {},
-  drawsKind: () => true,
+  drawsNode: () => true,
 })
 
 /** Whether the map draws a node: it has a place on the map, and the map
- * options show its kind (#482). A label has no place; a producer has one,
- * drawn only while producers are shown. */
+ * options show it (#482). A label has no place; a person has one, drawn
+ * only while a role they hold is shown (#592). */
 export function useDrawn(): (id: number) => boolean {
   const { byId } = useGraph()
-  const { drawsKind } = useContext(InsightsActionsContext)
+  const { drawsNode } = useContext(InsightsActionsContext)
   return (id) => {
     const node = byId.get(id)
-    return node != null && drawsKind(node.type)
+    return node != null && drawsNode(node)
   }
 }
 

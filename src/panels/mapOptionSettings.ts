@@ -1,4 +1,6 @@
+import { useMemo } from 'react'
 import type { Settings } from '../hooks/useSettings'
+import { useGraph } from '../canvas/graphContext'
 import {
   BALANCED_FORCE_SETTINGS,
   MAP_PRESET_IDS,
@@ -9,7 +11,7 @@ import {
 import { nodeSizeScale, nodeSizeSettings } from '../canvas/nodeTypes'
 import { EDGE_WIDTH_SCALE_DEFAULT, EDGE_WIDTH_SCALE_KEY, resolveEdgeWidthScale } from '../canvas/edgeWidth'
 import { EDGE_COLOR_SETTING_PREFIX } from '../canvas/edgeTypes'
-import { SHOW, isOn } from './mapShow'
+import { PEOPLE, SHOW, isOn, personRoles, shownRoles, type PeopleKey } from './mapShow'
 
 /* What the map options hold, apart from how they're drawn: the desktop's
  * popover (MapOptions.tsx) and the phone's sheet (phone/MapOptionsSheet.tsx)
@@ -24,8 +26,8 @@ export const MAP_LAYOUTS = MAP_PRESET_IDS.map((id) => ({ value: id, label: MAP_P
 
 export const MAP_SWITCHES = [
   { key: 'showArtistLabels', label: 'Artist labels', defaultOn: true },
-  // #467: producer and engineer nodes with their names off. On by default,
-  // as their labels always were.
+  // #467: people's dots with their names off. On by default, as their
+  // labels always were.
   { key: 'showCreditLabels', label: 'People labels', defaultOn: true },
   // On by default: without it every line is the same faint grey until
   // something is selected, and a first map doesn't show what joins what.
@@ -45,29 +47,118 @@ export function mapSwitchOn(settings: Settings, key: MapSwitchKey): boolean {
  * a selected cluster's lines take them even with the switch off.
  *
  * One row per colour the map draws, not per link type. A band member's
- * line borrows a guest's green, and mixers and session players have no
- * colour of their own yet, so both draw in the fallback (Canvas.tsx's
- * FOCUS_EDGE_TOKEN and edgeHue). Links to labels and years aren't here:
- * the map has no dot for either, so it never draws them.
+ * line borrows a guest's green, and mixers, mastering engineers, session
+ * players and the rest have no colour of their own yet, so they all draw in
+ * the fallback (Canvas.tsx's FOCUS_EDGE_TOKEN and edgeHue). Links to labels
+ * and years aren't here: the map has no dot for either, so it never draws
+ * them.
  *
  * `token` is the CSS colour, so the key follows the theme. `type` is the
  * link whose saved colour, from the old map settings' picker, wins over it,
- * as it does on the map. */
+ * as it does on the map. `types` are the lines the row stands for. */
 export const MAP_LINES = [
-  { type: 'performed_by', label: 'artist', token: '--color-edge-performed-by' },
-  { type: 'appears_on', label: 'album', token: '--color-edge-appears-on' },
-  { type: 'featured_artist', label: 'guest or bandmate', token: '--color-edge-featured-artist' },
-  { type: 'produced_by', label: 'producer', token: '--color-edge-produced-by' },
-  { type: 'engineered_by', label: 'engineer', token: '--color-edge-engineered-by' },
+  { type: 'performed_by', types: ['performed_by'], label: 'artist', token: '--color-edge-performed-by' },
+  { type: 'appears_on', types: ['appears_on'], label: 'album', token: '--color-edge-appears-on' },
+  { type: 'featured_artist', types: ['featured_artist', 'member_of'], label: 'guest or bandmate', token: '--color-edge-featured-artist' },
+  { type: 'produced_by', types: ['produced_by'], label: 'producer', token: '--color-edge-produced-by' },
+  { type: 'engineered_by', types: ['engineered_by'], label: 'engineer', token: '--color-edge-engineered-by' },
   // The map draws these in its faint fallback, which a swatch this small
-  // couldn't show. The key's grey says "no colour of its own".
-  { type: null, label: 'mixer or player', token: '--color-ink-3' },
+  // couldn't show. The key's grey says "no colour of its own". The row
+  // names the ones the map is drawing (FALLBACK_NOUNS).
+  {
+    type: null,
+    types: ['mixed_by', 'mastered_by', 'performed_credit', 'arranged_by', 'conducted_by', 'remixed_by', 'dj_mixed_by'],
+    label: 'mixer or player',
+    token: '--color-ink-3',
+  },
 ] as const
 
+export type MapLine = (typeof MAP_LINES)[number]
+
+/* What someone at the end of a fallback line is to the track, in the key's
+ * grey row: "a track's lines lead to its mixer or player". */
+const FALLBACK_NOUNS: Record<string, string> = {
+  mixed_by: 'mixer',
+  mastered_by: 'mastering engineer',
+  performed_credit: 'player',
+  arranged_by: 'arranger',
+  conducted_by: 'conductor',
+  remixed_by: 'remixer',
+  dj_mixed_by: 'DJ mixer',
+}
+
 /** The colour of one row of the key: the library's own, if it has one. */
-export function mapLineColour(settings: Settings, line: (typeof MAP_LINES)[number]): string {
+export function mapLineColour(settings: Settings, line: MapLine): string {
   const saved = line.type === null ? undefined : settings[`${EDGE_COLOR_SETTING_PREFIX}${line.type}`]
   return saved ?? `var(${line.token})`
+}
+
+/* #592: the key names only the lines the map can draw. A first map shows
+ * no people, so it names none of their lines, but an artist of yours who
+ * produced a record is an artist node (#273), and that line is drawn with
+ * every role off. So the rows come from the graph itself: each kind of line
+ * there is, by what's at its two ends, worked out once per fetch. An end is
+ * a kind of node, or a person by the roles they hold, since a producer who
+ * also mixed draws their mixing lines while producers are shown. */
+export type LineEnds = ReadonlyMap<string, readonly (readonly [string, string])[]>
+
+const KEYED_TYPES: ReadonlySet<string> = new Set(MAP_LINES.flatMap((line) => line.types))
+const endsByEdges = new WeakMap<readonly object[], { byId: ReadonlyMap<number, { type: string }>; ends: LineEnds }>()
+
+/** Each kind of line the key could name, with the pairs of ends it has. */
+export function lineEnds(
+  byId: ReadonlyMap<number, { type: string }>,
+  edges: readonly { from_node: number; to_node: number; type: string }[],
+): LineEnds {
+  const known = endsByEdges.get(edges)
+  if (known && known.byId === byId) return known.ends
+  const roles = personRoles(edges)
+  const end = (id: number): string | null => {
+    const node = byId.get(id)
+    if (!node) return null
+    return node.type === 'credit' ? `credit:${[...(roles.get(id) ?? [])].join(',')}` : node.type
+  }
+  const pairs = new Map<string, Map<string, readonly [string, string]>>()
+  for (const edge of edges) {
+    if (!KEYED_TYPES.has(edge.type)) continue
+    const from = end(edge.from_node)
+    const to = end(edge.to_node)
+    if (from == null || to == null) continue
+    let seen = pairs.get(edge.type)
+    if (!seen) pairs.set(edge.type, (seen = new Map()))
+    seen.set(`${from}>${to}`, [from, to])
+  }
+  const ends: LineEnds = new Map([...pairs].map(([type, seen]) => [type, [...seen.values()]]))
+  endsByEdges.set(edges, { byId, ends })
+  return ends
+}
+
+/** The rows of the key for the map the settings draw: a row for each colour
+ * with a line both of whose ends are drawn, and the grey row naming the
+ * roles it stands for just now. */
+export function drawnLines(settings: Settings, ends: LineEnds): { line: MapLine; label: string }[] {
+  const shown = shownRoles(settings)
+  const drawn = (end: string) => {
+    if (end.startsWith('credit:')) return end.slice('credit:'.length).split(',').some((role) => shown.has(role as PeopleKey))
+    const show = SHOW.find((item) => item.kind === end)
+    return show ? isOn(settings, show.key, show.defaultOn) : true
+  }
+  const lineDrawn = (type: string) => (ends.get(type) ?? []).some(([from, to]) => drawn(from) && drawn(to))
+  const rows: { line: MapLine; label: string }[] = []
+  for (const line of MAP_LINES) {
+    const types = line.types.filter(lineDrawn)
+    if (types.length === 0) continue
+    rows.push({ line, label: line.type === null ? orList(types.map((type) => FALLBACK_NOUNS[type]!)) : line.label })
+  }
+  return rows
+}
+
+const orList = (words: string[]) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`)
+
+/** The key's rows for the graph the app has loaded. */
+export function useMapLines(settings: Settings): { line: MapLine; label: string }[] {
+  const { byId, edges } = useGraph()
+  return useMemo(() => drawnLines(settings, lineEnds(byId, edges)), [settings, byId, edges])
 }
 
 export type MapSlider = {
@@ -141,12 +232,12 @@ export const MAP_SLIDERS: readonly MapSlider[] = [
   },
 ]
 
-/** Restore defaults: the balanced layout, the default show chips and
- * switches, and every slider back where a new library starts. One write,
- * so another device sees it land at once. */
+/** Restore defaults: the balanced layout, the default show chips (every
+ * role off, #592) and switches, and every slider back where a new library
+ * starts. One write, so another device sees it land at once. */
 export function mapOptionDefaults(): Settings {
   const defaults: Settings = { ...forceSettingsToPartialSettings(BALANCED_FORCE_SETTINGS) }
-  for (const item of [...SHOW, ...MAP_SWITCHES]) defaults[item.key] = String(item.defaultOn)
+  for (const item of [...SHOW, ...PEOPLE, ...MAP_SWITCHES]) defaults[item.key] = String(item.defaultOn)
   Object.assign(defaults, nodeSizeSettings(1))
   defaults[EDGE_WIDTH_SCALE_KEY] = EDGE_WIDTH_SCALE_DEFAULT.toFixed(2)
   return defaults
@@ -154,6 +245,7 @@ export function mapOptionDefaults(): Settings {
 
 const SHARED_KEYS: ReadonlySet<string> = new Set([
   ...SHOW.map((item) => item.key),
+  ...PEOPLE.map((item) => item.key),
   ...MAP_SWITCHES.map((item) => item.key),
   ...Object.keys(forceSettingsToPartialSettings(BALANCED_FORCE_SETTINGS)),
   EDGE_WIDTH_SCALE_KEY,
