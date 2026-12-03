@@ -1,3 +1,5 @@
+import { foldsWhole } from "../enrich/artistName.js";
+
 // Turning one credit string into artist nodes is the whole ballgame for the
 // artists graph: "JPEGMAFIA; Danny Brown" is two artists that must split,
 // and "Peter Bjorn and John" is one band that must not. Nothing in the tag
@@ -37,6 +39,15 @@
 // acts above stay whole there too: nobody's library has an artist called
 // "Crosby", "Stills" and "Nash", and the evidence of a MusicBrainz credit
 // naming the whole act outranks the library.
+//
+// Issue #607: and so does MusicBrainz's artist search, for the common line
+// the library can't settle: a known artist joined to a guest it has nothing
+// else by, "Willie Nelson & Merle Haggard". If the whole line is an artist
+// there ("Belle & Sebastian", "Hall & Oates" as an alias, "Ochs, Phil" as a
+// sort name), it's one act, and that outranks a split the library made. If
+// it isn't, and every name on it is, it splits (splitOnMusicBrainz). The
+// answers are asked for by enrich/artistCredit.ts and read through
+// `musicBrainz` on the evidence (match/musicBrainzArtists.ts).
 
 // A bracketed feature clause is folded into a plain ";" before splitting,
 // so brackets never survive into a name. Doing it this way rather than
@@ -73,12 +84,25 @@ const MOST_LIBRARY_NAMES = 12;
  *  other line. A plain list is evidence without the library. Carried on
  *  the list rather than beside it so that every line split with the same
  *  evidence (match/evidence.ts's performerEvidence) takes the library up
- *  too. */
-export type ArtistEvidence = readonly string[] & { readonly inLibrary?: (name: string) => boolean };
+ *  too.
+ *
+ *  Issue #607: `musicBrainz` answers whether MusicBrainz's artist search
+ *  found an artist of that name: true, false, or undefined when it hasn't
+ *  been asked. */
+export type ArtistEvidence = readonly string[] & {
+  readonly inLibrary?: (name: string) => boolean;
+  readonly musicBrainz?: (name: string) => boolean | undefined;
+};
 
-/** `names` as evidence that also asks the library. */
-export function withLibrary(names: readonly string[], inLibrary: ((name: string) => boolean) | undefined): ArtistEvidence {
-  return inLibrary ? Object.assign([...names], { inLibrary }) : names;
+/** `names` as evidence that also asks the library, and MusicBrainz's
+ *  answers when they're given. */
+export function withLibrary(
+  names: readonly string[],
+  inLibrary: ((name: string) => boolean) | undefined,
+  musicBrainz?: (name: string) => boolean | undefined,
+): ArtistEvidence {
+  if (!inLibrary && !musicBrainz) return names;
+  return Object.assign([...names], { inLibrary, musicBrainz });
 }
 
 function normalizeName(name: string): string {
@@ -131,23 +155,43 @@ function splitOnEvidence(part: string, evidence: readonly string[]): string[] | 
  *  names the whole line as one artist, as a MusicBrainz credit for "Earth,
  *  Wind & Fire" does: what MusicBrainz says about this recording outranks
  *  what the rest of the library suggests. */
-function splitOnLibrary(part: string, evidence: ArtistEvidence): string[] | null {
-  const { inLibrary } = evidence;
-  if (!inLibrary) return null;
-  const text = collapseSpaces(part);
-  const whole = normalizeName(text);
-  if (evidence.some((name) => normalizeName(name) === whole)) return null;
+function splitOnLibrary(text: string, evidence: ArtistEvidence): string[] | null {
+  if (!evidence.inLibrary) return null;
+  const known = libraryRuns(text, evidence);
+  return known ? splitOnEvidence(text, known) : null;
+}
 
+// Where the joiners cut `text`: each name between them, by position. Empty
+// when there's no joiner.
+function cutAtJoiners(text: string): { start: number; end: number }[] {
   const names: { start: number; end: number }[] = [];
   let start = 0;
   for (const joiner of text.matchAll(JOINERS)) {
     names.push({ start, end: joiner.index });
     start = joiner.index + joiner[0].length;
   }
+  if (names.length === 0) return [];
   names.push({ start, end: text.length });
-  if (names.length < 2 || names.length > MOST_LIBRARY_NAMES) return null;
+  return names;
+}
 
+/** The names a line joined by "," or "&" is cut into at its joiners, or
+ *  none when it has no joiner or more names than are ever tried. */
+function namesOnLine(text: string): string[] {
+  const cut = cutAtJoiners(text);
+  if (cut.length < 2 || cut.length > MOST_LIBRARY_NAMES) return [];
+  return cut.map(({ start, end }) => text.slice(start, end));
+}
+
+// Every run of whole names between the joiners that the library knows,
+// longest first, the whole line left out. Null when the line can't be
+// tried.
+function libraryRuns(text: string, evidence: ArtistEvidence): string[] | null {
+  const { inLibrary } = evidence;
+  const names = cutAtJoiners(text);
+  if (names.length < 2 || names.length > MOST_LIBRARY_NAMES) return null;
   const known: string[] = [];
+  if (!inLibrary) return known;
   for (let first = 0; first < names.length; first++) {
     for (let last = first; last < names.length; last++) {
       if (first === 0 && last === names.length - 1) continue;
@@ -155,8 +199,86 @@ function splitOnLibrary(part: string, evidence: ArtistEvidence): string[] | null
       if (run.length > 0 && inLibrary(run)) known.push(run);
     }
   }
-  known.sort((a, b) => b.length - a.length);
-  return splitOnEvidence(text, known);
+  return known.sort((a, b) => b.length - a.length);
+}
+
+// Whether the file's ARTISTS tag or MusicBrainz's credit for the recording
+// names the whole line as one artist, as a credit for "Earth, Wind & Fire"
+// does. What's said about this recording outranks the library and
+// MusicBrainz's search alike.
+function namedWhole(text: string, evidence: ArtistEvidence): boolean {
+  const whole = normalizeName(text);
+  return evidence.some((name) => normalizeName(name) === whole);
+}
+
+/** Issue #607: reads a line MusicBrainz's search doesn't have as one artist
+ *  as names it, or the library, has one by one: "Willie Nelson & Merle
+ *  Haggard" with both found there, or Willie Nelson known to the library and
+ *  Merle Haggard found there. splitOnEvidence decides, so a possessive still
+ *  never stands alone. Null while the whole line hasn't been asked about,
+ *  or was found. */
+function splitOnMusicBrainz(text: string, evidence: ArtistEvidence): string[] | null {
+  const { musicBrainz } = evidence;
+  if (!musicBrainz || musicBrainz(text) !== false) return null;
+  const runs = libraryRuns(text, evidence);
+  if (!runs) return null;
+  const found = namesOnLine(text).filter((name) => musicBrainz(name) === true);
+  return splitOnEvidence(text, [...runs, ...found].sort((a, b) => b.length - a.length));
+}
+
+/** One part the separators left, split by what can say where it divides,
+ *  in this order:
+ *  1. the file's ARTISTS tag and MusicBrainz's credit for the recording
+ *     (splitOnEvidence), and their naming the whole part as one act;
+ *  2. MusicBrainz's search having the whole part as an artist (#607);
+ *  3. the library knowing every name on it (splitOnLibrary, #590);
+ *  4. MusicBrainz's search having every name the library doesn't
+ *     (splitOnMusicBrainz, #607).
+ *  #595's decision by hand, keyed by the part's text as #607's answers
+ *  are, would be read first of all, and carried here on the evidence as
+ *  `musicBrainz` is. */
+function splitPart(part: string, evidence: ArtistEvidence): string[] {
+  const explicit = splitOnEvidence(part, evidence);
+  if (explicit) return explicit;
+  const text = collapseSpaces(part);
+  if (namedWhole(text, evidence) || evidence.musicBrainz?.(text) === true) return [part];
+  return splitOnLibrary(text, evidence) ?? splitOnMusicBrainz(text, evidence) ?? [part];
+}
+
+/** Issue #607: the names to ask MusicBrainz's artist search about next for
+ *  one part of a line, so splitPart can decide it. The whole part first;
+ *  only if that isn't an artist, each name on it that neither the library
+ *  knows nor has been asked about. None when something else decides the
+ *  part, when it can't split whatever the answers (a possessive would
+ *  stand alone, a name is already known not to be an artist, there are
+ *  more than twelve names), or when a name is in a script
+ *  normalizeArtistName can't fold. " and " is no joiner, so a line it joins
+ *  has no question either. */
+export function musicBrainzQuestions(part: string, evidence: ArtistEvidence): string[] {
+  const { musicBrainz } = evidence;
+  if (!musicBrainz || splitOnEvidence(part, evidence)) return [];
+  const text = collapseSpaces(part);
+  const names = namesOnLine(text);
+  if (names.length === 0 || names.some((name) => DEPENDENT_NAME.test(name))) return [];
+  if (!foldsWhole(text) || !names.every(foldsWhole) || namedWhole(text, evidence)) return [];
+
+  const whole = musicBrainz(text);
+  if (whole === undefined) return [text];
+  if (whole || splitOnLibrary(text, evidence)) return [];
+  const unknown = names.filter((name) => !evidence.inLibrary?.(name));
+  if (unknown.some((name) => musicBrainz(name) === false)) return [];
+  return unknown.filter((name) => musicBrainz(name) === undefined);
+}
+
+/** The parts of an artist line, after the separators, that are joined by
+ *  "," or "&": what splitPart has to decide. */
+export function joinedParts(credit: string | null | undefined): string[] {
+  if (!credit) return [];
+  return credit
+    .replace(BRACKETED_FEATURE, "; $1")
+    .split(CREDIT_SEPARATOR)
+    .map(collapseSpaces)
+    .filter((part) => cutAtJoiners(part).length > 0);
 }
 
 /** Individual artists credited by one ARTIST tag, in credit order. The first
@@ -168,7 +290,8 @@ function splitOnLibrary(part: string, evidence: ArtistEvidence): string[] | null
  *  separate artist on this recording: the file's ARTISTS values, the
  *  MusicBrainz artist credit. A part joined by "," or "&" splits only when
  *  it reads as those names and nothing else (splitOnEvidence), or, failing
- *  that, as names the library already knows (splitOnLibrary, #590). */
+ *  that, as names the library already knows (splitOnLibrary, #590) or
+ *  MusicBrainz's search has (#607): splitPart gives the order. */
 export function splitArtistCredit(
   credit: string | null | undefined,
   evidence: ArtistEvidence = [],
@@ -177,7 +300,7 @@ export function splitArtistCredit(
   const parts = credit
     .replace(BRACKETED_FEATURE, "; $1")
     .split(CREDIT_SEPARATOR)
-    .flatMap((part) => splitOnEvidence(part, evidence) ?? splitOnLibrary(part, evidence) ?? [part]);
+    .flatMap((part) => splitPart(part, evidence));
 
   const seen = new Set<string>();
   const names: string[] = [];
@@ -210,21 +333,26 @@ const TITLE_TRAILING_FEATURE = /\sfeat\.\s+([^([]+?)\s*(?:[([].*)?$/i;
  *  artist line splits by, with the same evidence (splitArtistCredit), so
  *  "feat. X; Y" is two guests, "feat. X & Y" two when the file or
  *  MusicBrainz says so, and "feat. Peter Bjorn and John" one band. */
-export function titleFeaturedArtists(title: string | null | undefined, evidence: readonly string[] = []): string[] {
-  if (!title) return [];
-  const clauses = [...title.matchAll(TITLE_BRACKETED_FEATURE)].map((match) => match[1] ?? "");
-  const trailing = TITLE_TRAILING_FEATURE.exec(title.replace(TITLE_BRACKETED_FEATURE, ""));
-  if (trailing) clauses.push(trailing[1] ?? "");
-
+export function titleFeaturedArtists(title: string | null | undefined, evidence: ArtistEvidence = []): string[] {
   const seen = new Set<string>();
   const guests: string[] = [];
-  for (const name of clauses.flatMap((clause) => splitArtistCredit(clause, evidence))) {
+  for (const name of titleFeatureClauses(title).flatMap((clause) => splitArtistCredit(clause, evidence))) {
     const key = normalizeName(name);
     if (seen.has(key)) continue;
     seen.add(key);
     guests.push(name);
   }
   return guests;
+}
+
+/** The feature clauses a title holds, each as written: "Danny Brown &
+ *  Kenny Beats" from "Song (feat. Danny Brown & Kenny Beats)". */
+export function titleFeatureClauses(title: string | null | undefined): string[] {
+  if (!title) return [];
+  const clauses = [...title.matchAll(TITLE_BRACKETED_FEATURE)].map((match) => match[1] ?? "");
+  const trailing = TITLE_TRAILING_FEATURE.exec(title.replace(TITLE_BRACKETED_FEATURE, ""));
+  if (trailing) clauses.push(trailing[1] ?? "");
+  return clauses;
 }
 
 /** A producer or engineer line split by evidence alone, the separators

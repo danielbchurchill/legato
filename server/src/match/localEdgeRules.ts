@@ -16,10 +16,12 @@ import path from "node:path";
 // localEdgeRules.spec.ts checks this list against the modules edges.ts
 // imports, so a module that starts deciding edges can't be left out.
 export const LOCAL_EDGE_RULE_MODULES = [
+  "enrich/artistName.ts",
   "match/edges.ts",
   "match/albumIdentity.ts",
   "match/artistLookup.ts",
   "match/evidence.ts",
+  "match/musicBrainzArtists.ts",
   "match/people.ts",
   "match/releases.ts",
   "scan/artist-credit.ts",
