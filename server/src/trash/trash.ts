@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import fg from "fast-glob";
@@ -8,7 +8,7 @@ import { scanFile } from "../scan/scanner.js";
 import { isAudioFile } from "../scan/walk.js";
 import { forget, gatherMemories, NO_MEMORIES, type Memories } from "./forget.js";
 import { checkDeleteMoves, checkRestoreMoves, removeEmptyFolders, renameAll, trashDestinations, type Move } from "./move.js";
-import { isWithin, shownPath, TRASH_DAYS, trashFolder } from "./paths.js";
+import { isInTrash, isWithin, shownPath, TRASH_DAYS, trashFolder } from "./paths.js";
 import { isRefusal, planDelete, type DeletePlan } from "./plan.js";
 import { startRestoring } from "./restoring.js";
 
@@ -371,11 +371,41 @@ function trashReachable(rootPath: string): "here" | "gone" | "unreachable" {
   return "unreachable";
 }
 
+/** Why emptying won't remove a move's trash path, or null when it may. A
+ *  recursive remove mustn't rest on the row being right: one from a restored
+ *  backup or edited by hand, a library folder that has moved, or a later
+ *  bug could name anything. So the path has to be strictly inside its
+ *  library folder's trash, resolved, and so does the folder it's in once
+ *  every link on the way is followed: a link inside the trash, or a trash
+ *  folder that is itself a link, can't lead the remove somewhere else. A
+ *  path with nothing at it has nothing to remove. */
+function notRemovable(move: Move): string | null {
+  const trash = trashFolder(move.rootPath);
+  if (!isInTrash(move.rootPath, move.to)) return `${move.to} isn't inside ${trash}`;
+  try {
+    lstatSync(move.to);
+  } catch {
+    return null;
+  }
+  try {
+    if (!lstatSync(trash).isDirectory()) return `${trash} isn't a folder`;
+    const realTrash = realpathSync(trash);
+    if (!isWithin(realTrash, realpathSync(path.dirname(move.to)))) return `${move.to} leads outside ${trash}`;
+  } catch (err) {
+    return `${move.to} couldn't be checked: ${(err as Error).message}`;
+  }
+  return null;
+}
+
+// Items already said to be left alone, so a daily sweep doesn't say so again.
+const leftAlone = new Set<number>();
+
 export type Emptied = { items: number; fileCount: number; bytes: number; waiting: number };
 
 /** Removes trash items' files for good, and their rows: every item, or
  *  those deleted at least `olderThanDays` ago. An item on a drive that isn't
- *  connected waits for it. */
+ *  connected waits for it, and so does one with a path emptying won't touch
+ *  (notRemovable): it stays on the disk and in the list. */
 export async function emptyTrash(db: Database, { olderThanDays }: { olderThanDays?: number } = {}): Promise<Emptied> {
   const rows = (
     olderThanDays == null
@@ -390,6 +420,17 @@ export async function emptyTrash(db: Database, { olderThanDays }: { olderThanDay
   for (const row of rows) {
     const moves = moveRows(db, row.id);
     if (moves.some((m) => trashReachable(m.rootPath) === "unreachable")) {
+      emptied.waiting += 1;
+      continue;
+    }
+    // Every path is checked before any is removed, so an item is removed
+    // whole or not at all. One that fails stays listed, as waiting.
+    const problems = moves.map(notRemovable).filter((problem): problem is string => problem != null);
+    if (problems.length > 0) {
+      if (!leftAlone.has(row.id)) {
+        leftAlone.add(row.id);
+        console.warn(`[trash] left trash item ${row.id} on the disk: ${problems.join("; ")}`);
+      }
       emptied.waiting += 1;
       continue;
     }
@@ -418,7 +459,8 @@ export async function emptyTrash(db: Database, { olderThanDays }: { olderThanDay
   for (const rootPath of touched) {
     const folder = trashFolder(rootPath);
     try {
-      if (existsSync(folder) && readdirSync(folder).every((name) => name === ".DS_Store")) await rm(folder, { recursive: true });
+      const real = existsSync(folder) && lstatSync(folder).isDirectory();
+      if (real && readdirSync(folder).every((name) => name === ".DS_Store")) await rm(folder, { recursive: true });
     } catch {}
   }
   return emptied;

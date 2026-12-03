@@ -29,6 +29,23 @@ export function isStrictlyWithin(parent: string, child: string): boolean {
   return isWithin(parent, child) && path.relative(parent, child) !== "";
 }
 
+/** Whether `target`, resolved, is strictly inside `rootPath`'s trash: never
+ *  the trash folder itself, and never a path that climbs out of it with
+ *  `..`. Everything a delete puts in the trash, everything a restore takes
+ *  out of it and everything emptying removes has to be (move.ts,
+ *  trash.ts). */
+export function isInTrash(rootPath: string, target: string): boolean {
+  return isStrictlyWithin(path.resolve(trashFolder(rootPath)), path.resolve(target));
+}
+
+/** Whether `target`, resolved, is strictly inside the library folder
+ *  `rootPath` and not in its trash: where a delete may take music from and
+ *  a restore may put it back. */
+export function isInLibraryFolder(rootPath: string, target: string): boolean {
+  const resolved = path.resolve(target);
+  return isStrictlyWithin(path.resolve(rootPath), resolved) && !isWithin(path.resolve(trashFolder(rootPath)), resolved);
+}
+
 /** Where `original` goes in its library folder's trash: the same path under
  *  `.legato-trash/`. */
 export function trashPathFor(rootPath: string, original: string): string {

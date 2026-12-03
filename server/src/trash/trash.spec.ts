@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
@@ -10,7 +10,7 @@ import { walkLibraryRoot } from "../scan/walk.js";
 import { albumContents, surveyRoot } from "../import/survey.js";
 import type { Database } from "../sqlite.js";
 import { runFfmpeg } from "../test-ffmpeg.js";
-import { renameAll } from "./move.js";
+import { checkRestoreMoves, renameAll } from "./move.js";
 import { TRASH_DIR } from "./paths.js";
 import { deleteToTrash, emptyTrash, expireTrash, listTrash, previewDelete, restoreFromTrash, type Refusal } from "./trash.js";
 
@@ -306,6 +306,118 @@ describe("a failure part-way", () => {
     expect(readdirSync(path.join(root, "Beta/Second")).length).toBe(2);
     expect(albumTitles()).toEqual(["First", "Second"]);
     expect(listTrash(db).items).toEqual([]);
+  });
+});
+
+// The review of #611: a recursive forced remove, and every rename, checks
+// where it is on the disk, not only where the plan was made.
+describe("a trash row that names something outside the trash", () => {
+  // A real item in the trash, its one move then pointed somewhere else, as a
+  // row from an old backup or one edited by hand could be.
+  function doctored(trashPath: string) {
+    const { item } = deleted(nodeId("recording", "Second Two"));
+    db.prepare("UPDATE trash_moves SET trash_path = ? WHERE item_id = ?").run(trashPath, item.id);
+    return item.id;
+  }
+
+  const trash = () => path.join(root, TRASH_DIR);
+  const libraryFile = () => path.join(root, "Alpha/First/01 First One.flac");
+
+  it.each([
+    ["a file beside the trash", () => path.join(root, "beside.txt")],
+    ["the trash folder itself", () => path.join(root, TRASH_DIR)],
+    ["the library folder", () => root],
+    ["a path that climbs out of the trash with ..", () => path.join(root, TRASH_DIR, "..", "Alpha", "First")],
+  ])("is left alone, with its row, by empty trash now and the 30 days: %s", async (_, target) => {
+    writeFileSync(path.join(root, "beside.txt"), "not Legato's");
+    const id = doctored(target());
+    for (const empty of [() => emptyTrash(db), () => expireTrash(db)]) {
+      db.prepare("UPDATE trash_items SET deleted_at = datetime('now', '-31 days') WHERE id = ?").run(id);
+      expect(await empty()).toMatchObject({ items: 0, waiting: 1 });
+    }
+    expect(existsSync(path.join(root, "beside.txt"))).toBe(true);
+    expect(existsSync(libraryFile())).toBe(true);
+    expect(readdirSync(path.join(root, "Alpha/First")).length).toBe(5);
+    expect(existsSync(path.join(trash(), "Beta/Second/02 Second Two.flac"))).toBe(true);
+    expect(listTrash(db).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  it("is left alone when a link inside the trash leads outside it", async () => {
+    const outside = path.join(dir, "outside");
+    mkdirSync(outside);
+    writeFileSync(path.join(outside, "keep.txt"), "not Legato's");
+    mkdirSync(trash(), { recursive: true });
+    symlinkSync(outside, path.join(trash(), "link"));
+    const id = doctored(path.join(trash(), "link", "keep.txt"));
+    expect(await emptyTrash(db)).toMatchObject({ items: 0, waiting: 1 });
+    expect(existsSync(path.join(outside, "keep.txt"))).toBe(true);
+    expect(listTrash(db).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  it("still lets the rest of the trash empty", async () => {
+    const id = doctored(libraryFile());
+    deleted(nodeId("release", "First"));
+    expect(await emptyTrash(db)).toMatchObject({ items: 1, waiting: 1 });
+    expect(existsSync(path.join(trash(), "Alpha"))).toBe(false);
+    expect(listTrash(db).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  it("is refused on restore, and nothing moves", async () => {
+    const id = doctored(libraryFile());
+    const result = (await restoreFromTrash(db, id)) as Refusal;
+    expect(result.reason).toBe("outside_trash");
+    expect(existsSync(libraryFile())).toBe(true);
+    expect(existsSync(path.join(root, "Beta/Second/02 Second Two.flac"))).toBe(false);
+    expect(listTrash(db).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  it("is refused on restore when it would put something back into the trash, or outside the library folder", async () => {
+    const { item } = deleted(nodeId("recording", "Second Two"));
+    db.prepare("UPDATE trash_moves SET original_path = ? WHERE item_id = ?").run(path.join(trash(), "elsewhere.flac"), item.id);
+    expect(((await restoreFromTrash(db, item.id)) as Refusal).reason).toBe("outside_library");
+    expect(existsSync(path.join(trash(), "Beta/Second/02 Second Two.flac"))).toBe(true);
+
+    const inTrash = path.join(trash(), "Beta/Second/02 Second Two.flac");
+    expect(checkRestoreMoves([{ rootPath: root, from: path.join(dir, "elsewhere.flac"), to: inTrash, isDir: false }])?.reason).toBe(
+      "outside_library",
+    );
+    expect(checkRestoreMoves([{ rootPath: root, from: root, to: inTrash, isDir: true }])?.reason).toBe("outside_library");
+  });
+});
+
+describe("a file the library has outside its own library folder", () => {
+  it("refuses the delete with the reason, and nothing moves", () => {
+    const outside = path.join(dir, "outside", "stray.flac");
+    mkdirSync(path.dirname(outside), { recursive: true });
+    cpSync(path.join(root, "Beta/Second/01 Second One.flac"), outside);
+    const track = nodeId("recording", "Second One");
+    db.prepare(
+      `INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size) VALUES (?, ?, ?, datetime('now'), 10)`,
+    ).run(track, rootId, outside);
+
+    const preview = previewDelete(db, track);
+    expect("refusal" in preview && preview.refusal?.reason).toBe("outside_library");
+    const result = deleteToTrash(db, track) as Refusal;
+    expect(result.reason).toBe("outside_library");
+    expect(result.error).toContain(outside);
+    expect(existsSync(outside)).toBe(true);
+    expect(existsSync(path.join(root, "Beta/Second/01 Second One.flac"))).toBe(true);
+    expect(existsSync(path.join(root, TRASH_DIR))).toBe(false);
+    expect(recordingTitles()).toContain("Second One");
+  });
+
+  it("refuses the whole album when one of its files is outside, so none of it moves", () => {
+    const outside = path.join(dir, "outside", "stray.flac");
+    mkdirSync(path.dirname(outside), { recursive: true });
+    cpSync(path.join(root, "Alpha/First/01 First One.flac"), outside);
+    db.prepare(
+      `INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size) VALUES (?, ?, ?, datetime('now'), 10)`,
+    ).run(nodeId("recording", "First One"), rootId, outside);
+
+    expect((deleteToTrash(db, nodeId("release", "First")) as Refusal).reason).toBe("outside_library");
+    expect(readdirSync(path.join(root, "Alpha/First")).length).toBe(5);
+    expect(existsSync(outside)).toBe(true);
+    expect(albumTitles()).toEqual(["First", "Second"]);
   });
 });
 

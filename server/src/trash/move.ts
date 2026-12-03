@@ -1,6 +1,6 @@
 import { accessSync, constants, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import { isStrictlyWithin, numbered, trashFolder, trashPathFor } from "./paths.js";
+import { isInLibraryFolder, isInTrash, isStrictlyWithin, numbered, trashFolder, trashPathFor } from "./paths.js";
 
 // Issue #593: the renames a delete and a restore make, and the checks that
 // come before any of them. Every check runs first, for every move, so a
@@ -72,10 +72,40 @@ export function trashDestinations(moves: { rootPath: string; from: string; isDir
   });
 }
 
-/** Everything a delete needs before it moves anything: each library folder
- *  there, the trash and every folder a move leaves writable, and every move
- *  on its library folder's own drive. */
+/** A move that isn't where a move has to be, in words, or null if it is:
+ *  its library side strictly inside its library folder (and not in the
+ *  trash), its trash side strictly inside that folder's trash. Checked by
+ *  every rename, whichever way it goes, before anything moves: a file the
+ *  library has under the wrong root, or a trash row that was edited or
+ *  restored from an old backup, never moves anything outside them. */
+function outOfPlace(move: Move, doing: "delete" | "restore"): MoveRefusal | null {
+  const what = doing === "delete" ? "nothing was moved to the trash" : "nothing was put back";
+  if (!isInLibraryFolder(move.rootPath, move.from)) {
+    return {
+      status: 409,
+      reason: "outside_library",
+      error: `${move.from} isn't inside its library folder ${move.rootPath}, so ${what}.`,
+    };
+  }
+  if (!isInTrash(move.rootPath, move.to)) {
+    return {
+      status: 409,
+      reason: "outside_trash",
+      error: `${move.to} isn't inside ${trashFolder(move.rootPath)}, so ${what}.`,
+    };
+  }
+  return null;
+}
+
+/** Everything a delete needs before it moves anything: every move from
+ *  inside its library folder into its trash, each library folder there, the
+ *  trash and every folder a move leaves writable, and every move on its
+ *  library folder's own drive. */
 export function checkDeleteMoves(moves: Move[]): MoveRefusal | null {
+  for (const move of moves) {
+    const misplaced = outOfPlace(move, "delete");
+    if (misplaced) return misplaced;
+  }
   const roots = [...new Set(moves.map((m) => m.rootPath))];
   for (const root of roots) {
     let rootStat;
@@ -120,10 +150,15 @@ export function checkDeleteMoves(moves: Move[]): MoveRefusal | null {
   return null;
 }
 
-/** Everything a restore needs before it moves anything: each library folder
+/** Everything a restore needs before it moves anything: every move from
+ *  inside the trash back inside its library folder, each library folder
  *  there, each thing still in the trash, nothing in its old place, and every
  *  folder involved writable. */
 export function checkRestoreMoves(moves: Move[]): MoveRefusal | null {
+  for (const move of moves) {
+    const misplaced = outOfPlace(move, "restore");
+    if (misplaced) return misplaced;
+  }
   for (const move of moves) {
     try {
       if (!statSync(move.rootPath).isDirectory()) throw new Error("not a folder");
