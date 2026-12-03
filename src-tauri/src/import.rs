@@ -126,7 +126,7 @@ pub fn read_tags(path: &Path) -> Option<FileTags> {
   let clean = |value: Option<String>| value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
   let tags = FileTags {
     artist: clean(tag.artist().map(|v| v.to_string())),
-    album_artist: clean(tag.get_string(&ItemKey::AlbumArtist).map(str::to_owned)),
+    album_artist: clean(tag.get_string(ItemKey::AlbumArtist).map(str::to_owned)),
     album: clean(tag.album().map(|v| v.to_string())),
   };
   Some(tags)
