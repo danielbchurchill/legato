@@ -13,6 +13,7 @@ import { TextField } from '../../ui/TextField'
 import { API_BASE } from '../../config/serverHost'
 import { useWsEvent } from '../../hooks/useWs'
 import { OPEN_IMPORT_MUSIC_EVENT } from './openImportMusic'
+import { TimeLeft } from './timeLeft'
 import {
   abandonSession,
   cancelUpload,
@@ -49,7 +50,7 @@ type Step =
   | { kind: 'choose' }
   | { kind: 'reading'; done: number; total: number }
   | { kind: 'review' }
-  | { kind: 'copying'; session: Session; progress: UploadProgress | null }
+  | { kind: 'copying'; session: Session; progress: UploadProgress | null; timeLeft: string | null }
   | { kind: 'done'; result: UploadResult; finished: Finished | null; scanned: boolean }
 
 const MONO = 'font-[family-name:var(--font-mono)]'
@@ -77,6 +78,8 @@ export function ImportMusic() {
   const busyRef = useRef(busy)
   busyRef.current = busy
   const planSeq = useRef(0)
+  // One per copy: its rate starts afresh with each.
+  const timeLeft = useRef(new TimeLeft())
 
   const loadRoots = useCallback(async () => {
     const res = await fetch(`${API_BASE}/library-roots`).catch(() => null)
@@ -172,7 +175,10 @@ export function ImportMusic() {
       listen<{ done: number; total: number }>(READING_EVENT, (e) =>
         setStep((s) => (s.kind === 'reading' ? { kind: 'reading', ...e.payload } : s)),
       ),
-      listen<UploadProgress>(PROGRESS_EVENT, (e) => setStep((s) => (s.kind === 'copying' ? { ...s, progress: e.payload } : s))),
+      listen<UploadProgress>(PROGRESS_EVENT, (e) => {
+        const left = timeLeft.current.sample(e.payload.doneBytes, e.payload.totalBytes, Date.now())
+        setStep((s) => (s.kind === 'copying' ? { ...s, progress: e.payload, timeLeft: left } : s))
+      }),
     ]
     return () => unlistens.forEach((p) => void p.then((fn) => fn()).catch(() => undefined))
   }, [])
@@ -209,7 +215,8 @@ export function ImportMusic() {
       if (err instanceof ImportError && err.reason === 'collisions') void replan(rootId, folders, overrides)
       return
     }
-    setStep({ kind: 'copying', session, progress: null })
+    timeLeft.current = new TimeLeft()
+    setStep({ kind: 'copying', session, progress: null, timeLeft: null })
     let result: UploadResult
     try {
       result = await upload(folders, session)
@@ -313,7 +320,8 @@ export function ImportMusic() {
 
         {step.kind === 'reading' && (
           <div className="flex flex-col gap-[var(--spacing-xs)]">
-            <Progress value={step.total ? step.done / step.total : undefined} label="Reading the folders" />
+            {/* Progress takes 0 to 100, not a fraction (#586). */}
+            <Progress value={step.total ? (step.done / step.total) * 100 : undefined} label="Reading the folders" />
             <p className="text-[length:var(--text-sm)] text-[var(--color-ink-2)]">
               {step.total ? `reading tags · ${step.done} of ${step.total} tracks` : 'looking through the folders…'}
             </p>
@@ -375,7 +383,7 @@ export function ImportMusic() {
           </>
         )}
 
-        {step.kind === 'copying' && <Copying session={step.session} progress={step.progress} />}
+        {step.kind === 'copying' && <Copying session={step.session} progress={step.progress} timeLeft={step.timeLeft} />}
 
         {step.kind === 'done' && <Done step={step} />}
 
@@ -465,16 +473,17 @@ function AlbumRow({
   )
 }
 
-function Copying({ session, progress }: { session: Session; progress: UploadProgress | null }) {
+function Copying({ session, progress, timeLeft }: { session: Session; progress: UploadProgress | null; timeLeft: string | null }) {
   const done = progress?.doneBytes ?? 0
   const total = progress?.totalBytes ?? session.bytes
   const current = progress ? session.files.find((f) => f.n === progress.n) : null
   const index = current ? session.files.indexOf(current) + 1 : 0
   return (
     <div className="flex flex-col gap-[var(--spacing-xs)]">
-      <Progress value={total ? done / total : 0} label="Copying" />
+      <Progress value={total ? (done / total) * 100 : 0} label="Copying" />
       <p className="text-[length:var(--text-sm)] text-[var(--color-ink-2)]">
         {index} of {session.files.length} files · {formatBytes(done)} of {formatBytes(total)}
+        {timeLeft && ` · ${timeLeft}`}
       </p>
       {current && <p className={`${MONO} truncate text-[length:var(--text-sm)] text-[var(--color-ink-2)]`}>{current.target}</p>}
       <p className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">
