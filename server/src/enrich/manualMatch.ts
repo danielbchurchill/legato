@@ -329,17 +329,20 @@ export async function reviewReleaseByHand(db: Database, albumId: number, input: 
         tracks: detail.tracks.length,
       },
       replaces: currentRelease(db, albumId),
-      placed: pairing.placed.map(({ fileId, track, by, titleAgrees }) => ({
-        fileId,
-        title: titleOf.get(fileId)!,
-        disc: track.mediumPosition,
-        position: track.position,
-        releaseTitle: track.title ?? null,
-        durationMs: track.durationMs,
-        fileDurationMs: byId.get(fileId)!.duration_ms,
-        by,
-        titleAgrees,
-      })),
+      // In the release's order, whichever way each was placed.
+      placed: [...pairing.placed]
+        .sort((a, b) => a.track.absolutePosition - b.track.absolutePosition)
+        .map(({ fileId, track, by, titleAgrees }) => ({
+          fileId,
+          title: titleOf.get(fileId)!,
+          disc: track.mediumPosition,
+          position: track.position,
+          releaseTitle: track.title ?? null,
+          durationMs: track.durationMs,
+          fileDurationMs: byId.get(fileId)!.duration_ms,
+          by,
+          titleAgrees,
+        })),
       unplaced: pairing.unplaced.map(({ fileId, reason }) => ({
         fileId,
         title: titleOf.get(fileId)!,

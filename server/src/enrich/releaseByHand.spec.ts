@@ -252,9 +252,10 @@ describe("reviewing a release set by hand", () => {
 
     const body = (await review(RELEASE)).json();
 
+    // In the release's order, not the files'.
     expect(body.placed.map((p: { title: string; position: number; by: string }) => [p.title, p.position, p.by])).toEqual([
-      ["Something", 2, "title"],
       ["Come Together", 1, "title"],
+      ["Something", 2, "title"],
     ]);
     expect(body.unplaced).toEqual([
       expect.objectContaining({ title: "Here Comes the Sun", reason: "No track on the release is called “Here Comes the Sun”" }),
