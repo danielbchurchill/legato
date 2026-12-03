@@ -45,10 +45,10 @@ function copyOf(kind: string): string {
 
 for (const kind of ["flac", "mp3", "mp3v23", "m4a"]) {
   describe(`issue #464 fields (${kind})`, () => {
-    it("writes the album artist music-metadata reads as albumartist", async () => {
+    it("writes the album artist music-metadata reads as albumArtist", async () => {
       const file = copyOf(kind);
       await applyTagWrite(file, { albumArtist: "Bob Dylan & The Band" });
-      expect((await parseFile(file)).common.albumartist).toBe("Bob Dylan & The Band");
+      expect((await parseFile(file)).common.albumArtist).toBe("Bob Dylan & The Band");
       expect(computeDiff(file, { albumArtist: "Bob Dylan & The Band" })).toEqual([]);
     });
 
@@ -64,8 +64,8 @@ for (const kind of ["flac", "mp3", "mp3v23", "m4a"]) {
       await applyTagWrite(file, { producer: ["Rick Rubin", "George Martin"], engineer: ["Geoff Emerick"] });
       await applyTagWrite(file, { producer: ["Rick Rubin"] });
       const { common } = await parseFile(file);
-      expect(common.producer).toEqual(["Rick Rubin"]);
-      expect(common.engineer).toEqual(["Geoff Emerick"]);
+      expect(common.producers).toEqual(["Rick Rubin"]);
+      expect(common.engineers).toEqual(["Geoff Emerick"]);
       expect(computeDiff(file, { producer: ["Rick Rubin"], engineer: ["Geoff Emerick"] })).toEqual([]);
     });
 

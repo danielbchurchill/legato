@@ -3,11 +3,7 @@ import type { ICommonTagsResult, IFormat } from "music-metadata";
 import { normalizeTags } from "./tags.js";
 
 function common(overrides: Partial<ICommonTagsResult> = {}): ICommonTagsResult {
-  return {
-    track: { no: null, of: null },
-    disk: { no: null, of: null },
-    ...overrides,
-  } as ICommonTagsResult;
+  return { ...overrides } as ICommonTagsResult;
 }
 
 function format(overrides: Partial<IFormat> = {}): IFormat {
@@ -21,22 +17,24 @@ describe("normalizeTags", () => {
         title: "Come Together",
         artist: "The Beatles",
         album: "Abbey Road",
-        albumartist: "The Beatles",
-        track: { no: 1, of: 17 },
-        disk: { no: 1, of: 1 },
+        albumArtist: "The Beatles",
+        trackNumber: 1,
+        trackTotal: 17,
+        discNumber: 1,
+        discTotal: 1,
         year: 1969,
-        musicbrainz_recordingid: "rec-123",
-        musicbrainz_albumid: "rel-456",
-        musicbrainz_artistid: ["artist-789"],
-        replaygain_track_gain: { dB: -6.5, ratio: 0.5 },
-        replaygain_album_gain: { dB: -5.2, ratio: 0.6 },
-        releasedate: "1969-09-26",
+        mbRecordingId: "rec-123",
+        mbReleaseId: "rel-456",
+        mbArtistId: ["artist-789"],
+        replayGainTrackGain: { dB: -6.5, ratio: 0.5 },
+        replayGainAlbumGain: { dB: -5.2, ratio: 0.6 },
+        releaseDate: "1969-09-26",
         bpm: 82,
-        label: ["Apple Records"],
-        releasetype: ["album"],
-        genre: ["Rock", "Psychedelic Rock"],
-        producer: ["George Martin"],
-        engineer: ["Geoff Emerick"],
+        labels: ["Apple Records"],
+        releaseType: ["album"],
+        genres: ["Rock", "Psychedelic Rock"],
+        producers: ["George Martin"],
+        engineers: ["Geoff Emerick"],
         artists: ["The Beatles", "Billy Preston"],
       }),
       format({ duration: 259.5, container: "FLAC", bitrate: 1000000, sampleRate: 44100, numberOfChannels: 2 }),
@@ -123,21 +121,21 @@ describe("normalizeTags", () => {
     expect(JSON.parse(JSON.stringify(normalizeTags(common(), format())))).toHaveProperty("artists", null);
   });
 
-  it("falls back through originaldate -> releasedate -> date -> year (M-7: original release wins)", () => {
-    expect(normalizeTags(common({ releasedate: "1969-09-26" }), format()).releaseDate).toBe("1969-09-26");
+  it("falls back through originalDate -> releaseDate -> date -> year (M-7: original release wins)", () => {
+    expect(normalizeTags(common({ releaseDate: "1969-09-26" }), format()).releaseDate).toBe("1969-09-26");
     expect(normalizeTags(common({ date: "1969" }), format()).releaseDate).toBe("1969");
     expect(normalizeTags(common({ year: 1969 }), format()).releaseDate).toBe("1969");
     // The case M-7 exists for: a reissue's `date` disagreeing with the
-    // original pressing. originaldate wins regardless of what else is set.
+    // original pressing. originalDate wins regardless of what else is set.
     expect(
-      normalizeTags(common({ releasedate: "1983-01-01", originaldate: "1969-09-26", date: "1983" }), format())
+      normalizeTags(common({ releaseDate: "1983-01-01", originalDate: "1969-09-26", date: "1983" }), format())
         .releaseDate,
     ).toBe("1969-09-26");
   });
 
   it("keeps the pressing date as its own fact rather than collapsing it into releaseDate", () => {
     const result = normalizeTags(
-      common({ originaldate: "1969-09-26", date: "1983", releasedate: "1983-01-01" }),
+      common({ originalDate: "1969-09-26", date: "1983", releaseDate: "1983-01-01" }),
       format(),
     );
     expect(result.releaseDate).toBe("1969-09-26");
@@ -160,7 +158,7 @@ describe("normalizeTags", () => {
   });
 
   it("prefers the disc tag to the suffix, and leaves a set marker without a disc", () => {
-    expect(normalizeTags(common({ album: "Live CD1", disk: { no: 2, of: 2 } }), format()).discNo).toBe(2);
+    expect(normalizeTags(common({ album: "Live CD1", discNumber: 2, discTotal: 2 }), format()).discNo).toBe(2);
     expect(normalizeTags(common({ album: "The Traveling Wilburys Collection [2CD]" }), format()).discNo).toBeNull();
     expect(normalizeTags(common({ album: undefined }), format()).discNo).toBeNull();
   });

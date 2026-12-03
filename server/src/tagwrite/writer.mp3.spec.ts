@@ -102,27 +102,27 @@ describe("widened field vocabulary (MP3)", () => {
   // *different* field than music-metadata reads. ID3v2 turned out not to
   // have that problem: TagLib#'s beatsPerMinute/publisher/
   // musicBrainzReleaseType write TBPM/TPUB/TXXX:"MusicBrainz Album Type" —
-  // exactly what music-metadata's ID3v24TagMapper maps to bpm/label/
-  // releasetype — so fields.ts uses those named properties directly for
+  // exactly what music-metadata's ID3v24TagMapper maps to bpm/labels/
+  // releaseType — so fields.ts uses those named properties directly for
   // MP3, unlike FLAC.
   it("writes bpm/label/releaseType to the exact ID3v2 frames music-metadata reads back", async () => {
     await applyTagWrite(filePath, { bpm: 120, label: "Apple Records", releaseType: "album" });
 
     const { common } = await parseFile(filePath, { duration: true });
     expect(common.bpm).toBe(120);
-    expect(common.label).toEqual(["Apple Records"]);
-    expect(common.releasetype).toEqual(["album"]);
+    expect(common.labels).toEqual(["Apple Records"]);
+    expect(common.releaseType).toEqual(["album"]);
   });
 
   // TDOR ("original release time") is what ID3v24TagMapper maps to
-  // originaldate — the field scan/tags.ts checks first — as opposed to
+  // originalDate — the field scan/tags.ts checks first — as opposed to
   // TDRC (recording time, mapped to plain 'date') which ffmpeg's fixture
   // already populates above.
-  it("writes releaseDate to the TDOR frame music-metadata reads back as originaldate", async () => {
+  it("writes releaseDate to the TDOR frame music-metadata reads back as originalDate", async () => {
     await applyTagWrite(filePath, { releaseDate: "1969-09-26" });
 
     const { common } = await parseFile(filePath, { duration: true });
-    expect(common.originaldate).toBe("1969-09-26");
+    expect(common.originalDate).toBe("1969-09-26");
   });
 });
 
