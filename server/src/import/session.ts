@@ -3,14 +3,17 @@ import { constants, realpathSync, statfsSync } from "node:fs";
 import { chmod, copyFile, link, lstat, mkdir, open, stat, unlink, utimes } from "node:fs/promises";
 import path from "node:path";
 import type { Readable } from "node:stream";
+import { isAudioFile } from "../scan/walk.js";
+import { retagCopy, type Retag } from "./retag.js";
 
 // Writing the files an import plan placed (#532), the second step of
 // adding music from the desktop app (#530). routes/import.ts holds the
 // sessions; this file writes one file at a time and never overwrites one.
 
 /** One file a session will write: its target relative to the root, with
- * forward slashes, and the size the plan said it has. */
-export type SessionFile = { target: string; size: number };
+ * forward slashes, the size the plan said it has, and the rename from the
+ * review step its tags take (#587), if any. */
+export type SessionFile = { target: string; size: number; retag?: Retag };
 
 export type ImportSession = {
   id: string;
@@ -21,6 +24,9 @@ export type ImportSession = {
   files: SessionFile[];
   /** Index → how the file ended up: written now, or already there. */
   done: Map<number, "copied" | "already_there">;
+  /** Index → why a copied file still carries the names it was tagged with,
+   * when its album was renamed and the new names couldn't be written. */
+  untagged: Map<number, string>;
   inFlight: Set<number>;
   lastActivity: number;
   closed: boolean;
@@ -59,6 +65,7 @@ export function newSession(rootId: number, rootPath: string, files: SessionFile[
     rootReal: realpathSync(rootPath),
     files,
     done: new Map(),
+    untagged: new Map(),
     inFlight: new Set(),
     lastActivity: now,
     closed: false,
@@ -120,9 +127,11 @@ const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSY
  * temporary name in the target folder (not an audio name, so neither the
  * scan nor the watcher reads it), are flushed to disk, made readable to
  * everyone and given the source's modified time, and are then linked into
- * place. link() fails rather than replace a file, so the filesystem, not a
- * check before writing, is what keeps an import from overwriting anything.
- * The temporary file never outlives the call.
+ * place. A renamed album's tracks take the new names in their tags before
+ * that (retag.ts), so they never appear under the old ones. link() fails
+ * rather than replace a file, so the filesystem, not a check before
+ * writing, is what keeps an import from overwriting anything. The
+ * temporary file never outlives the call.
  */
 export async function writeSessionFile(
   session: ImportSession,
@@ -164,6 +173,7 @@ export async function writeSessionFile(
       } finally {
         await handle.close();
       }
+      const untagged = file.retag && isAudioFile(file.target) ? await retagCopy(temp, file.target, file.retag) : null;
       await chmod(temp, 0o644);
       if (options.mtimeMs !== null) await utimes(temp, new Date(options.mtimeMs), new Date(options.mtimeMs));
       if (session.closed) throw new ImportFileError(410, "session_closed", "The session ended while this file was arriving.");
@@ -194,6 +204,7 @@ export async function writeSessionFile(
         }
         if (options.mtimeMs !== null) await utimes(finalPath, new Date(options.mtimeMs), new Date(options.mtimeMs)).catch(() => undefined);
       }
+      if (untagged) session.untagged.set(index, untagged);
       return markDone(session, index, "copied");
     } finally {
       await unlink(temp).catch(() => undefined);
