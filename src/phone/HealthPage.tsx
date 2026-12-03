@@ -1,6 +1,6 @@
 import { API_BASE as API } from '../config/serverHost'
 import { useScanStatus } from '../hooks/useScanStatus'
-import { formatWhen, useDbSnapshot, type GapField } from '../panels/healthData'
+import { formatWhen, useArtistLineDecisions, useDbSnapshot, type GapField } from '../panels/healthData'
 import type { WorklistKind } from '../shell/panels'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
@@ -28,6 +28,7 @@ type HealthPageProps = {
 
 export function HealthPage({ onOpen }: HealthPageProps) {
   const { rows, fixes, written } = useAttention()
+  const { data: decisions } = useArtistLineDecisions()
   const snapshot = useDbSnapshot()
   const scan = useScanStatus()
   const summary = snapshot ? matchSummary(snapshot.matchQuality) : null
@@ -91,16 +92,28 @@ export function HealthPage({ onOpen }: HealthPageProps) {
         <PageRow label="Metadata gaps" detail="Missing tags by album, and where to find them" chevron onClick={() => onOpen('gaps')} />
       </PageGroup>
 
-      {/* #594: what's been written to the files, where each can be reverted. */}
-      {written != null && written > 0 && (
+      {/* #594: what's been written to the files, where each can be reverted.
+       * #595: and the artist lines decided by hand, where each can be undone. */}
+      {((written ?? 0) > 0 || (decisions?.length ?? 0) > 0) && (
         <PageGroup label="your changes">
-          <PageRow
-            label="Tag writes"
-            detail="Written to your files; each can be reverted"
-            trailing={<span className="mono text-[13px] text-[var(--color-ink-2)]">{formatCount(written)}</span>}
-            chevron
-            onClick={() => onOpen('tag-writes')}
-          />
+          {written != null && written > 0 && (
+            <PageRow
+              label="Tag writes"
+              detail="Written to your files; each can be reverted"
+              trailing={<span className="mono text-[13px] text-[var(--color-ink-2)]">{formatCount(written)}</span>}
+              chevron
+              onClick={() => onOpen('tag-writes')}
+            />
+          )}
+          {decisions && decisions.length > 0 && (
+            <PageRow
+              label="Split and joined artists"
+              detail="Decided by you; each can be undone"
+              trailing={<span className="mono text-[13px] text-[var(--color-ink-2)]">{formatCount(decisions.length)}</span>}
+              chevron
+              onClick={() => onOpen('artist-lines')}
+            />
+          )}
         </PageGroup>
       )}
 

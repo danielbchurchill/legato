@@ -24,7 +24,7 @@ export type PhonePage = 'settings' | 'account' | 'health' | 'insights' | 'trash'
  * map options (#467). */
 export type SheetOverlay = { kind: 'search' } | { kind: 'node'; id: number } | { kind: 'map-options' }
 
-const WORKLISTS: readonly WorklistKind[] = ['duplicates', 'missing', 'enrichment', 'tag-writes', 'gaps']
+const WORKLISTS: readonly WorklistKind[] = ['duplicates', 'missing', 'enrichment', 'tag-writes', 'gaps', 'artist-lines']
 const PAGES: readonly PhonePage[] = [
   'settings',
   'account',

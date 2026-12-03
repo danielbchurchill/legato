@@ -3,6 +3,7 @@ import type { MbArtistCredit } from "../enrich/mbClient.js";
 import { extraCreditedArtists, splitArtistCredit, titleFeaturedArtists, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
 import { artistNameKey, artistsByKeyQuery } from "./artistLookup.js";
 import { musicBrainzArtists } from "./musicBrainzArtists.js";
+import { lineDecisions } from "./artistLineDecisions.js";
 
 // Issue #273: the names that let splitArtistCredit (scan/artist-credit.ts)
 // split a credit line joined by "," or "&". The separators can't tell
@@ -48,12 +49,15 @@ type EvidenceTags = { artists?: string[] | null; featuredArtists?: string[] | nu
  *  because a library scanned before scan/artist-credit.ts existed stored
  *  the whole ARTISTS list there. Issue #590: and the library, through
  *  libraryArtists below. Issue #607: and what MusicBrainz's artist search
- *  said about the line and its names (match/musicBrainzArtists.ts). */
+ *  said about the line and its names (match/musicBrainzArtists.ts). Issue
+ *  #595: and the owner's decisions, which outrank all of it
+ *  (match/artistLineDecisions.ts). */
 export function performerEvidence(db: Database, recordingNodeId: number, tags: EvidenceTags): ArtistEvidence {
   return withLibrary(
     explicitPerformerEvidence(db, recordingNodeId, tags),
     libraryArtists(db, recordingNodeId),
     musicBrainzArtists(db),
+    lineDecisions(db),
   );
 }
 

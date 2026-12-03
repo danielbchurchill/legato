@@ -1,6 +1,7 @@
 import type { Database } from "../sqlite.js";
 import {
   extraCreditedArtists,
+  namesAtJoiners,
   splitArtistCredit,
   splitJoinedNames,
   titleFeaturedArtists,
@@ -140,14 +141,43 @@ function retireSplitLines(
         | undefined,
     );
     if (parts.length < 2 || !parts.every((part) => part && after.has(part.id))) continue;
-    const stillUsed = db
+    if (stillUsed(db, id)) continue;
+    retireNodeInto(db, id, parts[0]!.id);
+  }
+}
+
+// Whether anything but the derived kinds recomputeCollaborationEdges
+// rebuilds still points at a node, or from it.
+function stillUsed(db: Database, id: number): boolean {
+  return (
+    db
       .prepare(
         `SELECT 1 FROM edges WHERE (from_node = ? OR to_node = ?) AND source != 'manual'
            AND type NOT IN ('collaborated_with', 'same_artist', 'same_label')`,
       )
-      .get(id, id);
-    if (stillUsed) continue;
-    retireNodeInto(db, id, parts[0]!.id);
+      .get(id, id) != null
+  );
+}
+
+// Issue #595: the other way round. A line the owner kept whole by hand is
+// one artist again, and the node its first name has, which took the whole
+// line's favourite, connections and map position when it split (above),
+// gives them back, if nothing else still credits it. The line's other
+// names are left as they are.
+function retireIntoKeptLines(db: Database, dropped: number[], after: Set<number>, evidence: ArtistEvidence): void {
+  if (!evidence.byHand) return;
+  for (const wholeId of after) {
+    const whole = db.prepare("SELECT title FROM nodes WHERE id = ? AND type = 'artist'").get(wholeId) as { title: string } | undefined;
+    if (!whole) continue;
+    const first = namesAtJoiners(whole.title)[0];
+    if (!first || evidence.byHand(whole.title)?.length !== 1) continue;
+    for (const id of dropped) {
+      const node = db.prepare("SELECT title FROM nodes WHERE id = ? AND type IN ('artist', 'credit')").get(id) as
+        | { title: string }
+        | undefined;
+      if (!node || artistNameKey(node.title) !== artistNameKey(first) || stillUsed(db, id)) continue;
+      retireNodeInto(db, id, wholeId);
+    }
   }
 }
 
@@ -335,8 +365,9 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // Issue #321: an artist this recording no longer credits may have left
   // the membership bound with it, so the next start prunes.
   markBoundMayHaveShrunk(db);
-  const evidence = withLibrary([...performers, ...credited], performers.inLibrary, performers.musicBrainz);
+  const evidence = withLibrary([...performers, ...credited], performers.inLibrary, performers.musicBrainz, performers.byHand);
   retireSplitLines(db, recordingNodeId, dropped, after, evidence);
+  retireIntoKeptLines(db, dropped, after, evidence);
 }
 
 // Issue #590: the artist nodes named after a whole joined line, with each

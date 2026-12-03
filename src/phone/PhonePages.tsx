@@ -41,6 +41,7 @@ const PAGE_TITLE: Record<PushedPage, string> = {
   'worklist:enrichment': 'Enrichment to confirm',
   'worklist:tag-writes': 'Tag writes',
   'worklist:gaps': 'Metadata gaps',
+  'worklist:artist-lines': 'Split and joined artists',
 }
 
 type PhonePagesProps = {

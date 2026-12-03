@@ -9,7 +9,7 @@ import { HealthPage } from './HealthPage'
 
 // What the server says: 14 of 20 files matched, 7 tracks unmatched, one
 // possible duplicate, one missing file and two tag writes to review.
-let server: { worklist: WorklistItem[]; tagWrites: TagWrite[]; unmatched: number }
+let server: { worklist: WorklistItem[]; tagWrites: TagWrite[]; unmatched: number; decisions?: unknown[] }
 const requests: { method: string; path: string }[] = []
 
 function tagWrite(id: number): TagWrite {
@@ -58,17 +58,19 @@ beforeEach(() => {
             ? server.tagWrites
             : path === '/tag-manager/counts'
               ? { unmatched: server.unmatched, label: 0, release_date: 0, release_type: 0, bpm: 0 }
-              : path === '/db-inspector'
-                ? {
-                    pipeline: { latestScan: null, enrichJobs: [] },
-                    matchQuality: [
-                      { source: 'mbid', count: 14, share: 0.7 },
-                      { source: 'unmatched', count: 6, share: 0.3 },
-                    ],
-                  }
-                : path === '/scan-jobs'
-                  ? []
-                  : {}
+              : path === '/hygiene/artist-lines'
+                ? (server.decisions ?? [])
+                : path === '/db-inspector'
+                  ? {
+                      pipeline: { latestScan: null, enrichJobs: [] },
+                      matchQuality: [
+                        { source: 'mbid', count: 14, share: 0.7 },
+                        { source: 'unmatched', count: 6, share: 0.3 },
+                      ],
+                    }
+                  : path === '/scan-jobs'
+                    ? []
+                    : {}
       return { ok: true, status: 200, json: async () => body } as Response
     }),
   )
@@ -163,6 +165,16 @@ describe('Library health on the phone', () => {
     expect(row.textContent).toContain('2')
     act(() => row.click())
     expect(onOpen).toHaveBeenLastCalledWith('tag-writes')
+  })
+
+  // #595: the artist lines decided by hand, each undone from its list.
+  it('opens the split and joined artists from "your changes"', async () => {
+    server.decisions = [{ id: 1, line: 'Smith & Jones', kind: 'whole', names: null, decidedAt: '' }]
+    const { container, onOpen } = await render()
+    const row = [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Split and joined artists'))!
+    expect(row.textContent).toContain('Decided by you; each can be undone')
+    act(() => row.click())
+    expect(onOpen).toHaveBeenLastCalledWith('artist-lines')
   })
 
   it('has no "your changes" while nothing has been written', async () => {

@@ -19,6 +19,7 @@ export const LOCAL_EDGE_RULE_MODULES = [
   "enrich/artistName.ts",
   "match/edges.ts",
   "match/albumIdentity.ts",
+  "match/artistLineDecisions.ts",
   "match/artistLookup.ts",
   "match/evidence.ts",
   "match/musicBrainzArtists.ts",

@@ -9,7 +9,7 @@ import type { IconName } from '../ui/Icon'
  * import flow, one worklist — still belongs to its rail item, which stays
  * highlighted while it's open. */
 
-export type WorklistKind = 'duplicates' | 'missing' | 'enrichment' | 'tag-writes' | 'gaps'
+export type WorklistKind = 'duplicates' | 'missing' | 'enrichment' | 'tag-writes' | 'gaps' | 'artist-lines'
 
 export type LeftView =
   | { kind: 'collections' }
