@@ -495,12 +495,31 @@ describe("artist_credit_lookup asking MusicBrainz about a line's names", () => {
   it("splits a title's feature clause the same way", async () => {
     const title = "Really Doe (feat. Kendrick Lamar & Ab-Soul & Earl Sweatshirt)";
     const song = unmatched("really-doe.flac", { artist: "Danny Brown", title });
-    answerSearches({ "Kendrick Lamar & Ab-Soul & Earl Sweatshirt": false });
+    answerSearches({
+      "Kendrick Lamar & Ab-Soul & Earl Sweatshirt": false,
+      "Kendrick Lamar & Ab-Soul": false,
+      "Ab-Soul & Earl Sweatshirt": false,
+    });
     enqueueArtistCreditLookups(db);
 
     await runLookups();
 
     expect(guests(song)).toEqual(["Kendrick Lamar", "Ab-Soul", "Earl Sweatshirt"]);
+  });
+
+  // A band with a joiner in its own name, joined to a guest: the runs of
+  // names are asked about, longest first, and nothing inside the band once
+  // it's found.
+  it("keeps a band whole beside its guest, asking only what can still change the line", async () => {
+    const line = "Earth, Wind & Fire & The Emotions";
+    const song = unmatched("boogie.flac", { artist: line });
+    answerSearches({ [line]: false, "Wind & Fire & The Emotions": false, "Fire & The Emotions": false });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(searched()).toEqual([line, "Earth, Wind & Fire", "Wind & Fire & The Emotions", "Fire & The Emotions", "The Emotions"]);
+    expect(performers(song)).toEqual(["Earth, Wind & Fire", "The Emotions"]);
   });
 
   it("puts what a split makes on the map and tells open views", async () => {

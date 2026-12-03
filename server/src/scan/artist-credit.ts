@@ -77,6 +77,13 @@ const JOINERS = /\s*(?:,\s*&|,|&)\s*/g;
 // stays whole: twelve names already make 77 runs, each a lookup.
 const MOST_LIBRARY_NAMES = 12;
 
+// Issue #607: MusicBrainz's search is asked about a line of at most this
+// many names, and a longer one stays as the rest of the rules leave it.
+// Each run of adjacent names can be a band with a joiner in its own name,
+// so each is a question: six names are the whole line and 20 runs inside
+// it, each a request, where the library's twelve are only lookups here.
+const MOST_MUSICBRAINZ_NAMES = 6;
+
 /** What can say where a line joined by "," or "&" divides: names that
  *  something other than the separators lists one by one (a file's ARTISTS
  *  tag, MusicBrainz's artist credit), and, from #590, `inLibrary`, which
@@ -211,19 +218,70 @@ function namedWhole(text: string, evidence: ArtistEvidence): boolean {
   return evidence.some((name) => normalizeName(name) === whole);
 }
 
+/** A run of adjacent names on a line, by the positions of its first and
+ *  last name among the joiners' cuts. */
+type Run = { text: string; first: number; last: number };
+
+// Every run of adjacent names on a line of two to six names, the whole line
+// left out, longest first and then from the left: the order MusicBrainz's
+// search is asked about them in. Null for a line this rule doesn't try.
+function runsOnLine(text: string): { names: number; runs: Run[] } | null {
+  const cut = cutAtJoiners(text);
+  if (cut.length < 2 || cut.length > MOST_MUSICBRAINZ_NAMES) return null;
+  const runs: Run[] = [];
+  for (let first = 0; first < cut.length; first++) {
+    for (let last = first; last < cut.length; last++) {
+      if (first === 0 && last === cut.length - 1) continue;
+      runs.push({ text: text.slice(cut[first]!.start, cut[last]!.end), first, last });
+    }
+  }
+  runs.sort((a, b) => b.last - b.first - (a.last - a.first) || a.first - b.first);
+  return { names: cut.length, runs };
+}
+
+function strictlyInside(run: Run, outer: Run): boolean {
+  return outer.first <= run.first && run.last <= outer.last && outer.last - outer.first > run.last - run.first;
+}
+
+/** Issue #607: what the answers in hand say about the runs of a line
+ *  MusicBrainz's search doesn't have whole. `found` are the runs it, or the
+ *  library, has as artists ("Earth, Wind & Fire", and "The Emotions"). `open`
+ *  are the runs nobody has asked about whose answer could still change the
+ *  reading: none inside a found run, whose names splitOnEvidence reads as
+ *  that run, longest first. Coverage alone doesn't close a line, because
+ *  answers are shared between lines: "Earth", "Wind" and "Fire" found for
+ *  others leave "Earth, Wind & Fire" to ask about. `hopeless` when some name
+ *  can no longer be covered, every run holding it being no artist. */
+function musicBrainzRuns(text: string, evidence: ArtistEvidence): { found: string[]; open: Run[]; hopeless: boolean } | null {
+  const { inLibrary, musicBrainz } = evidence;
+  const line = runsOnLine(text);
+  if (!line || !musicBrainz) return null;
+  const states = line.runs.map((run) => {
+    const answer = musicBrainz(run.text);
+    return { run, state: inLibrary?.(run.text) || answer === true ? "found" : answer === false ? "missing" : "open" };
+  });
+  const found = states.filter((s) => s.state === "found").map((s) => s.run);
+  const open = states.filter((s) => s.state === "open" && !found.some((outer) => strictlyInside(s.run, outer))).map((s) => s.run);
+  const hopeless = Array.from({ length: line.names }, (_, name) => name).some((name) =>
+    states.every((s) => s.run.first > name || s.run.last < name || s.state === "missing"),
+  );
+  return { found: found.map((run) => run.text), open, hopeless };
+}
+
 /** Issue #607: reads a line MusicBrainz's search doesn't have as one artist
- *  as names it, or the library, has one by one: "Willie Nelson & Merle
+ *  as runs of names it, or the library, has: "Willie Nelson & Merle
  *  Haggard" with both found there, or Willie Nelson known to the library and
- *  Merle Haggard found there. splitOnEvidence decides, so a possessive still
- *  never stands alone. Null while the whole line hasn't been asked about,
- *  or was found. */
+ *  Merle Haggard found there, and "Earth, Wind & Fire & The Emotions" as the
+ *  band and The Emotions. splitOnEvidence decides, preferring the longest
+ *  run, so a band found whole outranks the names inside it, and a
+ *  possessive still never stands alone. Null while the whole line hasn't
+ *  been asked about or was found, and while a run that could change the
+ *  reading hasn't been: a line never splits on part of its answers. */
 function splitOnMusicBrainz(text: string, evidence: ArtistEvidence): string[] | null {
-  const { musicBrainz } = evidence;
-  if (!musicBrainz || musicBrainz(text) !== false) return null;
-  const runs = libraryRuns(text, evidence);
-  if (!runs) return null;
-  const found = namesOnLine(text).filter((name) => musicBrainz(name) === true);
-  return splitOnEvidence(text, [...runs, ...found].sort((a, b) => b.length - a.length));
+  if (evidence.musicBrainz?.(text) !== false) return null;
+  const runs = musicBrainzRuns(text, evidence);
+  if (!runs || runs.hopeless || runs.open.length > 0) return null;
+  return splitOnEvidence(text, [...runs.found].sort((a, b) => b.length - a.length));
 }
 
 /** One part the separators left, split by what can say where it divides,
@@ -232,8 +290,8 @@ function splitOnMusicBrainz(text: string, evidence: ArtistEvidence): string[] | 
  *     (splitOnEvidence), and their naming the whole part as one act;
  *  2. MusicBrainz's search having the whole part as an artist (#607);
  *  3. the library knowing every name on it (splitOnLibrary, #590);
- *  4. MusicBrainz's search having every name the library doesn't
- *     (splitOnMusicBrainz, #607).
+ *  4. MusicBrainz's search, or the library, having runs of names that
+ *     make up the part, the longest preferred (splitOnMusicBrainz, #607).
  *  #595's decision by hand, keyed by the part's text as #607's answers
  *  are, would be read first of all, and carried here on the evidence as
  *  `musicBrainz` is. */
@@ -246,12 +304,16 @@ function splitPart(part: string, evidence: ArtistEvidence): string[] {
 }
 
 /** Issue #607: the names to ask MusicBrainz's artist search about next for
- *  one part of a line, so splitPart can decide it. The whole part first;
- *  only if that isn't an artist, each name on it that neither the library
- *  knows nor has been asked about. None when something else decides the
- *  part, when it can't split whatever the answers (a possessive would
- *  stand alone, a name is already known not to be an artist, there are
- *  more than twelve names), or when a name is in a script
+ *  one part of a line, so splitPart can decide it, a round at a time. The
+ *  whole part first; only if that isn't an artist, the runs of adjacent
+ *  names from the longest down, a length a round, single names last. A run
+ *  the library knows, or one inside a run found already, isn't asked
+ *  about, and nothing more is once the answers settle the part
+ *  (musicBrainzRuns). So a line of two names asks about the line and each
+ *  name the library doesn't know, as it always has. None when something
+ *  else decides the part, when it can't split whatever the answers (a
+ *  possessive would stand alone, some name can no longer be covered, there
+ *  are more than six names), or when a name is in a script
  *  normalizeArtistName can't fold. " and " is no joiner, so a line it joins
  *  has no question either. */
 export function musicBrainzQuestions(part: string, evidence: ArtistEvidence): string[] {
@@ -259,15 +321,16 @@ export function musicBrainzQuestions(part: string, evidence: ArtistEvidence): st
   if (!musicBrainz || splitOnEvidence(part, evidence)) return [];
   const text = collapseSpaces(part);
   const names = namesOnLine(text);
-  if (names.length === 0 || names.some((name) => DEPENDENT_NAME.test(name))) return [];
+  if (names.length === 0 || names.length > MOST_MUSICBRAINZ_NAMES || names.some((name) => DEPENDENT_NAME.test(name))) return [];
   if (!foldsWhole(text) || !names.every(foldsWhole) || namedWhole(text, evidence)) return [];
 
   const whole = musicBrainz(text);
   if (whole === undefined) return [text];
   if (whole || splitOnLibrary(text, evidence)) return [];
-  const unknown = names.filter((name) => !evidence.inLibrary?.(name));
-  if (unknown.some((name) => musicBrainz(name) === false)) return [];
-  return unknown.filter((name) => musicBrainz(name) === undefined);
+  const runs = musicBrainzRuns(text, evidence);
+  if (!runs || runs.hopeless || runs.open.length === 0) return [];
+  const longest = runs.open[0]!.last - runs.open[0]!.first;
+  return runs.open.filter((run) => run.last - run.first === longest).map((run) => run.text);
 }
 
 /** The parts of an artist line, after the separators, that are joined by

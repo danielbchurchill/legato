@@ -77,9 +77,11 @@ function artistNamed(name: string, artists: MbArtistNames[]): MbArtistNames | un
 }
 
 // Each round answers what the last one raised: the whole lines, then the
-// names on the lines MusicBrainz doesn't have whole. A third would only
-// come from the library changing under the job.
-const MOST_QUESTION_ROUNDS = 3;
+// runs of names on the lines MusicBrainz doesn't have whole, a length a
+// round, longest first (scan/artist-credit.ts's musicBrainzQuestions). A
+// line of six names, the most it asks about, takes six rounds; the rest is
+// room for the library changing under the job.
+const MOST_QUESTION_ROUNDS = 8;
 
 /** Issue #607: asks MusicBrainz's artist search what this recording's lines
  *  still need, and keeps each answer as it comes. A failed search throws,
