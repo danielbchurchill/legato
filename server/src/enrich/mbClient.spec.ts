@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "bun:test";
 import {
+  buildArtistNameQuery,
   buildRecordingQuery,
   parseArtistCredit,
+  parseArtistNameSearch,
   parseArtistMemberRelations,
   parseGroupReleases,
   parseReleaseDetail,
@@ -356,5 +360,52 @@ describe("parseGroupReleases", () => {
         art: { artwork: false, front: false, back: false, count: 0, darkened: false },
       },
     ]);
+  });
+});
+
+// Issue #607: real artist searches, captured and trimmed to what the parser
+// reads (fixtures/artist-search-*.json).
+function artistSearchFixture(name: string): { artists?: unknown[] } {
+  return JSON.parse(readFileSync(path.join(import.meta.dir, "fixtures", `artist-search-${name}.json`), "utf8"));
+}
+
+describe("parseArtistNameSearch (#607)", () => {
+  it("keeps each artist's name, sort name, aliases and their sort names", () => {
+    const [phil] = parseArtistNameSearch(artistSearchFixture("ochs-phil") as never);
+    expect(phil).toEqual({
+      mbid: "80cd255d-995c-47f1-a5bc-cc34669a37a0",
+      names: ["Phil Ochs", "Ochs, Phil", "Philip David Ochs", "Ochs, Philip David"],
+    });
+  });
+
+  it("reads an alias, search hints included", () => {
+    const [hallAndOates] = parseArtistNameSearch(artistSearchFixture("hall-oates") as never);
+    expect(hallAndOates!.names).toContain("Daryl Hall & John Oates");
+    expect(hallAndOates!.names).toContain("Hall & Oates");
+    const [leon] = parseArtistNameSearch(artistSearchFixture("leon-russel") as never);
+    expect(leon!.names).toContain("Leon Russel");
+  });
+
+  it("gives every result, the near misses after the artist meant", () => {
+    expect(parseArtistNameSearch(artistSearchFixture("merle-haggard") as never).map((a) => a.names[0])).toEqual([
+      "Merle Haggard",
+      "The Strangers",
+    ]);
+  });
+
+  it("answers an empty list when nothing is found", () => {
+    expect(parseArtistNameSearch(artistSearchFixture("willie-nelson-merle-haggard") as never)).toEqual([]);
+  });
+
+  // An answer without the list isn't "no such artist", and mustn't be kept
+  // as one.
+  it("throws on a response without an artists list", () => {
+    expect(() => parseArtistNameSearch({})).toThrow("without an artists list");
+  });
+
+  it("searches the name as a phrase in the name, the aliases and the sort name", () => {
+    expect(buildArtistNameQuery("Hall & Oates")).toBe(
+      'artist:"Hall \\& Oates" OR alias:"Hall \\& Oates" OR sortname:"Hall \\& Oates"',
+    );
   });
 });

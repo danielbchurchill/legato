@@ -1,0 +1,66 @@
+{
+  "count": 3,
+  "artists": [
+    {
+      "id": "debabff3-2559-46e5-862d-ef2a906d7010",
+      "name": "Daryl Hall & John Oates",
+      "sort-name": "Hall, Daryl & Oates, John",
+      "aliases": [
+        {
+          "name": "ダリル・ホール&ジョン・オーツ",
+          "sort-name": "ダリル・ホール&ジョン・オーツ"
+        },
+        {
+          "name": "Daryl Hall & Jhon Oates",
+          "sort-name": "Daryl Hall & Jhon Oates"
+        },
+        {
+          "name": "Hall and Oats",
+          "sort-name": "Hall and Oats"
+        },
+        {
+          "name": "Hall & Oates",
+          "sort-name": "Hall & Oates"
+        },
+        {
+          "name": "Darryl Hall & John Oates",
+          "sort-name": "Darryl Hall & John Oates"
+        },
+        {
+          "name": "Daryl Hall & John Oates",
+          "sort-name": "Daryl Hall & John Oates"
+        },
+        {
+          "name": "Daryll Hall And John Oates",
+          "sort-name": "Daryll Hall And John Oates"
+        },
+        {
+          "name": "Daryl Hall and John Oates",
+          "sort-name": "Daryl Hall and John Oates"
+        },
+        {
+          "name": "Daryl Hall & John Oats",
+          "sort-name": "Daryl Hall & John Oats"
+        },
+        {
+          "name": "Hall and Oates",
+          "sort-name": "Hall and Oates"
+        },
+        {
+          "name": "Daryl Hall John Oates",
+          "sort-name": "Daryl Hall John Oates"
+        }
+      ]
+    },
+    {
+      "id": "95455343-efe9-4c1a-a54f-ab4835c59ea2",
+      "name": "Mind Over Matter: A Tribute to Hall and Oates",
+      "sort-name": "Mind Over Matter: A Tribute to Hall and Oates"
+    },
+    {
+      "id": "a6674637-f240-4bdc-817c-014f53b0f831",
+      "name": "HmfO: A Hall and Oates Tribute",
+      "sort-name": "HmfO"
+    }
+  ]
+}

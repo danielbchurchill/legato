@@ -611,6 +611,60 @@ export async function searchArtist(name: string): Promise<MbArtistCandidate[]> {
   }));
 }
 
+// Issue #607: an artist a search found, with every name it goes by: its
+// name, its sort name ("Ochs, Phil"), and each alias with the alias's own
+// sort name ("Hall & Oates" for Daryl Hall & John Oates, and search hints
+// like "Leon Russel" for Leon Russell). enrich/artistCredit.ts asks whether
+// any of them is the name it searched for.
+export type MbArtistNames = { mbid: string; names: string[] };
+
+type RawArtistNameResult = {
+  id?: string;
+  name?: string;
+  "sort-name"?: string;
+  aliases?: { name?: string; "sort-name"?: string }[];
+};
+
+// Split from the fetch so the mapping is unit-testable against captured real
+// responses. A response without an artists list isn't an answer, and
+// throws: a search that came back wrong must never be kept as "no such
+// artist".
+export function parseArtistNameSearch(data: { artists?: RawArtistNameResult[] }): MbArtistNames[] {
+  if (!Array.isArray(data.artists)) throw new Error("MusicBrainz artist search answered without an artists list");
+  return data.artists.flatMap((artist) => {
+    if (typeof artist.id !== "string" || typeof artist.name !== "string") return [];
+    const names = [
+      artist.name,
+      artist["sort-name"],
+      ...(artist.aliases ?? []).flatMap((alias) => [alias.name, alias["sort-name"]]),
+    ].filter((name): name is string => typeof name === "string" && name.length > 0);
+    return [{ mbid: artist.id, names: [...new Set(names)] }];
+  });
+}
+
+/** The name as a phrase in the artist's name, its aliases or its sort name,
+ *  the three fields a name can be found by. */
+export function buildArtistNameQuery(name: string): string {
+  const phrase = `"${escapeLucene(name)}"`;
+  return `artist:${phrase} OR alias:${phrase} OR sortname:${phrase}`;
+}
+
+/** Issue #607: the artists MusicBrainz finds by a name, read for their
+ *  aliases and sort names. A wider query than searchArtist's, which is
+ *  left as its caller (worker.ts's photo and description lookups) has
+ *  always had it. The score isn't kept: a phrase hit scores 100 whether or
+ *  not it's the artist meant, so only the names decide. */
+export async function searchArtistByAnyName(name: string): Promise<MbArtistNames[]> {
+  await throttle();
+
+  const url = `${API_ROOT}/artist?query=${encodeURIComponent(buildArtistNameQuery(name))}&fmt=json&limit=10`;
+  const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
+  if (!res.ok) {
+    throw new Error(`MusicBrainz artist search failed: ${res.status} ${res.statusText}`);
+  }
+  return parseArtistNameSearch((await res.json()) as { artists?: RawArtistNameResult[] });
+}
+
 // Issue #61: a "member of band" relation between two artist entities.
 // MusicBrainz's relationship model fixes entity0 as the individual member
 // and entity1 as the group regardless of which side is queried — the raw
