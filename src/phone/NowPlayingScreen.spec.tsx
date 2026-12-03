@@ -220,7 +220,7 @@ describe('NowPlayingScreen', () => {
     vi.useFakeTimers()
     const { screen, draw, handlers } = render()
     draw(false)
-    expect(screen().style.transform).toBe('translate3d(0, 100%, 0)')
+    expect(screen().style.transform).toBe('translate3d(0px, 100%, 0px)')
     expect(handlers.onClosed).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(400))
     expect(handlers.onClosed).toHaveBeenCalledOnce()
