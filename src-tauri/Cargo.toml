@@ -31,7 +31,7 @@ tauri-plugin-autostart = "2"
 # Issue #117's connect screen: browsing _legato._tcp (discovery.rs), and the
 # custom-address probe's TLS step (probe.rs). Pure Rust on every target; ring
 # rather than rustls's default aws-lc-rs, which needs cmake and NASM to build.
-mdns-sd = { version = "0.21", default-features = false, features = ["logging"] }
+mdns-sd = { version = "0.22", default-features = false, features = ["logging"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7"
 # Issue #185: a track whose file isn't on this machine streams from the
@@ -51,7 +51,7 @@ semver = "1"
 # album (import.rs) before the server plans where it goes. Pure Rust, and it
 # reads every format the server's scanner does, MP3 and MP4 included, which
 # rodio's Symphonia build here doesn't.
-lofty = "0.22"
+lofty = "0.25"
 
 # Issue #562: one app per data dir (single_instance/lock.rs). An flock on
 # macOS and Linux, and a named pipe through Tauri's own Tokio runtime on
