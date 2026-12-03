@@ -2,7 +2,20 @@ import type { Database } from "../sqlite.js";
 import type { FastifyInstance } from "fastify";
 import { getDuplicatePair, getWorklist } from "../hygiene.js";
 import { applyRecordingByHand, applyReleaseByHand, matchRecordingByHand, reviewReleaseByHand } from "../enrich/manualMatch.js";
+import { listLineDecisions } from "../match/artistLineDecisions.js";
+import { applyLineChoice, artistLines, checkLineChoice, reviewLineChoice, undoLineDecision } from "../match/artistLines.js";
+import { recomputeOffThread } from "../recompute.js";
 import { broadcast } from "../ws.js";
+
+// Issue #595: an artist line decided or undone moves tracks between
+// artists, which the map, the library and the artists table only show
+// after a recompute. It ends the way a split by MusicBrainz's credit does
+// (enrich/artistCredit.ts), with the event the map refetches on.
+function showArtistLines(db: Database): void {
+  recomputeOffThread(db)
+    .then(() => broadcast("enrich:applied", { kind: "artist_line" }))
+    .catch((err: unknown) => console.warn(`[artist-lines] recompute failed: ${err instanceof Error ? err.message : String(err)}`));
+}
 
 export function hygieneRoutes(db: Database) {
   return async function routes(app: FastifyInstance) {
@@ -136,5 +149,52 @@ export function hygieneRoutes(db: Database) {
         return result.applied;
       },
     );
+
+    // Issue #595: whether a line joined by "," or "&" is one artist or
+    // several, decided by hand (match/artistLines.ts). What an artist's
+    // details offer, a review, the decision, and its undoing from Library
+    // health, which lists them all.
+    app.get("/hygiene/artist-lines", async () => listLineDecisions(db));
+
+    app.get<{ Params: { nodeId: string } }>("/hygiene/artist-lines/artist/:nodeId", async (request, reply) => {
+      const lines = artistLines(db, Number(request.params.nodeId));
+      if (!lines) {
+        reply.code(404);
+        return { error: "not found" };
+      }
+      return lines;
+    });
+
+    app.post("/hygiene/artist-lines/review", async (request, reply) => {
+      const checked = checkLineChoice(request.body);
+      if (!checked.ok) {
+        reply.code(422);
+        return { error: checked.error };
+      }
+      return reviewLineChoice(db, checked.choice);
+    });
+
+    app.post("/hygiene/artist-lines", async (request, reply) => {
+      const checked = checkLineChoice(request.body);
+      if (!checked.ok) {
+        reply.code(422);
+        return { error: checked.error };
+      }
+      const applied = applyLineChoice(db, checked.choice);
+      showArtistLines(db);
+      broadcast("hygiene:changed", {});
+      return applied;
+    });
+
+    app.delete<{ Params: { id: string } }>("/hygiene/artist-lines/:id", async (request, reply) => {
+      const undone = undoLineDecision(db, Number(request.params.id));
+      if (!undone) {
+        reply.code(404);
+        return { error: "not found" };
+      }
+      showArtistLines(db);
+      broadcast("hygiene:changed", {});
+      return undone;
+    });
   };
 }

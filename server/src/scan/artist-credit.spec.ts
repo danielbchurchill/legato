@@ -3,6 +3,7 @@ import {
   extraCreditedArtists,
   joinedParts,
   musicBrainzQuestions,
+  namesAtJoiners,
   splitArtistCredit,
   titleFeatureClauses,
   titleFeaturedArtists,
@@ -632,5 +633,39 @@ describe("extraCreditedArtists", () => {
     expect(extraCreditedArtists("The Beatles", null)).toEqual([]);
     expect(extraCreditedArtists("The Beatles", [])).toEqual([]);
     expect(extraCreditedArtists(null, ["Someone"])).toEqual(["Someone"]);
+  });
+});
+
+// Issue #595: the owner's decision about a joined line outranks every rule.
+describe("splitArtistCredit with a decision by hand (#595)", () => {
+  const decided = (decisions: Record<string, string[]>) => (line: string) => decisions[line.toLowerCase()];
+
+  it("splits a line into the names the owner chose, whatever else knows", () => {
+    const evidence = withLibrary([], () => false, () => true, decided({ "willie nelson & somebody unheard of": ["Willie Nelson", "Somebody"] }));
+    expect(splitArtistCredit("Willie Nelson & Somebody Unheard Of feat. Guest", evidence)).toEqual(["Willie Nelson", "Somebody", "Guest"]);
+  });
+
+  it("keeps a line whole that the file's ARTISTS, the library and MusicBrainz's search would split", () => {
+    const evidence = withLibrary(
+      ["Smith", "Jones"],
+      () => true,
+      (name) => name !== "Smith & Jones",
+      decided({ "smith & jones": ["Smith & Jones"] }),
+    );
+    expect(splitArtistCredit("Smith & Jones", evidence)).toEqual(["Smith & Jones"]);
+    expect(titleFeaturedArtists("Sketch (feat. Smith & Jones)", evidence)).toEqual(["Smith & Jones"]);
+  });
+
+  it("only reads it for a line with a joiner, and asks MusicBrainz nothing about a line decided", () => {
+    const evidence = withLibrary(["Peter Bjorn", "John"], () => false, () => undefined, decided({ "peter bjorn and john": ["Peter Bjorn", "John"] }));
+    expect(splitArtistCredit("Peter Bjorn and John", evidence)).toEqual(["Peter Bjorn and John"]);
+    const asked = withLibrary([], () => false, () => undefined, decided({ "smith & jones": ["Smith & Jones"] }));
+    expect(musicBrainzQuestions("Smith & Jones", asked)).toEqual([]);
+    expect(musicBrainzQuestions("Smith & Wesson", asked)).toEqual(["Smith & Wesson"]);
+  });
+
+  it("proposes the names at each joiner", () => {
+    expect(namesAtJoiners("Earth, Wind  & Fire & The Emotions")).toEqual(["Earth", "Wind", "Fire", "The Emotions"]);
+    expect(namesAtJoiners("Peter Bjorn and John")).toEqual([]);
   });
 });

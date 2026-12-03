@@ -48,6 +48,11 @@ import { foldsWhole } from "../enrich/artistName.js";
 // it isn't, and every name on it is, it splits (splitOnMusicBrainz). The
 // answers are asked for by enrich/artistCredit.ts and read through
 // `musicBrainz` on the evidence (match/musicBrainzArtists.ts).
+//
+// Issue #595: and the owner's word outranks all of it. A line they split
+// by hand is the names they chose, and one they kept whole stays whole,
+// whatever the file, MusicBrainz or the library says. It's read through
+// `byHand` on the evidence (match/artistLineDecisions.ts).
 
 // A bracketed feature clause is folded into a plain ";" before splitting,
 // so brackets never survive into a name. Doing it this way rather than
@@ -95,21 +100,27 @@ const MOST_MUSICBRAINZ_NAMES = 6;
  *
  *  Issue #607: `musicBrainz` answers whether MusicBrainz's artist search
  *  found an artist of that name: true, false, or undefined when it hasn't
- *  been asked. */
+ *  been asked.
+ *
+ *  Issue #595: `byHand` answers what the owner decided about a joined
+ *  line: the names it splits into, the line alone when they kept it whole,
+ *  or undefined when they haven't said. */
 export type ArtistEvidence = readonly string[] & {
   readonly inLibrary?: (name: string) => boolean;
   readonly musicBrainz?: (name: string) => boolean | undefined;
+  readonly byHand?: (line: string) => readonly string[] | undefined;
 };
 
 /** `names` as evidence that also asks the library, and MusicBrainz's
- *  answers when they're given. */
+ *  answers and the owner's decisions when they're given. */
 export function withLibrary(
   names: readonly string[],
   inLibrary: ((name: string) => boolean) | undefined,
   musicBrainz?: (name: string) => boolean | undefined,
+  byHand?: (line: string) => readonly string[] | undefined,
 ): ArtistEvidence {
-  if (!inLibrary && !musicBrainz) return names;
-  return Object.assign([...names], { inLibrary, musicBrainz });
+  if (!inLibrary && !musicBrainz && !byHand) return names;
+  return Object.assign([...names], { inLibrary, musicBrainz, byHand });
 }
 
 function normalizeName(name: string): string {
@@ -284,18 +295,27 @@ function splitOnMusicBrainz(text: string, evidence: ArtistEvidence): string[] | 
   return splitOnEvidence(text, [...runs.found].sort((a, b) => b.length - a.length));
 }
 
+/** The owner's decision about a joined line (#595), or undefined. Only a
+ *  line with a joiner is one they can decide about: "Smith and Jones"
+ *  isn't "Smith & Jones", though both fold to one key. */
+function decidedByHand(text: string, evidence: ArtistEvidence): readonly string[] | undefined {
+  return evidence.byHand && cutAtJoiners(text).length > 0 ? evidence.byHand(text) : undefined;
+}
+
 /** One part the separators left, split by what can say where it divides,
  *  in this order:
+ *  0. the owner's decision, made by hand (#595): the names they chose, or
+ *     the part whole, keyed by the part's folded text as #607's answers
+ *     are, and carried on the evidence as `musicBrainz` is;
  *  1. the file's ARTISTS tag and MusicBrainz's credit for the recording
  *     (splitOnEvidence), and their naming the whole part as one act;
  *  2. MusicBrainz's search having the whole part as an artist (#607);
  *  3. the library knowing every name on it (splitOnLibrary, #590);
  *  4. MusicBrainz's search, or the library, having runs of names that
- *     make up the part, the longest preferred (splitOnMusicBrainz, #607).
- *  #595's decision by hand, keyed by the part's text as #607's answers
- *  are, would be read first of all, and carried here on the evidence as
- *  `musicBrainz` is. */
+ *     make up the part, the longest preferred (splitOnMusicBrainz, #607). */
 function splitPart(part: string, evidence: ArtistEvidence): string[] {
+  const decided = decidedByHand(collapseSpaces(part), evidence);
+  if (decided) return decided.length > 1 ? [...decided] : [part];
   const explicit = splitOnEvidence(part, evidence);
   if (explicit) return explicit;
   const text = collapseSpaces(part);
@@ -318,7 +338,8 @@ function splitPart(part: string, evidence: ArtistEvidence): string[] {
  *  has no question either. */
 export function musicBrainzQuestions(part: string, evidence: ArtistEvidence): string[] {
   const { musicBrainz } = evidence;
-  if (!musicBrainz || splitOnEvidence(part, evidence)) return [];
+  // Issue #595: a line the owner decided needs no answers.
+  if (!musicBrainz || decidedByHand(collapseSpaces(part), evidence) || splitOnEvidence(part, evidence)) return [];
   const text = collapseSpaces(part);
   const names = namesOnLine(text);
   if (names.length === 0 || names.length > MOST_MUSICBRAINZ_NAMES || names.some((name) => DEPENDENT_NAME.test(name))) return [];
@@ -331,6 +352,13 @@ export function musicBrainzQuestions(part: string, evidence: ArtistEvidence): st
   if (!runs || runs.hopeless || runs.open.length === 0) return [];
   const longest = runs.open[0]!.last - runs.open[0]!.first;
   return runs.open.filter((run) => run.last - run.first === longest).map((run) => run.text);
+}
+
+/** Issue #595: the names a joined line is cut into at each "," and "&",
+ *  as the owner's split is first proposed, or none when it has no joiner
+ *  or more names than are ever tried. */
+export function namesAtJoiners(line: string): string[] {
+  return namesOnLine(collapseSpaces(line)).map((name) => name.trim());
 }
 
 /** The parts of an artist line, after the separators, that are joined by

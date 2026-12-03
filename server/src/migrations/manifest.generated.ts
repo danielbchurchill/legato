@@ -58,6 +58,7 @@ import m0055_sparse_similarity from "./0055_sparse_similarity.sql" with { type: 
 import m0056_imported_play_counts from "./0056_imported_play_counts.sql" with { type: "text" };
 import m0057_local_edges_pending from "./0057_local_edges_pending.sql" with { type: "text" };
 import m0059_matches_by_hand from "./0059_matches_by_hand.sql" with { type: "text" };
+import m0060_artist_line_decisions from "./0060_artist_line_decisions.sql" with { type: "text" };
 import m0061_people_by_role from "./0061_people_by_role.sql" with { type: "text" };
 import m0062_musicbrainz_artist_names from "./0062_musicbrainz_artist_names.sql" with { type: "text" };
 
@@ -123,6 +124,7 @@ export const MIGRATIONS: MigrationFile[] = [
   { version: 56, file: "0056_imported_play_counts.sql", sql: m0056_imported_play_counts },
   { version: 57, file: "0057_local_edges_pending.sql", sql: m0057_local_edges_pending },
   { version: 59, file: "0059_matches_by_hand.sql", sql: m0059_matches_by_hand },
+  { version: 60, file: "0060_artist_line_decisions.sql", sql: m0060_artist_line_decisions },
   { version: 61, file: "0061_people_by_role.sql", sql: m0061_people_by_role },
   { version: 62, file: "0062_musicbrainz_artist_names.sql", sql: m0062_musicbrainz_artist_names },
 ];
