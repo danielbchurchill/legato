@@ -22,6 +22,7 @@ import { DetailRows, type DetailRow } from './DetailRows'
 import { holdAttributes, type HoldRef } from '../phone/trackHold'
 import { formatBitrate, formatFormat } from './format'
 import { MusicMenu } from './MusicMenu'
+import { DeleteNodeButton } from './DeleteNodeButton'
 import { copyMbidAndSay, type QueueTracks } from './musicActions'
 import { NodeByline } from './NodeByline'
 import { useFavourite } from './useFavourite'
@@ -144,6 +145,7 @@ export function NodeDetails({ nodeId, tab, onTabChange, playback, onFocusNode }:
           {(node.type === 'recording' || node.type === 'release' || node.type === 'artist') && (
             <IconButton icon="pencil" label="Edit tags" active={tab === 'metadata'} onClick={() => onTabChange('metadata')} />
           )}
+          <DeleteNodeButton node={node} />
         </span>
       </div>
 

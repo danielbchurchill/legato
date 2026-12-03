@@ -23,6 +23,7 @@ import { ServerFolderPicker } from '../library/ServerFolderPicker'
 import { openImportMusic } from '../library/importMusic/openImportMusic'
 import { formatLongDuration } from '../ui/format'
 import { SettingsGroup, SettingsRow } from './SettingsPrimitives'
+import { TrashSettings } from './TrashSettings'
 import { StreamQualityRow } from './StreamQualityRow'
 import { AwayFromHomeRow } from './AwayFromHomeRow'
 import { NeverRelayRow } from './NeverRelayRow'
@@ -588,6 +589,8 @@ export function LegatoSettings({
             accessibilityLabel="Look up MusicBrainz metadata and cover art automatically"
           />
         </SettingsRow>
+        {/* #593: what's been deleted, with restore, and "empty trash now". */}
+        <TrashSettings />
         {/* Was an inline sentence swapped into the folder's own row; an
          * AlertDialog since the gpui-kit port — removing a watched folder is
          * the kind of question gpui-kit asks in one. The sentence is

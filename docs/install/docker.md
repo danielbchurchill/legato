@@ -137,6 +137,8 @@ To use write-back, remount the library read-write. In `docker-compose.yml`, remo
 
 then `docker compose up -d` to recreate the container. `PUID:PGID` now also needs *write* permission on the library. Do this only once you have a backup of the library you trust. Put `:ro` back when you're done.
 
+Adding music from the desktop app and deleting music into the trash need the same: with `:ro`, both say the library folder can't be written to, before anything is copied or moved. A delete moves files into `.legato-trash` at the top of the library folder (`/music/.legato-trash` in the container, so `LEGATO_MUSIC_DIR/.legato-trash` on the host), and the server removes them for good after 30 days, or when **Settings → library → empty trash now** asks it to. [desktop.md](desktop.md#deleting-music-and-the-trash) has the rest.
+
 ## Upgrading
 
 ```sh

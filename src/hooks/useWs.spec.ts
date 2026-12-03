@@ -114,4 +114,59 @@ describe('useWsEvent', () => {
     })
     expect(FakeSocket.made).toHaveLength(count + 1)
   })
+
+  // #593: Chrome opens only so many sockets to one host, and a socket per
+  // hook left the last hooks to mount hearing nothing.
+  it('shares one socket among every hook on the page, and closes it with the last', () => {
+    const heard: string[] = []
+    function Harness() {
+      useWsEvent(['scan:done'], () => heard.push('map'))
+      useWsEvent(['library:changed'], () => heard.push('library'))
+      useWsEvent(['trash:changed', 'scan:done'], () => heard.push('playback'))
+      return null
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    act(() => {
+      root = createRoot(container)
+      root.render(createElement(Harness))
+    })
+    expect(FakeSocket.made).toHaveLength(1)
+    const socket = FakeSocket.made[0]
+    socket.open()
+    socket.send('scan:done')
+    socket.send('library:changed')
+    expect(heard).toEqual(['map', 'playback', 'library'])
+
+    act(() => root?.unmount())
+    root = null
+    expect(socket.close).toHaveBeenCalled()
+  })
+
+  it("hands a hook that starts listening late the device's whereabouts its own socket used to get", () => {
+    const answers: unknown[] = []
+    function Early() {
+      useWsEvent(['scan:done'], () => undefined)
+      return null
+    }
+    function Late() {
+      useWsEvent(['device:where'], (payload) => answers.push(payload))
+      return null
+    }
+    function Page({ late }: { late: boolean }) {
+      return createElement('div', null, createElement(Early), late ? createElement(Late) : null)
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    act(() => {
+      root = createRoot(container)
+      root.render(createElement(Page, { late: false }))
+    })
+    const socket = FakeSocket.made[0]
+    socket.open()
+    socket.onmessage?.({ data: JSON.stringify({ event: 'device:where', payload: { where: 'away' } }) })
+    act(() => root!.render(createElement(Page, { late: true })))
+    expect(answers).toEqual([{ where: 'away' }])
+    expect(FakeSocket.made).toHaveLength(1)
+  })
 })
