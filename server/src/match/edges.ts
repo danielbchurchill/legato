@@ -1,5 +1,5 @@
 import type { Database } from "../sqlite.js";
-import { extraCreditedArtists, splitArtistCredit, splitJoinedNames } from "../scan/artist-credit.js";
+import { extraCreditedArtists, splitArtistCredit, splitJoinedNames, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
 import { creditEvidence, performerEvidence } from "./evidence.js";
 import { retireNodeInto } from "./people.js";
 import { markBoundMayHaveShrunk } from "../enrich/members.js";
@@ -119,7 +119,7 @@ function retireSplitLines(
   recordingNodeId: number,
   dropped: number[],
   after: Set<number>,
-  evidence: string[],
+  evidence: ArtistEvidence,
 ): void {
   for (const id of dropped) {
     const node = db.prepare("SELECT title FROM nodes WHERE id = ? AND type IN ('artist', 'credit')").get(id) as
@@ -224,7 +224,9 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // aren't.
   //
   // Issue #273: the evidence is what splits a line joined by "," or "&",
-  // which the separators alone never do (match/evidence.ts).
+  // which the separators alone never do (match/evidence.ts). Issue #590:
+  // that includes the library, when every name on the line is already an
+  // artist from some other line, so such a line splits as it's scanned.
   const performers = performerEvidence(db, recordingNodeId, tags);
   const credit = splitArtistCredit(tags.artist, performers);
   // The tag's MusicBrainz artist id is the first credited artist's, so it
@@ -306,7 +308,7 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // Issue #321: an artist this recording no longer credits may have left
   // the membership bound with it, so the next start prunes.
   markBoundMayHaveShrunk(db);
-  retireSplitLines(db, recordingNodeId, dropped, after, [...performers, ...credited]);
+  retireSplitLines(db, recordingNodeId, dropped, after, withLibrary([...performers, ...credited], performers.inLibrary));
 }
 
 /** Re-derives every present file of one recording, for evidence that

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { extraCreditedArtists, splitArtistCredit } from "./artist-credit.js";
+import { extraCreditedArtists, splitArtistCredit, withLibrary, type ArtistEvidence } from "./artist-credit.js";
 
 describe("splitArtistCredit", () => {
   it("splits a semicolon-joined credit into its artists", () => {
@@ -127,6 +127,133 @@ describe("splitArtistCredit with evidence", () => {
     expect(
       splitArtistCredit("Cage The Elephant, Alison Mosshart feat. Beck", ["Cage The Elephant", "Alison Mosshart"]),
     ).toEqual(["Cage The Elephant", "Alison Mosshart", "Beck"]);
+  });
+});
+
+// Issue #590: "," and "&" split when every name on the line is already an
+// artist the library knows from some other line. `inLibrary` stands in for
+// match/evidence.ts's libraryArtists, case aside as the library's lookup is.
+function library(...names: string[]): ArtistEvidence {
+  const known = new Set(names.map((name) => name.toLowerCase()));
+  return withLibrary([], (name) => known.has(name.toLowerCase()));
+}
+
+describe("splitArtistCredit with the library", () => {
+  it("splits a comma line when the library knows each name", () => {
+    expect(splitArtistCredit("Cage The Elephant, Alison Mosshart", library("Cage The Elephant", "Alison Mosshart"))).toEqual([
+      "Cage The Elephant",
+      "Alison Mosshart",
+    ]);
+  });
+
+  it("splits ampersand and serial-comma lines of three or more", () => {
+    const known = library("Queen", "David Bowie", "Annie Lennox");
+    expect(splitArtistCredit("Queen & David Bowie", known)).toEqual(["Queen", "David Bowie"]);
+    expect(splitArtistCredit("Queen, David Bowie, & Annie Lennox", known)).toEqual(["Queen", "David Bowie", "Annie Lennox"]);
+    expect(splitArtistCredit("Queen, David Bowie & Annie Lennox", known)).toEqual(["Queen", "David Bowie", "Annie Lennox"]);
+  });
+
+  it("keeps the line's spelling and order, whatever case the library has", () => {
+    expect(splitArtistCredit("alison mosshart & CAGE THE ELEPHANT", library("Cage The Elephant", "Alison Mosshart"))).toEqual([
+      "alison mosshart",
+      "CAGE THE ELEPHANT",
+    ]);
+  });
+
+  it("leaves a line whole when the library doesn't know every name on it", () => {
+    expect(splitArtistCredit("Cage The Elephant, Alison Mosshart", library("Cage The Elephant"))).toEqual([
+      "Cage The Elephant, Alison Mosshart",
+    ]);
+    expect(splitArtistCredit("Queen, David Bowie & Annie Lennox", library("Queen", "David Bowie"))).toEqual([
+      "Queen, David Bowie & Annie Lennox",
+    ]);
+  });
+
+  it("keeps a known name that contains a joiner whole, and prefers it to its pieces", () => {
+    expect(splitArtistCredit("Earth, Wind & Fire & The Emotions", library("Earth, Wind & Fire", "The Emotions"))).toEqual([
+      "Earth, Wind & Fire",
+      "The Emotions",
+    ]);
+    expect(
+      splitArtistCredit("Earth, Wind & Fire & The Emotions", library("Earth", "Wind", "Fire", "Earth, Wind & Fire", "The Emotions")),
+    ).toEqual(["Earth, Wind & Fire", "The Emotions"]);
+  });
+
+  // A line credited whole on another recording is the same unsplit line,
+  // not an artist, so it can't stand in the way of a split either.
+  it("never takes the whole line as one of its names", () => {
+    const known = library("Cage The Elephant, Alison Mosshart", "Cage The Elephant", "Alison Mosshart");
+    expect(splitArtistCredit("Cage The Elephant, Alison Mosshart", known)).toEqual(["Cage The Elephant", "Alison Mosshart"]);
+  });
+
+  it("splits each part the separators leave, and leaves the separators' parts to them", () => {
+    expect(splitArtistCredit("Cage The Elephant, Alison Mosshart feat. Beck", library("Cage The Elephant", "Alison Mosshart"))).toEqual([
+      "Cage The Elephant",
+      "Alison Mosshart",
+      "Beck",
+    ]);
+  });
+
+  it("lets the file's or MusicBrainz's evidence decide before the library", () => {
+    const evidence = withLibrary(["Earth, Wind & Fire", "The Emotions"], library("Earth", "Wind", "Fire", "The Emotions").inLibrary);
+    expect(splitArtistCredit("Earth, Wind & Fire & The Emotions", evidence)).toEqual(["Earth, Wind & Fire", "The Emotions"]);
+  });
+
+  // The names that must stay whole (#590, and this module's header): each
+  // against a library holding the near misses a real one might.
+  describe("leaves every act that is one act whole", () => {
+    it("Earth, Wind & Fire, with Earth and Fire in the library", () => {
+      expect(splitArtistCredit("Earth, Wind & Fire", library("Earth", "Fire", "The Emotions"))).toEqual(["Earth, Wind & Fire"]);
+    });
+
+    // A MusicBrainz credit naming the act outranks a library that happens to
+    // know every word of it.
+    it("Earth, Wind & Fire, even with Earth, Wind and Fire all in the library, when MusicBrainz names it", () => {
+      const evidence = withLibrary(["Earth, Wind & Fire"], library("Earth", "Wind", "Fire").inLibrary);
+      expect(splitArtistCredit("Earth, Wind & Fire", evidence)).toEqual(["Earth, Wind & Fire"]);
+    });
+
+    it("Crosby, Stills & Nash, with its members, Stills, and Crosby, Stills, Nash & Young in the library", () => {
+      const known = library("David Crosby", "Stephen Stills", "Graham Nash", "Neil Young", "Stills", "Crosby, Stills, Nash & Young");
+      expect(splitArtistCredit("Crosby, Stills & Nash", known)).toEqual(["Crosby, Stills & Nash"]);
+    });
+
+    it("Tyler, The Creator, with a Tyler in the library", () => {
+      expect(splitArtistCredit("Tyler, The Creator", library("Tyler", "Tyler Childers", "Creator Destructor"))).toEqual([
+        "Tyler, The Creator",
+      ]);
+    });
+
+    it("Simon & Garfunkel, with Paul Simon, Art Garfunkel and a Simon in the library", () => {
+      expect(splitArtistCredit("Simon & Garfunkel", library("Paul Simon", "Art Garfunkel", "Simon"))).toEqual(["Simon & Garfunkel"]);
+    });
+
+    it("Florence + the Machine: a plus is no joiner", () => {
+      expect(splitArtistCredit("Florence + the Machine", library("Florence", "the Machine"))).toEqual(["Florence + the Machine"]);
+    });
+
+    it("Peter Bjorn and John: and is no joiner", () => {
+      expect(splitArtistCredit("Peter Bjorn and John", library("Peter Bjorn", "Peter", "Bjorn", "John"))).toEqual([
+        "Peter Bjorn and John",
+      ]);
+    });
+
+    it("George Martin and His Orchestra: and is no joiner", () => {
+      expect(splitArtistCredit("George Martin and His Orchestra", library("George Martin", "His Orchestra"))).toEqual([
+        "George Martin and His Orchestra",
+      ]);
+    });
+
+    // DEPENDENT_NAME: a possessive never stands alone.
+    it("Joe Loss & His Orchestra, with both halves in the library", () => {
+      expect(splitArtistCredit("Joe Loss & His Orchestra", library("Joe Loss", "His Orchestra"))).toEqual(["Joe Loss & His Orchestra"]);
+      expect(splitArtistCredit("Joe Loss & Her Band", library("Joe Loss", "Her Band"))).toEqual(["Joe Loss & Her Band"]);
+    });
+
+    it("AC/DC and Sunn O))), which have no joiner at all", () => {
+      expect(splitArtistCredit("AC/DC", library("AC", "DC"))).toEqual(["AC/DC"]);
+      expect(splitArtistCredit("Sunn O)))", library("Sunn", "O"))).toEqual(["Sunn O)))"]);
+    });
   });
 });
 
