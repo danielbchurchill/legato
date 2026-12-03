@@ -147,7 +147,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           aria-live="polite"
           onPointerEnter={pause}
           onPointerLeave={resume}
-          className="pointer-events-none fixed top-[var(--inset)] right-[var(--inset)] z-50 flex flex-col gap-[var(--spacing-sm)]"
+          // Under a phone's status bar rather than behind it (#588: queueing
+          // from a phone's hold menu says so in a toast). The safe area is
+          // zero everywhere else.
+          className="pointer-events-none fixed top-[calc(var(--inset)+env(safe-area-inset-top))] right-[var(--inset)] z-50 flex flex-col gap-[var(--spacing-sm)]"
         >
           {toasts.slice(0, MAX_VISIBLE).map((toast) => (
             <ToastItem key={toast.id} toast={toast} onDismiss={remove} />
