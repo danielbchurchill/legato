@@ -11,6 +11,8 @@
 //   " / "        Slash with surrounding whitespace. The whitespace is
 //                load-bearing: a bare "/" would tear "AC/DC" in half.
 //   feat./ft./featuring/with   Feature clauses, bracketed or not.
+//                The title's own feature clauses are read for guests too
+//                (titleFeaturedArtists, #591), more strictly.
 //
 // Never split on these, no matter how tempting:
 //   "&"          Simon & Garfunkel, Earth, Wind & Fire, Florence + the Machine
@@ -190,6 +192,39 @@ export function splitArtistCredit(
     names.push(name);
   }
   return names;
+}
+
+// Issue #591: a guest named in the title, "Song (feat. Danny Brown)",
+// which is how plenty of taggers and most store downloads credit one. In
+// brackets, every feature word the artist line knows counts, "with"
+// included: "(with X)" says who's with whom. Outside them, only "feat.",
+// full stop and all, and only as the title's last words, because a title is
+// prose. "Dances with Wolves" is a film, "A Remarkable Feat of Engineering"
+// is a feat, and "Live in Ft. Worth" is a fort; none is a feature clause.
+const TITLE_BRACKETED_FEATURE = /[([]\s*(?:featuring|feat\.?|ft\.?|with)\s+([^)\]]*?)\s*[)\]]/gi;
+const TITLE_TRAILING_FEATURE = /\sfeat\.\s+([^([]+?)\s*(?:[([].*)?$/i;
+
+/** The guests a track's title names in a feature clause, in title order,
+ *  for featured_artist edges (match/edges.ts). The title itself is left as
+ *  tagged: this only reads it. Each clause's guests split by the rules the
+ *  artist line splits by, with the same evidence (splitArtistCredit), so
+ *  "feat. X; Y" is two guests, "feat. X & Y" two when the file or
+ *  MusicBrainz says so, and "feat. Peter Bjorn and John" one band. */
+export function titleFeaturedArtists(title: string | null | undefined, evidence: readonly string[] = []): string[] {
+  if (!title) return [];
+  const clauses = [...title.matchAll(TITLE_BRACKETED_FEATURE)].map((match) => match[1] ?? "");
+  const trailing = TITLE_TRAILING_FEATURE.exec(title.replace(TITLE_BRACKETED_FEATURE, ""));
+  if (trailing) clauses.push(trailing[1] ?? "");
+
+  const seen = new Set<string>();
+  const guests: string[] = [];
+  for (const name of clauses.flatMap((clause) => splitArtistCredit(clause, evidence))) {
+    const key = normalizeName(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    guests.push(name);
+  }
+  return guests;
 }
 
 /** A producer or engineer line split by evidence alone, the separators

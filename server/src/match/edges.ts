@@ -1,5 +1,12 @@
 import type { Database } from "../sqlite.js";
-import { extraCreditedArtists, splitArtistCredit, splitJoinedNames, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
+import {
+  extraCreditedArtists,
+  splitArtistCredit,
+  splitJoinedNames,
+  titleFeaturedArtists,
+  withLibrary,
+  type ArtistEvidence,
+} from "../scan/artist-credit.js";
 import { creditEvidence, performerEvidence } from "./evidence.js";
 import { retireNodeInto } from "./people.js";
 import { markBoundMayHaveShrunk } from "../enrich/members.js";
@@ -8,6 +15,7 @@ import { albumIdentityOf, findOrCreateRelease, type AlbumFolders } from "./relea
 import { refreshTrackKeys } from "../entities/aggregate.js";
 
 type LocalTags = {
+  title?: string | null;
   artist?: string | null;
   releaseDate?: string | null;
   album?: string | null;
@@ -232,8 +240,13 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // The tag's MusicBrainz artist id is the first credited artist's, so it
   // only says who a name is when the credit names one artist.
   const performerMbid = credit.length === 1 ? tags.mbArtistId : null;
+  // The artist nodes this recording credits as performer or guest, so a
+  // guest its title names again isn't linked twice (#591).
+  const performerNodes = new Set<number>();
   for (const name of credit) {
-    insertEdge(db, recordingNodeId, findOrCreatePerson(db, "artist", name, performerMbid), "performed_by");
+    const performer = findOrCreatePerson(db, "artist", name, performerMbid);
+    insertEdge(db, recordingNodeId, performer, "performed_by");
+    performerNodes.add(performer);
   }
   // M-7: derived from the same originaldate-first precedence releaseDate
   // itself uses (scan/tags.ts) — previously this read music-metadata's own
@@ -298,7 +311,21 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // fragments included. On a fresh scan this is a no-op, scan/tags.ts
   // having already applied the same rule.
   for (const name of extraCreditedArtists(tags.artist, tags.featuredArtists)) {
-    insertEdge(db, recordingNodeId, findOrCreatePerson(db, "artist", name), "featured_artist");
+    const guest = findOrCreatePerson(db, "artist", name);
+    insertEdge(db, recordingNodeId, guest, "featured_artist");
+    performerNodes.add(guest);
+  }
+  // Issue #591: and the guests the title names, "Song (feat. Danny Brown)",
+  // the way plenty of taggers and most store downloads credit them. Each is
+  // the artist node of its name, as a guest from any other tag is, and a
+  // guest the artist tag or the ARTISTS tag already credits keeps the one
+  // edge they gave. The title is only read: the recording keeps it as
+  // tagged, and no file is written.
+  for (const name of titleFeaturedArtists(tags.title, performers)) {
+    const guest = findOrCreatePerson(db, "artist", name);
+    if (performerNodes.has(guest)) continue;
+    insertEdge(db, recordingNodeId, guest, "featured_artist");
+    performerNodes.add(guest);
   }
 
   if (before.length === 0) return;
@@ -312,16 +339,18 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
 }
 
 // Issue #590: the artist nodes named after a whole joined line, with each
-// recording whose performer line still credits one. It reads every artist
-// node's title, by an index whose first column is the type: there's no
-// index on what a title contains, and the titles with a joiner are few.
+// recording whose performer line still credits one, or, from #591, whose
+// title's feature clause does. It reads every artist node's title, by an
+// index whose first column is the type: there's no index on what a title
+// contains, and the titles with a joiner are few.
 const JOINED_LINES_SQL = `SELECT DISTINCT n.title, e.from_node AS recording FROM nodes n
-    JOIN edges e ON e.to_node = n.id AND e.source = 'local' AND e.type = 'performed_by'
+    JOIN edges e ON e.to_node = n.id AND e.source = 'local' AND e.type IN ('performed_by', 'featured_artist')
    WHERE n.type = 'artist' AND (instr(n.title, ',') > 0 OR instr(n.title, '&') > 0)`;
 
 /** Issue #590: the present files of every recording that still credits a
  *  line joined by "," or "&" as one artist, when its line, split again
- *  now, would no longer credit it: the library has come to know every
+ *  now, would no longer credit it (its artist line, or since #591 the
+ *  guests its title names, "feat. X & Y"): the library has come to know every
  *  name on it since the line was last derived. The order of arrival is why.
  *  "Cage The Elephant, Alison Mosshart", scanned before the albums that
  *  name its artists, splits once they're in, but nothing about the old file
@@ -349,7 +378,12 @@ export function filesTheLibraryNowSplits(db: Database): number[] {
     if (splitArtistCredit(title, withLibrary([], nodeExists)).length < 2) continue;
     const tags = parseTagsRaw((lastFile.get(recording) as { tags_raw: string | null } | undefined)?.tags_raw ?? null);
     if (!tags) continue;
-    const credited = splitArtistCredit(tags.artist, performerEvidence(db, recording, tags)).map(artistNameKey);
+    const evidence = performerEvidence(db, recording, tags);
+    const credited = [
+      ...splitArtistCredit(tags.artist, evidence),
+      ...extraCreditedArtists(tags.artist, tags.featuredArtists),
+      ...titleFeaturedArtists(tags.title, evidence),
+    ].map(artistNameKey);
     if (!credited.includes(artistNameKey(title))) recordings.add(recording);
   }
 

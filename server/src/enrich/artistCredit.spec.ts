@@ -103,11 +103,15 @@ describe("enqueueArtistCreditLookups", () => {
     const matched = scannedBefore(path.join(dir, "b.flac"), { artist: "Simon & Garfunkel", artists: null }, "mb-sg");
     scannedBefore(path.join(dir, "c.flac"), { artist: "Bob Dylan" });
     scannedBefore(path.join(dir, "d.flac"), { artist: "Earth, Wind & Fire", artists: null });
+    // Issue #591: a title's feature clause is a joined line too.
+    const titled = scannedBefore(path.join(dir, "e.flac"), { artist: "JPEGMAFIA", title: "Song (feat. Danny Brown & Kenny Beats)" });
+    scannedBefore(path.join(dir, "f.flac"), { artist: "JPEGMAFIA", title: "Song (feat. Danny Brown)" });
 
-    expect(enqueueArtistCreditLookups(db)).toBe(2);
+    expect(enqueueArtistCreditLookups(db)).toBe(3);
     expect(jobs()).toEqual([
       { node_id: unread, status: "queued", priority: 1 },
       { node_id: matched, status: "queued", priority: 1 },
+      { node_id: titled, status: "queued", priority: 1 },
     ]);
 
     // Already waiting: not queued twice.
@@ -249,6 +253,32 @@ describe("applyMatchedArtistCredit", () => {
     ]);
     expect(events.filter((e) => e.event === "library:changed")).toHaveLength(1);
     expect(events.filter((e) => e.event === "enrich:applied")).toHaveLength(1);
+  });
+
+  // Issue #591: a title's feature clause splits on the same evidence.
+  it("splits the guests a title names on the credit a match brings", async () => {
+    const title = "Song (feat. Danny Brown & Kenny Beats)";
+    const recording = scannedBefore(path.join(dir, "song.flac"), { artist: "JPEGMAFIA", title, artists: null }, "mb-song");
+    const { events, stop } = listen();
+    try {
+      applyMatchedArtistCredit(db, "mb-song", [
+        { name: "JPEGMAFIA", artist: "JPEGMAFIA", joinphrase: " feat. " },
+        { name: "Danny Brown", artist: "Danny Brown", joinphrase: " & " },
+        { name: "Kenny Beats", artist: "Kenny Beats", joinphrase: "" },
+      ]);
+      await showSplitLines(db);
+    } finally {
+      stop();
+    }
+
+    const guests = db
+      .prepare(
+        `SELECT n.title FROM edges e JOIN nodes n ON n.id = e.to_node
+          WHERE e.from_node = ? AND e.type = 'featured_artist' ORDER BY e.id`,
+      )
+      .all(recording) as { title: string }[];
+    expect(guests.map((g) => g.title)).toEqual(["Danny Brown", "Kenny Beats"]);
+    expect(events.map((e) => e.event)).toEqual(["library:changed", "enrich:applied"]);
   });
 
   it("leaves the map alone when the match splits nothing", async () => {

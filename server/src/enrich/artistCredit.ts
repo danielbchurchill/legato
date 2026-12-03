@@ -2,6 +2,7 @@ import type { Database } from "../sqlite.js";
 import { deriveRecordingEdges } from "../match/edges.js";
 import { hasArtistCredit, recordArtistCredit } from "../match/evidence.js";
 import { recomputeOffThread } from "../recompute.js";
+import { titleFeaturedArtists } from "../scan/artist-credit.js";
 import { parseTags } from "../scan/tags.js";
 import { broadcast } from "../ws.js";
 import { fetchRecordingArtistCredit, type MbArtistCredit } from "./mbClient.js";
@@ -33,6 +34,7 @@ const PRIORITY = 1;
 const JOINED_LINE = /[,&]/;
 
 type CreditLines = {
+  title?: string | null;
   artist?: string | null;
   producer?: string[] | null;
   engineer?: string[] | null;
@@ -48,8 +50,11 @@ function parseTagsRaw(tagsRaw: string | null): CreditLines | null {
   }
 }
 
+// Issue #591: a title's feature clause ("feat. X & Y") is a line its
+// guests split from by the artist line's rules, so it gathers the same
+// evidence.
 function hasJoinedLine(tags: CreditLines): boolean {
-  return [tags.artist, ...(tags.producer ?? []), ...(tags.engineer ?? [])].some(
+  return [tags.artist, ...(tags.producer ?? []), ...(tags.engineer ?? []), ...titleFeaturedArtists(tags.title)].some(
     (line) => line && JOINED_LINE.test(line),
   );
 }
