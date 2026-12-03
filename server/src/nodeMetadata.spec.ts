@@ -130,3 +130,46 @@ describe("nodeMetadata", () => {
     });
   });
 });
+
+// Issue #594: the album's ID, from a release set by hand, from the files'
+// own MUSICBRAINZ_ALBUMID, or from MusicBrainz's match, in that order.
+describe("an album's MusicBrainz ID", () => {
+  function tagged(recordingNodeId: number, mbReleaseId: string | null): number {
+    addFile(recordingNodeId);
+    const file = (db.prepare("SELECT id FROM files ORDER BY id DESC LIMIT 1").get() as { id: number }).id;
+    db.prepare("UPDATE files SET tags_raw = ? WHERE id = ?").run(JSON.stringify({ title: "t", mbReleaseId }), file);
+    return file;
+  }
+
+  it("shows the ID the files are tagged with when nothing was matched, as most of them carry it", () => {
+    const album = makeNode("release", "Abbey Road");
+    for (const id of ["rel-tagged", "rel-tagged", "rel-other", null]) {
+      const track = makeNode("recording", "t");
+      addEdge(track, album, "appears_on");
+      tagged(track, id);
+    }
+    expect(nodeMetadata(db, album)?.mbid).toEqual({ value: "rel-tagged", source: "tags" });
+  });
+
+  it("puts the files' tag ahead of MusicBrainz's match, and a release set by hand ahead of both", () => {
+    const album = makeNode("release", "Abbey Road");
+    const track = makeNode("recording", "t", "rec-1");
+    addEdge(track, album, "appears_on");
+    const file = tagged(track, "rel-tagged");
+    provenance(album, "release_mbid", "rel-matched");
+    expect(nodeMetadata(db, album)?.mbid).toEqual({ value: "rel-tagged", source: "tags" });
+
+    db.prepare("INSERT INTO matches_by_hand (file_id, recording_mbid, release_mbid) VALUES (?, 'rec-1', 'rel-by-hand')").run(file);
+    expect(nodeMetadata(db, album)?.mbid).toEqual({ value: "rel-by-hand", source: "hand" });
+    expect(nodeMetadata(db, track)?.mbid).toEqual({ value: "rec-1", source: "hand" });
+  });
+
+  it("falls back to MusicBrainz's match when the files carry no ID", () => {
+    const album = makeNode("release", "Abbey Road");
+    const track = makeNode("recording", "t");
+    addEdge(track, album, "appears_on");
+    tagged(track, null);
+    provenance(album, "release_mbid", "rel-matched");
+    expect(nodeMetadata(db, album)?.mbid).toEqual({ value: "rel-matched", source: "musicbrainz" });
+  });
+});
