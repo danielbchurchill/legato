@@ -298,6 +298,190 @@ describe("deriveLocalEdges — lines joined by comma or ampersand", () => {
   });
 });
 
+// Issue #590: a line joined by "," or "&" also splits as it's scanned, with
+// no lookup, when every name on it is already an artist in the library from
+// some other line.
+describe("deriveLocalEdges — lines the library splits", () => {
+  function derived(tags: Record<string, unknown>): number {
+    const fileId = insertFile(tags);
+    deriveLocalEdges(db, fileId);
+    return fileId;
+  }
+
+  function performers(fileId: number): string[] {
+    return personEdges(recordingOf(fileId), "performed_by");
+  }
+
+  function retag(fileId: number, tags: Record<string, unknown>): void {
+    db.prepare("UPDATE files SET tags_raw = ? WHERE id = ?").run(JSON.stringify(tags), fileId);
+  }
+
+  it("splits a comma line when each name is an artist from another line, with no ARTISTS tag or lookup", () => {
+    derived({ artist: "Cage The Elephant" });
+    derived({ artist: "Alison Mosshart" });
+    const line = derived({ artist: "Cage The Elephant, Alison Mosshart" });
+
+    expect(performers(line)).toEqual(["Cage The Elephant", "Alison Mosshart"]);
+    expect(nodeNamed("artist", "Cage The Elephant, Alison Mosshart")).toBeUndefined();
+    expect(db.prepare("SELECT COUNT(*) AS n FROM nodes WHERE type = 'artist'").get()).toEqual({ n: 2 });
+  });
+
+  it("leaves it whole while one of the names is no artist in the library", () => {
+    derived({ artist: "Cage The Elephant" });
+    const line = derived({ artist: "Cage The Elephant, Alison Mosshart" });
+
+    expect(performers(line)).toEqual(["Cage The Elephant, Alison Mosshart"]);
+  });
+
+  it("finds each name by the library's own artist rule, case and a leading 'The' aside", () => {
+    derived({ artist: "The Kills" });
+    derived({ artist: "alison mosshart" });
+    const line = derived({ artist: "Kills & Alison Mosshart" });
+
+    expect(performers(line)).toEqual(["The Kills", "alison mosshart"]);
+  });
+
+  it("counts a name another recording's ARTISTS tag or MusicBrainz credit splits out", () => {
+    derived({ artist: "Cage The Elephant" });
+    derived({ artist: "Alison Mosshart, Jamie Hince", artists: ["Alison Mosshart", "Jamie Hince"] });
+    const credited = insertFile({ artist: "Beck, Jamie Hince" });
+    recordArtistCredit(db, recordingOf(credited), [
+      { name: "Beck", artist: "Beck", joinphrase: ", " },
+      { name: "Jamie Hince", artist: "Jamie Hince", joinphrase: "" },
+    ]);
+    deriveLocalEdges(db, credited);
+
+    expect(performers(derived({ artist: "Cage The Elephant, Alison Mosshart" }))).toEqual(["Cage The Elephant", "Alison Mosshart"]);
+    expect(performers(derived({ artist: "Beck & Cage The Elephant" }))).toEqual(["Beck", "Cage The Elephant"]);
+  });
+
+  it("counts an artist another recording features", () => {
+    derived({ artist: "Cage The Elephant" });
+    derived({ artist: "The Kills", featuredArtists: ["Alison Mosshart"] });
+
+    expect(performers(derived({ artist: "Cage The Elephant, Alison Mosshart" }))).toEqual(["Cage The Elephant", "Alison Mosshart"]);
+  });
+
+  // "From some other line": the recording's own split isn't evidence for
+  // itself, so the line is a function of the rest of the library, not of
+  // what it was last time.
+  it("doesn't count what this recording itself credits", () => {
+    const line = derived({ artist: "Glass Harbor, Juniper Vale", artists: ["Glass Harbor", "Juniper Vale"] });
+    expect(performers(line)).toEqual(["Glass Harbor", "Juniper Vale"]);
+
+    retag(line, { artist: "Glass Harbor, Juniper Vale", artists: null });
+    deriveLocalEdges(db, line);
+
+    expect(performers(line)).toEqual(["Glass Harbor, Juniper Vale"]);
+  });
+
+  it("doesn't count an artist whose only file is missing", () => {
+    derived({ artist: "Cage The Elephant" });
+    const alison = derived({ artist: "Alison Mosshart" });
+    db.prepare("UPDATE files SET missing_since = datetime('now') WHERE id = ?").run(alison);
+
+    expect(performers(derived({ artist: "Cage The Elephant, Alison Mosshart" }))).toEqual(["Cage The Elephant, Alison Mosshart"]);
+  });
+
+  // Two joined lines that share a name nobody credits alone. Counting the
+  // other's split would let the two hold each other up once either split,
+  // and whether they did would depend on the order they were derived in.
+  it("never rests a split on another split the library made, whichever line is derived first", () => {
+    for (const order of [
+      ["Cage The Elephant, Alison Mosshart", "Alison Mosshart & Jamie Hince"],
+      ["Alison Mosshart & Jamie Hince", "Cage The Elephant, Alison Mosshart"],
+    ]) {
+      db = openDb(":memory:");
+      derived({ artist: "Cage The Elephant" });
+      derived({ artist: "Jamie Hince" });
+      const alison = derived({ artist: "Alison Mosshart" });
+      const lines = order.map((artist) => derived({ artist }));
+      expect(lines.map(performers)).toEqual(order.map((artist) => artist.split(/, | & /)));
+
+      // Her own record goes missing: nothing names her on its own any more.
+      db.prepare("UPDATE files SET missing_since = datetime('now') WHERE id = ?").run(alison);
+      for (const line of lines) deriveLocalEdges(db, line);
+
+      expect(lines.map(performers)).toEqual(order.map((artist) => [artist]));
+    }
+  });
+
+  it("lets a MusicBrainz credit naming the whole act keep it whole, though the library knows every word of it", () => {
+    for (const word of ["Earth", "Wind", "Fire"]) derived({ artist: word });
+    const fileId = insertFile({ artist: "Earth, Wind & Fire" });
+    recordArtistCredit(db, recordingOf(fileId), [{ name: "Earth, Wind & Fire", artist: "Earth, Wind & Fire", joinphrase: "" }]);
+    deriveLocalEdges(db, fileId);
+
+    expect(performers(fileId)).toEqual(["Earth, Wind & Fire"]);
+  });
+
+  // The names that must stay whole (#590 and scan/artist-credit.ts's
+  // header), in one library holding the near misses a real one might.
+  it("leaves every act that is one act whole, in a library of near misses", () => {
+    for (const artist of [
+      "Earth",
+      "Fire",
+      "The Emotions",
+      "David Crosby",
+      "Stephen Stills",
+      "The Stills",
+      "Graham Nash",
+      "Crosby, Stills, Nash & Young",
+      "Tyler",
+      "Tyler Childers",
+      "Paul Simon",
+      "Art Garfunkel",
+      "Florence",
+      "The Machine",
+      "Peter Bjorn",
+      "John",
+      "George Martin",
+      "His Orchestra",
+      "Joe Loss",
+      "AC",
+      "DC",
+    ]) {
+      derived({ artist });
+    }
+    const acts = [
+      "Earth, Wind & Fire",
+      "Crosby, Stills & Nash",
+      "Tyler, The Creator",
+      "Simon & Garfunkel",
+      "Florence + the Machine",
+      "Peter Bjorn and John",
+      "George Martin and His Orchestra",
+      "Joe Loss & His Orchestra",
+      "AC/DC",
+    ];
+    const lines = acts.map((artist) => derived({ artist }));
+
+    expect(lines.map(performers)).toEqual(acts.map((act) => [act]));
+  });
+
+  it("leaves producer and engineer lines to MusicBrainz's evidence", () => {
+    derived({ artist: "Fiona Apple" });
+    derived({ artist: "Sebastian Steinberg" });
+    const fileId = derived({ artist: "Fiona Apple", producer: ["Fiona Apple & Sebastian Steinberg"] });
+
+    expect(personEdges(recordingOf(fileId), "produced_by")).toEqual(["Fiona Apple & Sebastian Steinberg"]);
+  });
+
+  it("retires the joined node into the line's first artist once the library splits it", () => {
+    const line = derived({ artist: "Cage The Elephant, Alison Mosshart" });
+    const joined = nodeNamed("artist", "Cage The Elephant, Alison Mosshart")!;
+    db.prepare("INSERT INTO favourites (node_id) VALUES (?)").run(joined);
+    derived({ artist: "Cage The Elephant" });
+    derived({ artist: "Alison Mosshart" });
+
+    deriveLocalEdges(db, line);
+
+    expect(performers(line)).toEqual(["Cage The Elephant", "Alison Mosshart"]);
+    expect(db.prepare("SELECT id FROM nodes WHERE id = ?").get(joined)).toBeUndefined();
+    expect(db.prepare("SELECT node_id FROM favourites").all()).toEqual([{ node_id: nodeNamed("artist", "Cage The Elephant")! }]);
+  });
+});
+
 function makeCredit(title: string): number {
   return (db.prepare("INSERT INTO nodes (type, title) VALUES ('credit', ?) RETURNING id").get(title) as { id: number }).id;
 }

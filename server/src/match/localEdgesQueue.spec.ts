@@ -356,6 +356,98 @@ describe("a recompute's local edges (#323)", () => {
     expect(linked(second.recording, "released_on")).toEqual(["Two"]);
   });
 
+  // Issue #590: what makes the old line split is another file arriving, and
+  // nothing about the old line's file changes, so no trigger queues it.
+  it("splits a joined line scanned before the albums that name its artists, once they're in", () => {
+    const line = addFile("/music/Cage/Social Cues/1.flac", { artist: "Cage The Elephant, Alison Mosshart", album: "Social Cues" });
+    recompute(db);
+    expect(linked(line.recording, "performed_by")).toEqual(["Cage The Elephant, Alison Mosshart"]);
+
+    // A later scan reads two more albums, deriving each file as it goes.
+    for (const [filePath, artist] of [
+      ["/music/Cage/Melophobia/1.flac", "Cage The Elephant"],
+      ["/music/Alison/Solo/1.flac", "Alison Mosshart"],
+    ] as const) {
+      deriveLocalEdges(db, addFile(filePath, { artist, album: filePath.split("/")[3] }).fileId);
+    }
+    expect(pendingPaths()).not.toContain("/music/Cage/Social Cues/1.flac");
+    expect(linked(line.recording, "performed_by")).toEqual(["Cage The Elephant, Alison Mosshart"]);
+
+    expect(deriveChangedLocalEdges(db)).toEqual({ files: 3, everyFile: false });
+
+    expect(linked(line.recording, "performed_by")).toEqual(["Cage The Elephant", "Alison Mosshart"]);
+    expect(db.prepare("SELECT id FROM nodes WHERE title = 'Cage The Elephant, Alison Mosshart'").get()).toBeUndefined();
+    expectSameAsDerivingEveryFile();
+    // Split once: the next run has nothing to derive.
+    expect(deriveChangedLocalEdges(db)).toEqual({ files: 0, everyFile: false });
+  });
+
+  it("splits a joined line the same whichever of its artists' albums arrive first, one scan at a time", () => {
+    const albums: [string, Record<string, unknown>][] = [
+      ["/music/Cage/Social Cues/1.flac", { artist: "Cage The Elephant, Alison Mosshart", album: "Social Cues" }],
+      ["/music/Cage/Melophobia/1.flac", { artist: "Cage The Elephant", album: "Melophobia" }],
+      ["/music/Alison/Solo/1.flac", { artist: "Alison Mosshart", album: "Solo" }],
+    ];
+    const graphs = [
+      [0, 1, 2],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 1, 0],
+    ].map((order) => {
+      db = openDb(":memory:");
+      rootId = (db.prepare("INSERT INTO library_roots (path) VALUES ('/music') RETURNING id").get() as { id: number }).id;
+      let line = 0;
+      for (const index of order) {
+        const added = addFile(...albums[index]!);
+        if (index === 0) line = added.recording;
+        deriveLocalEdges(db, added.fileId);
+        recompute(db);
+      }
+      return linked(line, "performed_by");
+    });
+
+    expect(graphs).toEqual(graphs.map(() => ["Cage The Elephant", "Alison Mosshart"]));
+  });
+
+  // The sweep reads every node named after a joined line on each run that
+  // derives anything. One that can't split mustn't be derived again each
+  // time.
+  it("derives no line again that the library can't split", () => {
+    for (const [filePath, artist] of [
+      ["/music/EWF/1.flac", "Earth, Wind & Fire"],
+      ["/music/CSN/1.flac", "Crosby, Stills & Nash"],
+      ["/music/Earth/1.flac", "Earth"],
+      ["/music/Fire/1.flac", "Fire"],
+    ] as const) {
+      addFile(filePath, { artist, album: filePath.split("/")[2] });
+    }
+    recompute(db);
+
+    addFile("/music/Other/1.flac", { artist: "Someone Else", album: "Other" });
+    expect(deriveChangedLocalEdges(db)).toEqual({ files: 1, everyFile: false });
+  });
+
+  // Every rule module changed, so the first start of this build derives
+  // every file (index.ts's localEdgesOwed), with no step from anyone.
+  it("brings a library from before #590 forward on the first run of new rules", () => {
+    const line = addFile("/music/Cage/Social Cues/1.flac", { artist: "Cage The Elephant, Alison Mosshart", album: "Social Cues" });
+    addFile("/music/Cage/Melophobia/1.flac", { artist: "Cage The Elephant", album: "Melophobia" });
+    addFile("/music/Alison/Solo/1.flac", { artist: "Alison Mosshart", album: "Solo" });
+    recompute(db);
+    // What the rules before #590 left: the line as one artist.
+    const insertArtist = db.prepare("INSERT INTO nodes (type, title) VALUES ('artist', ?) RETURNING id");
+    const joined = (insertArtist.get("Cage The Elephant, Alison Mosshart") as { id: number }).id;
+    db.prepare("DELETE FROM edges WHERE from_node = ? AND type = 'performed_by'").run(line.recording);
+    db.prepare("INSERT INTO edges (from_node, to_node, type, source) VALUES (?, ?, 'performed_by', 'local')").run(line.recording, joined);
+    db.exec("DELETE FROM local_edges_pending");
+    db.prepare("UPDATE local_edges_rules SET hash = 'a build before #590' WHERE id = 1").run();
+
+    recompute(db);
+
+    expect(linked(line.recording, "performed_by")).toEqual(["Cage The Elephant", "Alison Mosshart"]);
+    expect(db.prepare("SELECT id FROM nodes WHERE id = ?").get(joined)).toBeUndefined();
+  });
+
   it("derives every file on the first run after the migration, which stores no rules", () => {
     const files = [1, 2].map((n) => addFile(`/music/${n}/1.flac`, { artist: `Artist ${n}` }));
     // What the migration leaves on a library that already has its edges.

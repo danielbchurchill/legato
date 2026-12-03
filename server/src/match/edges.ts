@@ -1,9 +1,9 @@
 import type { Database } from "../sqlite.js";
-import { extraCreditedArtists, splitArtistCredit, splitJoinedNames } from "../scan/artist-credit.js";
+import { extraCreditedArtists, splitArtistCredit, splitJoinedNames, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
 import { creditEvidence, performerEvidence } from "./evidence.js";
 import { retireNodeInto } from "./people.js";
 import { markBoundMayHaveShrunk } from "../enrich/members.js";
-import { findArtistByName } from "./artistLookup.js";
+import { artistNameKey, findArtistByName } from "./artistLookup.js";
 import { albumIdentityOf, findOrCreateRelease, type AlbumFolders } from "./releases.js";
 import { refreshTrackKeys } from "../entities/aggregate.js";
 
@@ -119,7 +119,7 @@ function retireSplitLines(
   recordingNodeId: number,
   dropped: number[],
   after: Set<number>,
-  evidence: string[],
+  evidence: ArtistEvidence,
 ): void {
   for (const id of dropped) {
     const node = db.prepare("SELECT title FROM nodes WHERE id = ? AND type IN ('artist', 'credit')").get(id) as
@@ -224,7 +224,9 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // aren't.
   //
   // Issue #273: the evidence is what splits a line joined by "," or "&",
-  // which the separators alone never do (match/evidence.ts).
+  // which the separators alone never do (match/evidence.ts). Issue #590:
+  // that includes the library, when every name on the line is already an
+  // artist from some other line, so such a line splits as it's scanned.
   const performers = performerEvidence(db, recordingNodeId, tags);
   const credit = splitArtistCredit(tags.artist, performers);
   // The tag's MusicBrainz artist id is the first credited artist's, so it
@@ -306,7 +308,53 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // Issue #321: an artist this recording no longer credits may have left
   // the membership bound with it, so the next start prunes.
   markBoundMayHaveShrunk(db);
-  retireSplitLines(db, recordingNodeId, dropped, after, [...performers, ...credited]);
+  retireSplitLines(db, recordingNodeId, dropped, after, withLibrary([...performers, ...credited], performers.inLibrary));
+}
+
+// Issue #590: the artist nodes named after a whole joined line, with each
+// recording whose performer line still credits one. It reads every artist
+// node's title, by an index whose first column is the type: there's no
+// index on what a title contains, and the titles with a joiner are few.
+const JOINED_LINES_SQL = `SELECT DISTINCT n.title, e.from_node AS recording FROM nodes n
+    JOIN edges e ON e.to_node = n.id AND e.source = 'local' AND e.type = 'performed_by'
+   WHERE n.type = 'artist' AND (instr(n.title, ',') > 0 OR instr(n.title, '&') > 0)`;
+
+/** Issue #590: the present files of every recording that still credits a
+ *  line joined by "," or "&" as one artist, when its line, split again
+ *  now, would no longer credit it: the library has come to know every
+ *  name on it since the line was last derived. The order of arrival is why.
+ *  "Cage The Elephant, Alison Mosshart", scanned before the albums that
+ *  name its artists, splits once they're in, but nothing about the old file
+ *  changed, and migration 0057's triggers queue only the files whose own
+ *  rows, evidence or names did (match/localEdgesQueue.ts). This finds them
+ *  from the other end, at the cost of reading the few artist nodes named
+ *  after a whole joined line. Each is first tried against the names that
+ *  are artist nodes at all, which costs one index lookup a name, and only
+ *  a line that passes is split with its recording's own evidence. The
+ *  check reads the file derived last, whose tags its recording's edges
+ *  come from, so a file it picks always changes when it's derived, and a
+ *  line is never picked twice. */
+export function filesTheLibraryNowSplits(db: Database): number[] {
+  const lines = db.prepare(JOINED_LINES_SQL).all() as { title: string; recording: number }[];
+  if (lines.length === 0) return [];
+
+  const nodeExists = (name: string) => findArtistByName(db, name) !== undefined;
+  const lastFile = db.prepare(
+    "SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL ORDER BY id DESC LIMIT 1",
+  );
+
+  const recordings = new Set<number>();
+  for (const { title, recording } of lines) {
+    if (recordings.has(recording)) continue;
+    if (splitArtistCredit(title, withLibrary([], nodeExists)).length < 2) continue;
+    const tags = parseTagsRaw((lastFile.get(recording) as { tags_raw: string | null } | undefined)?.tags_raw ?? null);
+    if (!tags) continue;
+    const credited = splitArtistCredit(tags.artist, performerEvidence(db, recording, tags)).map(artistNameKey);
+    if (!credited.includes(artistNameKey(title))) recordings.add(recording);
+  }
+
+  const files = db.prepare("SELECT id FROM files WHERE recording_node_id = ? AND missing_since IS NULL ORDER BY id");
+  return [...recordings].flatMap((recording) => (files.all(recording) as { id: number }[]).map((row) => row.id));
 }
 
 /** Re-derives every present file of one recording, for evidence that

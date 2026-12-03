@@ -26,6 +26,15 @@
 // Mosshart" is two artists because the file's ARTISTS tag or MusicBrainz's
 // artist credit lists them as two; "Crosby, Stills & Nash" stays whole
 // because neither ever lists "Crosby" on its own. See splitOnEvidence.
+//
+// Issue #590: so does the library itself. A file with no ARTISTS tag waited
+// for a MusicBrainz match to split, and one MusicBrainz couldn't match never
+// did. When every name on the line is already an artist in the library from
+// some other line ("Cage The Elephant" on their own albums, "Alison
+// Mosshart" on hers), the line splits as it's scanned (splitOnLibrary). The
+// acts above stay whole there too: nobody's library has an artist called
+// "Crosby", "Stills" and "Nash", and the evidence of a MusicBrainz credit
+// naming the whole act outranks the library.
 
 // A bracketed feature clause is folded into a plain ";" before splitting,
 // so brackets never survive into a name. Doing it this way rather than
@@ -46,6 +55,29 @@ const EVIDENCE_JOINER = /^\s*(?:,\s*&|,|&)\s*/;
 // with a possessive belongs to the name before it, so a line that would
 // leave one standing alone isn't split.
 const DEPENDENT_NAME = /^(?:his|her|their)\s/i;
+
+// Every joiner in a line, for cutting it into the names it could be made
+// of. The same joiners as EVIDENCE_JOINER, which re-reads the cut.
+const JOINERS = /\s*(?:,\s*&|,|&)\s*/g;
+
+// A line of more names than this isn't cut into every run of them, and
+// stays whole: twelve names already make 77 runs, each a lookup.
+const MOST_LIBRARY_NAMES = 12;
+
+/** What can say where a line joined by "," or "&" divides: names that
+ *  something other than the separators lists one by one (a file's ARTISTS
+ *  tag, MusicBrainz's artist credit), and, from #590, `inLibrary`, which
+ *  answers whether a name is already an artist in the library from some
+ *  other line. A plain list is evidence without the library. Carried on
+ *  the list rather than beside it so that every line split with the same
+ *  evidence (match/evidence.ts's performerEvidence) takes the library up
+ *  too. */
+export type ArtistEvidence = readonly string[] & { readonly inLibrary?: (name: string) => boolean };
+
+/** `names` as evidence that also asks the library. */
+export function withLibrary(names: readonly string[], inLibrary: ((name: string) => boolean) | undefined): ArtistEvidence {
+  return inLibrary ? Object.assign([...names], { inLibrary }) : names;
+}
 
 function normalizeName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, " ");
@@ -86,6 +118,45 @@ function splitOnEvidence(part: string, evidence: readonly string[]): string[] | 
   return split;
 }
 
+/** Issue #590: reads `part` as names that are each already an artist in
+ *  the library, joined by "," or "&". Every run of whole names between the
+ *  joiners that `inLibrary` knows becomes evidence, longest first, and
+ *  splitOnEvidence decides from there, so "Earth, Wind & Fire & The
+ *  Emotions" splits in two around a band the library knows, and a
+ *  possessive is never left standing alone. The whole line is never its
+ *  own evidence: a line credited whole on another recording is the same
+ *  unsplit line, not an artist. Nothing splits when the explicit evidence
+ *  names the whole line as one artist, as a MusicBrainz credit for "Earth,
+ *  Wind & Fire" does: what MusicBrainz says about this recording outranks
+ *  what the rest of the library suggests. */
+function splitOnLibrary(part: string, evidence: ArtistEvidence): string[] | null {
+  const { inLibrary } = evidence;
+  if (!inLibrary) return null;
+  const text = collapseSpaces(part);
+  const whole = normalizeName(text);
+  if (evidence.some((name) => normalizeName(name) === whole)) return null;
+
+  const names: { start: number; end: number }[] = [];
+  let start = 0;
+  for (const joiner of text.matchAll(JOINERS)) {
+    names.push({ start, end: joiner.index });
+    start = joiner.index + joiner[0].length;
+  }
+  names.push({ start, end: text.length });
+  if (names.length < 2 || names.length > MOST_LIBRARY_NAMES) return null;
+
+  const known: string[] = [];
+  for (let first = 0; first < names.length; first++) {
+    for (let last = first; last < names.length; last++) {
+      if (first === 0 && last === names.length - 1) continue;
+      const run = text.slice(names[first]!.start, names[last]!.end);
+      if (run.length > 0 && inLibrary(run)) known.push(run);
+    }
+  }
+  known.sort((a, b) => b.length - a.length);
+  return splitOnEvidence(text, known);
+}
+
 /** Individual artists credited by one ARTIST tag, in credit order. The first
  *  entry is the primary performer — callers that need a single artist for a
  *  recording (album aggregates, layout seeding, article generation) all take
@@ -94,16 +165,17 @@ function splitOnEvidence(part: string, evidence: readonly string[]): string[] | 
  *  `evidence` is every name something other than the separators says is a
  *  separate artist on this recording: the file's ARTISTS values, the
  *  MusicBrainz artist credit. A part joined by "," or "&" splits only when
- *  it reads as those names and nothing else (splitOnEvidence). */
+ *  it reads as those names and nothing else (splitOnEvidence), or, failing
+ *  that, as names the library already knows (splitOnLibrary, #590). */
 export function splitArtistCredit(
   credit: string | null | undefined,
-  evidence: readonly string[] = [],
+  evidence: ArtistEvidence = [],
 ): string[] {
   if (!credit) return [];
   const parts = credit
     .replace(BRACKETED_FEATURE, "; $1")
     .split(CREDIT_SEPARATOR)
-    .flatMap((part) => splitOnEvidence(part, evidence) ?? [part]);
+    .flatMap((part) => splitOnEvidence(part, evidence) ?? splitOnLibrary(part, evidence) ?? [part]);
 
   const seen = new Set<string>();
   const names: string[] = [];
