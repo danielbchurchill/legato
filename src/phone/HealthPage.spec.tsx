@@ -148,6 +148,28 @@ describe('Library health on the phone', () => {
     expect(button(container, 'Rescan')!.className).toContain('flex-1')
   })
 
+  // #594: written writes can be reverted, so the list is reachable with
+  // nothing waiting for review.
+  it('opens the tag writes already written from "your changes"', async () => {
+    server.tagWrites = [
+      { ...tagWrite(1), status: 'written' },
+      { ...tagWrite(2), status: 'written' },
+      { ...tagWrite(3), status: 'reverted' },
+    ]
+    const { container, onOpen } = await render()
+    expect(button(container, 'Review')).toBeNull()
+    expect(container.textContent).toContain('your changes')
+    const row = [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Tag writes'))!
+    expect(row.textContent).toContain('2')
+    act(() => row.click())
+    expect(onOpen).toHaveBeenLastCalledWith('tag-writes')
+  })
+
+  it('has no "your changes" while nothing has been written', async () => {
+    const { container } = await render()
+    expect(container.textContent).not.toContain('your changes')
+  })
+
   it('says so when nothing needs attention', async () => {
     server = { worklist: [], tagWrites: [], unmatched: 0 }
     const { container } = await render()

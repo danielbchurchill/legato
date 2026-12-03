@@ -83,7 +83,7 @@ export function attentionRows({ worklist, tagWrites, unmatched }: HealthData): A
 
 /** The rows needing attention and the fixes waiting, live: each source
  * fetches again on the server events that change it (healthData.ts). */
-export function useAttention(): { rows: AttentionRow[] | null; fixes: number | null } {
+export function useAttention(): { rows: AttentionRow[] | null; fixes: number | null; written: number | null } {
   const { data: worklist } = useWorklist()
   const { data: tagWrites } = useTagWrites()
   // A count, from the gaps' one counting query, not the list itself (#469).
@@ -91,6 +91,7 @@ export function useAttention(): { rows: AttentionRow[] | null; fixes: number | n
   return {
     rows: attentionRows({ worklist, tagWrites, unmatched: counts?.unmatched ?? null }),
     fixes: tagWrites ? pendingFixes(tagWrites) : null,
+    written: tagWrites ? writtenTagWrites(tagWrites) : null,
   }
 }
 
@@ -98,6 +99,13 @@ export function useAttention(): { rows: AttentionRow[] | null; fixes: number | n
  * to make to the files themselves. */
 export function pendingFixes(tagWrites: TagWrite[]): number {
   return tagWrites.filter((write) => write.status === 'pending_review').length
+}
+
+/** Tag writes already written, each of which can be reverted from the
+ * Tag writes list: an edit's, and the MusicBrainz IDs a release set by hand
+ * wrote (#594). */
+export function writtenTagWrites(tagWrites: TagWrite[]): number {
+  return tagWrites.filter((write) => write.status === 'written').length
 }
 
 /** The worst status among the rows, for Settings' one dot. */

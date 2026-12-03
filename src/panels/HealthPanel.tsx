@@ -105,6 +105,7 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
     },
   ]
   const needing = attention.filter((row) => row.count > 0)
+  const written = (tagWrites ?? []).filter((t) => t.status === 'written').length
   const total = needing.reduce((n, row) => n + row.count, 0)
   const loaded = worklist != null && tagWrites != null
 
@@ -197,6 +198,17 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
             {GAP_FIELDS.filter((g) => g.field !== 'bpm').map((gap) => (
               <HealthRow key={gap.field} {...gapRow(gap, gaps)} onClick={() => onOpen('gaps', gap.field)} />
             ))}
+          </ul>
+        </section>
+      )}
+
+      {/* #594: what's been written to the files, where each can be reverted.
+       * A write waiting for review is in "needs attention" instead. */}
+      {written > 0 && (
+        <section className="mt-[20px]">
+          <SectionLabel className="h-[24px]">your changes</SectionLabel>
+          <ul className="-mx-[8px] mt-[4px]">
+            <HealthRow label="Tag writes" count={written} onClick={() => onOpen('tag-writes')} />
           </ul>
         </section>
       )}
