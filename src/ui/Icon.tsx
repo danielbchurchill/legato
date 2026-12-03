@@ -7,6 +7,7 @@ import chevronDown from '../assets/icons/chevron-down.svg?raw'
 import chevronUp from '../assets/icons/chevron-up.svg?raw'
 import cloud from '../assets/icons/cloud.svg?raw'
 import computer from '../assets/icons/computer.svg?raw'
+import copy from '../assets/icons/copy.svg?raw'
 import database from '../assets/icons/database.svg?raw'
 import eye from '../assets/icons/eye.svg?raw'
 import fastForward from '../assets/icons/fast-forward.svg?raw'
@@ -106,7 +107,10 @@ import volumeMute from '../assets/icons/volume-mute.svg?raw'
  * they're whole as they are, and not FILLABLE.
  *
  * `lightbulb` (proicons "Lightbulb") is Insights (#468): its rail item, under
- * Library health, and its row in the phone's Settings. */
+ * Library health, and its row in the phone's Settings.
+ *
+ * `copy` (proicons "Copy", two stacked sheets) copies a MusicBrainz ID from
+ * the details panel's metadata tab (#589). */
 const GLYPHS = {
   add,
   'arrow-left': arrowLeft,
@@ -117,6 +121,7 @@ const GLYPHS = {
   'chevron-up': chevronUp,
   cloud,
   computer,
+  copy,
   database,
   eye,
   'fast-forward': fastForward,

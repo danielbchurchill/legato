@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastContext } from '../ui/toastContext'
 import type { MenuAction } from '../ui/useMenu'
-import { queueAndSay, queuedWords, targetTracks, useMusicActions, type MusicTarget, type QueueTracks } from './musicActions'
+import { copiedWords, queueAndSay, queuedWords, targetTracks, useMusicActions, type MusicTarget, type QueueTracks } from './musicActions'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -19,12 +19,29 @@ const TRACKLIST = [
 ]
 
 let root: Root | null = null
+// GET /nodes/:id/metadata's mbid, by node: a track's recording ID, an
+// album's release ID (server/src/nodeMetadata.ts).
+let mbids: Record<number, string | null>
 
 beforeEach(() => {
+  mbids = {}
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
       if (url.endsWith('/nodes/2/tracklist')) return { ok: true, json: async () => TRACKLIST }
+      const metadata = url.match(/\/nodes\/(\d+)\/metadata$/)
+      if (metadata) {
+        const mbid = mbids[Number(metadata[1])]
+        return {
+          ok: true,
+          json: async () => ({
+            releaseDate: null,
+            releaseType: null,
+            label: null,
+            mbid: mbid ? { value: mbid, source: 'musicbrainz' } : null,
+          }),
+        }
+      }
       return { ok: false, status: 404, json: async () => null }
     }),
   )
@@ -133,5 +150,87 @@ describe("a row menu's items", () => {
       where,
     )
     expect(show).toHaveBeenCalledWith({ title, description: 'Dylan Moss Live · 2 tracks' })
+  })
+})
+
+// #589: copy MusicBrainz ID, for a track or an album that has one.
+describe("a row menu's copy MusicBrainz ID", () => {
+  const RECORDING = 'b1a9c0e9-d987-4042-ae91-78d6a3267d69'
+  const RELEASE = '5c5b6c9e-4b9b-4d1b-9a8f-6d0e3a0f2c11'
+
+  async function itemsFor(target: MusicTarget, show = vi.fn(() => 0), extra: MenuAction[] = []) {
+    const found: { items: MenuAction[] } = { items: [] }
+    function Probe() {
+      found.items = useMusicActions(target, fakeQueue(), { extra })
+      return null
+    }
+    root = createRoot(document.createElement('div'))
+    await act(async () => {
+      root!.render(createElement(ToastContext.Provider, { value: { show, dismiss: () => undefined } }, createElement(Probe)))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    return { items: () => found.items, show }
+  }
+
+  beforeEach(() => {
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true })
+  })
+  afterEach(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+  })
+
+  it('is last for a track with a recording ID, and copies it', async () => {
+    mbids[3] = RECORDING
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const { items, show } = await itemsFor(TRACK)
+    expect(items().map((i) => i.label)).toEqual(['play next', 'add to queue', 'add to playlist', 'copy MusicBrainz ID'])
+    await act(async () => {
+      items()[3].onSelect!()
+      await Promise.resolve()
+    })
+    expect(writeText).toHaveBeenCalledWith(RECORDING)
+    expect(show).toHaveBeenCalledWith(copiedWords(RECORDING, true))
+  })
+
+  it("copies an album's release ID", async () => {
+    mbids[2] = RELEASE
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const { items } = await itemsFor(ALBUM)
+    await act(async () => {
+      items().find((i) => i.label === 'copy MusicBrainz ID')!.onSelect!()
+      await Promise.resolve()
+    })
+    expect(writeText).toHaveBeenCalledWith(RELEASE)
+  })
+
+  it('is left out of a row with no ID: an unmatched track, or an album matched only to a release group', async () => {
+    const { items } = await itemsFor(TRACK)
+    expect(items().map((i) => i.label)).toEqual(['play next', 'add to queue', 'add to playlist'])
+    root!.unmount()
+    root = null
+    const album = await itemsFor(ALBUM)
+    expect(album.items().map((i) => i.label)).not.toContain('copy MusicBrainz ID')
+  })
+
+  it("comes after a place's own items, so arriving it moves none of them", async () => {
+    mbids[3] = RECORDING
+    const { items } = await itemsFor(
+      TRACK,
+      vi.fn(() => 0),
+      [{ label: 'go to album', onSelect: () => undefined }],
+    )
+    expect(items().map((i) => i.label)).toEqual(['play next', 'add to queue', 'add to playlist', 'go to album', 'copy MusicBrainz ID'])
+  })
+
+  it("says so when the copy didn't happen", () => {
+    expect(copiedWords(RECORDING, false)).toEqual({
+      title: "couldn't copy",
+      description: 'Select the ID in the metadata tab of its details, and copy it from there.',
+    })
+    expect(copiedWords(RECORDING, true).title).toBe('MusicBrainz ID copied')
   })
 })
