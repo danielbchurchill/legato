@@ -31,6 +31,10 @@ type AlbumsGridProps = {
   /** The playback hook's queueTracks, for each album's menu (#588). */
   queueTracks: QueueTracks
   onShowRecent: () => void
+  /** The library's revision (useLibraryChanges): the grid and the shelf
+   * fetch again on each, so an album deleted (#593) or added leaves or
+   * arrives without a reload. */
+  revision?: number
 }
 
 /* A cover with its title and artist under it. On hover the cover lifts 3px
@@ -115,11 +119,13 @@ function RecentlyAdded({
   onPlay,
   queueTracks,
   onShowRecent,
+  revision,
 }: {
   onOpen: (id: number) => void
   onPlay: (id: number) => void
   queueTracks: QueueTracks
   onShowRecent: () => void
+  revision: number
 }) {
   const widthRef = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(0)
@@ -152,7 +158,7 @@ function RecentlyAdded({
     return () => {
       cancelled = true
     }
-  }, [fit, reconnects])
+  }, [fit, reconnects, revision])
 
   return (
     <div ref={widthRef}>
@@ -178,15 +184,15 @@ function RecentlyAdded({
   )
 }
 
-export function AlbumsGrid({ scrollRef, sort, dir, onOpen, onPlay, queueTracks, onShowRecent }: AlbumsGridProps) {
-  const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<AlbumRow>('library/albums', '', sort, dir)
+export function AlbumsGrid({ scrollRef, sort, dir, onOpen, onPlay, queueTracks, onShowRecent, revision = 0 }: AlbumsGridProps) {
+  const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<AlbumRow>('library/albums', '', sort, dir, revision)
 
   if (loading) return waitVisible ? <GridSkeleton label="Loading albums" /> : null
   if (total === 0) return <LibraryEmpty title="No albums yet" body="Tracks without an album tag are listed under tracks." />
 
   return (
     <>
-      {sort !== 'dateAdded' && <RecentlyAdded onOpen={onOpen} onPlay={onPlay} queueTracks={queueTracks} onShowRecent={onShowRecent} />}
+      {sort !== 'dateAdded' && <RecentlyAdded onOpen={onOpen} onPlay={onPlay} queueTracks={queueTracks} onShowRecent={onShowRecent} revision={revision} />}
       <div className="mt-[32px] flex items-center justify-between">
         <h2 className="text-heading text-[var(--color-ink)]">{sort === 'dateAdded' && dir === 'desc' ? 'Newest first' : 'All albums'}</h2>
         <span className="mono text-mono text-[var(--color-ink-2)]">{formatCount(total)}</span>

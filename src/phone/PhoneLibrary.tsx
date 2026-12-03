@@ -263,7 +263,10 @@ function Albums({ playback, onOpen }: { playback: Playback; onOpen: (id: number)
   const { holdRef, menu } = useTrackHoldMenu({ playback, onOpenNode: onOpen })
   // The frame's order: newest first.
   const [sort, setSort] = useState<{ sort: AlbumSort; dir: SortDir }>({ sort: 'dateAdded', dir: 'desc' })
-  const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<AlbumRow>('library/albums', '', sort.sort, sort.dir)
+  // Fetched again when the library changes, so an album deleted (#593)
+  // leaves the list without a reload.
+  const revision = useLibraryChanges()
+  const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<AlbumRow>('library/albums', '', sort.sort, sort.dir, revision)
 
   return (
     <>
@@ -493,7 +496,8 @@ function Tracks({ playback, onOpenNode }: { playback: Playback; onOpenNode: (id:
   const scrollRef = useRef<HTMLDivElement>(null)
   const { holdRef, menu } = useTrackHoldMenu({ playback, onOpenNode })
   const [sort, setSort] = useState<{ sort: TrackSort; dir: SortDir }>({ sort: 'title', dir: 'asc' })
-  const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<TrackRow>('library/tracks', '', sort.sort, sort.dir)
+  const revision = useLibraryChanges()
+  const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<TrackRow>('library/tracks', '', sort.sort, sort.dir, revision)
   // Stable, so the memoised rows don't re-render as playback ticks.
   const { playNode } = playback
   const onPlay = useCallback((track: TrackRow) => void playNode(track.id, track.title), [playNode])
