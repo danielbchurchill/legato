@@ -108,7 +108,9 @@ export function useGraphData() {
   // one such event per scan, so nothing to coalesce, and the wait left the
   // map with a finished scan and no nodes for a second and a half: long
   // enough for a first scan to end on "nothing on the map yet".
-  useWsEvent(['scan:done'], () => void refetch().catch(() => undefined))
+  // A delete into the trash or a restore from it (#593) the same: what
+  // went left the map's positions with it, and the map shows so at once.
+  useWsEvent(['scan:done', 'trash:changed'], () => void refetch().catch(() => undefined))
 
   return { nodes, edges, loading, refetch }
 }

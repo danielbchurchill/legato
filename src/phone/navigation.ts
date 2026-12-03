@@ -16,9 +16,9 @@ import type { WorklistKind } from '../shell/panels'
  * only carry state. */
 
 /* Library health's lists each push as a page of their own. Account pushes
- * from the row at the top of Settings (#470), and Insights from its row
- * beside Library health (#468). */
-export type PhonePage = 'settings' | 'account' | 'health' | 'insights' | `worklist:${WorklistKind}` | 'now-playing'
+ * from the row at the top of Settings (#470), Insights from its row beside
+ * Library health (#468), and the trash from its row under library (#593). */
+export type PhonePage = 'settings' | 'account' | 'health' | 'insights' | 'trash' | `worklist:${WorklistKind}` | 'now-playing'
 
 /** What the sheet shows over its tabs: search, a node's detail, or the
  * map options (#467). */
@@ -30,6 +30,7 @@ const PAGES: readonly PhonePage[] = [
   'account',
   'health',
   'insights',
+  'trash',
   ...WORKLISTS.map((list) => `worklist:${list}` as const),
   'now-playing',
 ]

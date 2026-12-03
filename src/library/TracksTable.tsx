@@ -212,15 +212,18 @@ type TracksTableProps = {
   onPlay: (track: TrackRow) => void
   /** The playback hook's queueTracks, for each row's menu (#588). */
   queueTracks: QueueTracks
+  /** The library's revision (useLibraryChanges): the rows fetch again on
+   * each, so a track deleted (#593) leaves without a reload. */
+  revision?: number
 }
 
-export function TracksTable({ scrollRef, sort, dir, onSort, playingId, playing, onOpen, onPlay, queueTracks }: TracksTableProps) {
+export function TracksTable({ scrollRef, sort, dir, onSort, playingId, playing, onOpen, onPlay, queueTracks, revision = 0 }: TracksTableProps) {
   const tableRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState<number | null>(null)
   const [offset, setOffset] = useState(0)
   const [rowHeight, setRowHeight] = useState<number | null>(null)
-  const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<TrackRow>('library/tracks', '', sort, dir)
+  const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<TrackRow>('library/tracks', '', sort, dir, revision)
 
   // The table's width picks its columns; a panel opening or closing
   // narrows or widens it.

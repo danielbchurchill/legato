@@ -178,6 +178,7 @@ export function LibraryView({ onOpenNode, playback, settings, updateSettings, fi
                   onOpen={onOpenNode}
                   onPlay={onPlayAlbum}
                   queueTracks={queueTracks}
+                  revision={revision}
                   onShowRecent={() => {
                     scrollToTop()
                     setAlbumSort({ sort: 'dateAdded', dir: 'desc' })
@@ -196,6 +197,7 @@ export function LibraryView({ onOpenNode, playback, settings, updateSettings, fi
                   onOpen={onOpenNode}
                   onPlay={onPlayTrack}
                   queueTracks={queueTracks}
+                  revision={revision}
                 />
               )}
             </>

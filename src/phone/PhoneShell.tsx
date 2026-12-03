@@ -24,6 +24,7 @@ import { PhonePages } from './PhonePages'
 import { NodeBody, NodeControls, NodeHeader } from './PhoneNode'
 import { SearchField, SearchResultsList } from './PhoneSearch'
 import { AwayNoticeSheet } from './AwayNoticeSheet'
+import { DeleteMusicHost } from '../panels/DeleteMusic'
 import { Sheet } from './Sheet'
 import { UpNextList } from './UpNextList'
 import { UpNextTransport } from './UpNextTransport'
@@ -475,6 +476,15 @@ export function PhoneShell({
             }
           />
         )}
+
+        {/* #593: a delete from a hold menu or a node's More asks here, over
+         * everything. A node's detail showing what went goes back. */}
+        <DeleteMusicHost
+          onDeleted={({ recordings, releases }) => {
+            const gone = new Set([...recordings, ...releases])
+            if (overlay?.kind === 'node' && gone.has(overlay.id)) popSheetOverlay()
+          }}
+        />
 
         {/* #412: over everything above, the sheet at any detent, a pushed
          * page and now playing alike. */}

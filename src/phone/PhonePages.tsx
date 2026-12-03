@@ -11,6 +11,7 @@ import { InsightsPanel } from '../panels/InsightsPanel'
 import { useMapDraws } from '../panels/mapShow'
 import { openPhoneNode } from './nodeDetail'
 import { SettingsPage } from './SettingsPage'
+import { TrashPage } from './TrashPage'
 import { closePhonePages, closePhonePagesThen, popPhonePage, pushPhonePage, usePhonePages, worklistOf, type PhonePage } from './navigation'
 import type { PhonePlatform } from './phoneLayout'
 
@@ -34,6 +35,7 @@ const PAGE_TITLE: Record<PushedPage, string> = {
   account: 'Account',
   health: 'Library health',
   insights: 'Insights',
+  trash: 'Trash',
   'worklist:duplicates': 'Possible duplicates',
   'worklist:missing': 'Missing files',
   'worklist:enrichment': 'Enrichment to confirm',
@@ -97,6 +99,8 @@ export function PhonePages({
     )
   } else if (page === 'account') {
     content = <AccountSettings />
+  } else if (page === 'trash') {
+    content = <TrashPage />
   } else if (page === 'insights') {
     // A name opens its detail over the map, and back from it goes to the
     // map: a detail opens in the sheet, which a pushed page covers.

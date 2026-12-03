@@ -236,6 +236,9 @@ type AlertDialogProps = {
    * "Controls"). */
   destructive?: boolean
   busy?: boolean
+  /** Its width, as Dialog takes it: 420px unless a caller that can be on a
+   * phone says otherwise. */
+  className?: string
 }
 
 /* A Dialog that asks one question. Focus opens on cancel, not confirm —
@@ -251,6 +254,7 @@ export function AlertDialog({
   cancelLabel = 'cancel',
   destructive = false,
   busy = false,
+  className,
 }: AlertDialogProps) {
   const cancelRef = useRef<HTMLButtonElement>(null)
   return (
@@ -261,6 +265,7 @@ export function AlertDialog({
       description={description}
       dismissible={false}
       initialFocus={cancelRef}
+      className={className}
       footer={
         <>
           <Button ref={cancelRef} variant="secondary" onClick={onCancel}>

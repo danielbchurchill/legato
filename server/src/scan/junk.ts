@@ -9,6 +9,11 @@
 // prefix, matched against one whole path segment); anything else is an
 // exact segment match.
 const JUNK_PATTERNS = [
+  // Legato's own trash (#593, trash/paths.ts): a deleted track or album
+  // waits there, at the top of its library folder, for a restore or the
+  // 30 days. Never scanned, watched or counted, so a rescan can't bring
+  // back what was deleted.
+  ".legato-trash",
   "lost+found", // ext4/ext3 root-only recovery directory
   ".Trash-*", // Linux desktop trash, one per uid ("`.Trash-1000`")
   "System Volume Information", // Windows/NTFS index

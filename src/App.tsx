@@ -68,6 +68,7 @@ import { closePhoneNode, openPhoneNode } from './phone/nodeDetail'
 import { useAwayNotice, useNoticeAnnouncement, useWhereaboutsFeed } from './connect/useAwayNotice'
 import { AwayNoticeDialog } from './connect/AwayNoticeDialog'
 import { ImportMusic } from './library/importMusic/ImportMusic'
+import { DeleteMusicHost } from './panels/DeleteMusic'
 import { NoticeAnnouncer } from './connect/AwayNoticeParts'
 
 /* "Shuffle library" queues this many tracks at most. The whole library would
@@ -715,6 +716,14 @@ function Workspace({
 
         {/* #530: adding music, the desktop app's and only the owner's. */}
         {IS_TAURI && account?.role === 'owner' && <ImportMusic />}
+
+        {/* #593: deleting a track or an album asks here first, the owner's
+         * alone. Details showing what went close. */}
+        <DeleteMusicHost
+          onDeleted={({ recordings, releases }) => {
+            if (selectedNodeId != null && [...recordings, ...releases].includes(selectedNodeId)) selectNode(null)
+          }}
+        />
 
         {playerVisible ? (
           <Player

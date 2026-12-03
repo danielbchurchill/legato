@@ -10,7 +10,7 @@ const EVENTS_URL = `${API_BASE}/events`
 // waiting a little longer after each failed try. The shell stays mounted
 // through an outage now, so nothing else would reopen it.
 //
-// When an outage ends (connect/reconnect.ts), every socket is replaced,
+// When an outage ends (connect/reconnect.ts), the socket is replaced,
 // whatever state it reads. A host that slept, or a network that changed,
 // leaves a half-open socket: it still reads OPEN, nothing ever arrives on
 // it, and nothing tells the browser so until it sends. Replacing it costs
@@ -46,54 +46,96 @@ export function useWsEvent(eventNames: string[], onEvent: (payload?: unknown) =>
         }
       })
     }
-    let ws: WebSocket | null = null
-    let retryTimer: ReturnType<typeof setTimeout> | null = null
-    let retryMs = RECONNECT_FIRST_MS
-    let closed = false
-
-    const open = () => {
-      retryTimer = null
-      // The upgrade request can't carry a header, so the media ticket rides
-      // in the URL (issue #112).
-      const socket = new WebSocket(withMediaTicket(WS_URL))
-      ws = socket
-      socket.onopen = () => {
-        retryMs = RECONNECT_FIRST_MS
+    return listenThroughSocket(names, (data) => {
+      try {
+        const { event, payload } = JSON.parse(data)
+        if (names.includes(event)) onEventRef.current(payload)
+      } catch {
+        // ignore malformed messages
       }
-      socket.onmessage = (msg) => {
-        try {
-          const { event, payload } = JSON.parse(msg.data as string)
-          if (names.includes(event)) onEventRef.current(payload)
-        } catch {
-          // ignore malformed messages
-        }
-      }
-      socket.onclose = () => {
-        if (closed || ws !== socket) return
-        retryTimer = setTimeout(open, retryMs)
-        retryMs = Math.min(retryMs * 2, RECONNECT_MAX_MS)
-      }
-    }
-
-    const onServerBack = () => {
-      if (retryTimer !== null) clearTimeout(retryTimer)
-      retryMs = RECONNECT_FIRST_MS
-      const old = ws
-      open()
-      // After open(), so its close can't schedule a retry of its own.
-      old?.close()
-    }
-
-    open()
-    window.addEventListener(SERVER_BACK_EVENT, onServerBack)
-    return () => {
-      closed = true
-      if (retryTimer !== null) clearTimeout(retryTimer)
-      window.removeEventListener(SERVER_BACK_EVENT, onServerBack)
-      ws?.close()
-    }
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [namesKey])
+}
+
+// One WebSocket for every hook on the page (#593), as the relay's stream
+// below is one for every hook. It used to be a socket per hook, about thirty
+// on the desktop, and Chrome opens only so many to one host: twenty, here.
+// The rest waited for ever, and the hooks behind them, whichever mounted
+// last, never heard an event: the Library sometimes didn't fetch again on
+// library:changed. The socket opens with the first listener, goes with the
+// last, opens again after a drop with the same backoff, and is replaced
+// when an outage ends (connect/reconnect.ts).
+//
+// The server answers each socket with the device's whereabouts as it
+// connects (#412, device:where); a hook that starts listening after that
+// is handed the last answer, which its own socket used to get.
+const REPLAYED_EVENTS = new Set(['device:where'])
+const socketListeners = new Map<(data: string) => void, readonly string[]>()
+const lastReplayed = new Map<string, string>()
+let sharedSocket: WebSocket | null = null
+let socketRetryTimer: ReturnType<typeof setTimeout> | null = null
+let socketRetryMs = RECONNECT_FIRST_MS
+
+function openSharedSocket(): void {
+  socketRetryTimer = null
+  // The upgrade request can't carry a header, so the media ticket rides
+  // in the URL (issue #112).
+  const socket = new WebSocket(withMediaTicket(WS_URL))
+  sharedSocket = socket
+  socket.onopen = () => {
+    socketRetryMs = RECONNECT_FIRST_MS
+  }
+  socket.onmessage = (msg) => {
+    const data = msg.data as string
+    try {
+      const { event } = JSON.parse(data) as { event?: string }
+      if (event && REPLAYED_EVENTS.has(event)) lastReplayed.set(event, data)
+    } catch {
+      // the listeners ignore it too
+    }
+    for (const listener of [...socketListeners.keys()]) listener(data)
+  }
+  socket.onclose = () => {
+    if (sharedSocket !== socket) return
+    sharedSocket = null
+    if (socketListeners.size === 0) return
+    socketRetryTimer = setTimeout(openSharedSocket, socketRetryMs)
+    socketRetryMs = Math.min(socketRetryMs * 2, RECONNECT_MAX_MS)
+  }
+}
+
+function onSocketServerBack(): void {
+  if (socketRetryTimer !== null) clearTimeout(socketRetryTimer)
+  socketRetryMs = RECONNECT_FIRST_MS
+  const old = sharedSocket
+  openSharedSocket()
+  // After openSharedSocket(), so its close can't schedule a retry of its own.
+  old?.close()
+}
+
+function listenThroughSocket(names: readonly string[], listener: (data: string) => void): () => void {
+  socketListeners.set(listener, names)
+  if (socketListeners.size === 1) {
+    window.addEventListener(SERVER_BACK_EVENT, onSocketServerBack)
+    if (sharedSocket === null && socketRetryTimer === null) openSharedSocket()
+  } else {
+    for (const name of names) {
+      const last = lastReplayed.get(name)
+      if (last !== undefined) listener(last)
+    }
+  }
+  return () => {
+    socketListeners.delete(listener)
+    if (socketListeners.size > 0) return
+    window.removeEventListener(SERVER_BACK_EVENT, onSocketServerBack)
+    if (socketRetryTimer !== null) clearTimeout(socketRetryTimer)
+    socketRetryTimer = null
+    lastReplayed.clear()
+    const socket = sharedSocket
+    sharedSocket = null
+    socket?.close()
+  }
 }
 
 // Through legato.fm's relay (#365) the server's events come as server-sent
