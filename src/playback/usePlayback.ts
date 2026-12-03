@@ -37,6 +37,14 @@ export type QueueEntry = { recordingNodeId: number; title: string; durationMs: n
  * empty is looked up before anything is queued. */
 export type TrackToPlay = { id: number; title: string }
 
+/* Where queueTracks puts tracks (#588): directly after the playing one, or
+ * after everything already queued. */
+export type QueuePlace = 'next' | 'end'
+/* What a queueTracks call did: where the tracks went, `playing` when
+ * nothing was playing and they started, and how many of them had a file to
+ * play. */
+export type QueueOutcome = { placed: QueuePlace | 'playing'; count: number }
+
 /* Where the current queue came from, for the now-playing panel's "Playing
  * from …" line. Set by the entry points that know (an album, a playlist,
  * an artist, the shuffled library); a bare playTracks with no source says
@@ -1359,66 +1367,65 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
     [rebuildTauriQueueInPlace, serialized],
   )
 
-  const addToQueue = useCallback(
-    (recordingNodeId: number) =>
-      serialized(async () => {
-        if (currentIndex.current === -1) {
-          // playTracksCore, not playTracks — this callback already runs
-          // inside `serialized`, and playTracks re-entering that same lock
-          // would wait on a promise chain that can't resolve until this
-          // very call returns.
-          await playTracksCore([{ id: recordingNodeId, title: '' }], 0)
-          return
-        }
+  // #588: tracks into the queue, in their order, in one go: an album's
+  // whole tracklist is one resolve, one titling pass and one rebuild, not
+  // one of each per track, and "play next" on an album keeps its order
+  // instead of each track landing ahead of the last. `next` goes directly
+  // after the playing track, which is also ahead of a shuffled remainder,
+  // since shuffling reorders the tail in place; `end` goes after everything.
+  // With nothing playing, both start the tracks, as ⌘↵ in search always
+  // has. Tracks whose file is gone are left out, as playTracks leaves them.
+  const queueTracksCore = useCallback(
+    async (list: readonly TrackToPlay[], where: QueuePlace): Promise<QueueOutcome> => {
+      if (list.length === 0) return { placed: where, count: 0 }
+      if (currentIndex.current === -1) {
+        // playTracksCore, not playTracks — this callback already runs
+        // inside `serialized`, and playTracks re-entering that same lock
+        // would wait on a promise chain that can't resolve until this
+        // very call returns.
+        await playTracksCore([...list], 0)
+        return { placed: 'playing', count: currentIndex.current === -1 ? 0 : playSequence.current.length }
+      }
 
-        const tracks = await resolveTracks([recordingNodeId])
-        if (tracks.length === 0) return
-        cacheTracks(tracks)
-        const title = titleCache.current.get(recordingNodeId) ?? (await fetchNodeTitle(recordingNodeId))
-        titleCache.current.set(recordingNodeId, title)
+      const tracks = await resolveTracks(list.map((t) => t.id))
+      if (tracks.length === 0) return { placed: where, count: 0 }
+      cacheTracks(tracks)
+      const resolvedIds = new Set(tracks.map((t) => t.recordingNodeId))
+      const playable = list.filter((t) => resolvedIds.has(t.id))
+      await titleTracks(playable)
+      const entries: QueueEntry[] = playable.map((t) => ({
+        recordingNodeId: t.id,
+        title: titleCache.current.get(t.id) ?? '',
+        durationMs: trackInfo.current.get(t.id)?.durationMs ?? null,
+      }))
 
-        playSequence.current = [...playSequence.current, { recordingNodeId, title, durationMs: tracks[0].durationMs }]
+      const at = where === 'next' ? currentIndex.current + 1 : playSequence.current.length
+      playSequence.current = [...playSequence.current.slice(0, at), ...entries, ...playSequence.current.slice(at)]
 
-        if (!IS_TAURI) {
-          setUpNext(playSequence.current.slice(currentIndex.current + 1))
-          tapeRef.current?.queueChanged()
-          return
-        }
+      if (!IS_TAURI) {
+        setUpNext(playSequence.current.slice(currentIndex.current + 1))
+        tapeRef.current?.queueChanged()
+      } else {
         await rebuildTauriQueueInPlace()
-      }),
-    [playTracksCore, rebuildTauriQueueInPlace, cacheTracks, serialized],
+      }
+      return { placed: where, count: entries.length }
+    },
+    [playTracksCore, rebuildTauriQueueInPlace, cacheTracks, titleTracks],
+  )
+
+  const queueTracks = useCallback(
+    (tracks: readonly TrackToPlay[], where: QueuePlace) => serialized(() => queueTracksCore(tracks, where)),
+    [queueTracksCore, serialized],
+  )
+
+  const addToQueue = useCallback(
+    (recordingNodeId: number) => serialized(() => queueTracksCore([{ id: recordingNodeId, title: '' }], 'end')),
+    [queueTracksCore, serialized],
   )
 
   const playNext = useCallback(
-    (recordingNodeId: number) =>
-      serialized(async () => {
-        if (currentIndex.current === -1) {
-          // See addToQueue's comment above — playTracksCore, not playTracks.
-          await playTracksCore([{ id: recordingNodeId, title: '' }], 0)
-          return
-        }
-
-        const tracks = await resolveTracks([recordingNodeId])
-        if (tracks.length === 0) return
-        cacheTracks(tracks)
-        const title = titleCache.current.get(recordingNodeId) ?? (await fetchNodeTitle(recordingNodeId))
-        titleCache.current.set(recordingNodeId, title)
-
-        const entry: QueueEntry = { recordingNodeId, title, durationMs: tracks[0].durationMs }
-        playSequence.current = [
-          ...playSequence.current.slice(0, currentIndex.current + 1),
-          entry,
-          ...playSequence.current.slice(currentIndex.current + 1),
-        ]
-
-        if (!IS_TAURI) {
-          setUpNext(playSequence.current.slice(currentIndex.current + 1))
-          tapeRef.current?.queueChanged()
-          return
-        }
-        await rebuildTauriQueueInPlace()
-      }),
-    [playTracksCore, rebuildTauriQueueInPlace, cacheTracks, serialized],
+    (recordingNodeId: number) => serialized(() => queueTracksCore([{ id: recordingNodeId, title: '' }], 'next')),
+    [queueTracksCore, serialized],
   )
 
   const seek = useCallback(async (positionMs: number) => {
@@ -1572,6 +1579,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
     playRandom,
     addToQueue,
     playNext,
+    queueTracks,
     reorderQueue,
     removeFromQueue,
     moveUpNext,

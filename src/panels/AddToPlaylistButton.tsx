@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { IconButton } from '../ui/IconButton'
+import { MoreButton } from '../ui/Menu'
+import type { MenuHandle } from '../ui/useMenu'
 import { Popover } from '../ui/Popover'
 import { ScrollingText } from '../ui/ScrollingText'
 import { TextField } from '../ui/TextField'
@@ -82,14 +84,29 @@ export function AddToPlaylistButton({ size = 32, label, open, onOpenChange, ...w
  * visibility: every button transitions `all` (index.css, MO-2), which
  * would carry a visibility it inherits over 120ms, and a Tab pressed in
  * that time would pass a button that was still hidden. Focusing the row's
- * play control shows it, so Tab goes play, +, next row, as it would. */
-export function RowAddToPlaylist({ nodeId, children, size = 26 }: { nodeId: number; children: ReactNode; size?: number }) {
-  const [open, setOpen] = useState(false)
+ * play control shows it, so Tab goes play, +, next row, as it would.
+ *
+ * With a `menu`, the row's "more" button (#588) follows the +, and opens
+ * the row's menu (ui/Menu.tsx); either one open keeps both showing. */
+export function RowAddToPlaylist({
+  nodeId,
+  children,
+  size = 26,
+  menu,
+}: {
+  nodeId: number
+  children: ReactNode
+  size?: number
+  menu?: MenuHandle
+}) {
+  const [picking, setPicking] = useState(false)
+  const open = picking || (menu?.open ?? false)
   return (
     <span className="grid items-center justify-items-end">
       <span className={`[grid-area:1/1] ${open ? 'opacity-0' : 'group-focus-within:opacity-0 group-hover:opacity-0'}`}>{children}</span>
       <span className={`[grid-area:1/1] inline-flex ${open ? '' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'}`}>
-        <AddToPlaylistButton nodeId={nodeId} size={size} open={open} onOpenChange={setOpen} />
+        <AddToPlaylistButton nodeId={nodeId} size={size} open={picking} onOpenChange={setPicking} />
+        {menu && <MoreButton menu={menu} size={size} />}
       </span>
     </span>
   )

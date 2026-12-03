@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react'
+import { useMenu } from '../ui/useMenu'
 import type { usePlayback } from '../playback/usePlayback'
-import { TrackHoldMenu, type HeldTrack } from './TrackHoldMenu'
-import { useTrackHold } from './trackHold'
+import { TrackHoldMenu } from './TrackHoldMenu'
+import { heldTarget, holdAttributes, useTrackHold, type HoldTarget } from './trackHold'
 
 type TrackHoldMenuOptions = {
   playback: ReturnType<typeof usePlayback>
@@ -10,43 +11,52 @@ type TrackHoldMenuOptions = {
   ownAlbumId?: number | null
 }
 
-/** The data attributes a holdable track row carries: its track, and its
- * album where the list knows it. */
-export function holdRowProps(nodeId: number, albumId?: number | null): Record<string, string> {
-  return { 'data-hold-track': String(nodeId), ...(albumId != null ? { 'data-hold-album': String(albumId) } : {}) }
+/** The data attributes a holdable track row carries: its track, its album
+ * where the list knows it, and its title. */
+export function holdRowProps(nodeId: number, albumId: number | null | undefined, title: string): Record<string, string> {
+  return holdAttributes({ kind: 'track', id: nodeId, albumId: albumId ?? null, title })
 }
 
-/** Wires a phone track list for holds (#447): put `holdRef` on the list,
- * `holdRowProps` on each row, and render `menu` anywhere beside it. The
- * held row carries `data-held` while its menu is open. */
+/** The same, for an album (#588). */
+export function holdAlbumProps(albumId: number, title: string): Record<string, string> {
+  return holdAttributes({ kind: 'album', id: albumId, title })
+}
+
+/** Wires a phone list for holds (#447, #588): put `holdRef` on the list,
+ * `holdRowProps` or `holdAlbumProps` on each row, and render `menu`
+ * anywhere beside it. The held row carries `data-held` while its menu is
+ * open. */
 export function useTrackHoldMenu({ playback, onOpenNode, ownAlbumId = null }: TrackHoldMenuOptions): {
   holdRef: (list: HTMLElement | null) => (() => void) | undefined
   menu: ReactNode
 } {
-  const [held, setHeld] = useState<HeldTrack | null>(null)
-  const anchorRef = useRef<HTMLElement | null>(null)
-  const holdRef = useTrackHold((row) => {
-    anchorRef.current?.removeAttribute('data-held')
-    row.setAttribute('data-held', '')
-    anchorRef.current = row
-    const album = row.dataset.holdAlbum
-    setHeld({ nodeId: Number(row.dataset.holdTrack), albumId: album ? Number(album) : null })
+  const [held, setHeld] = useState<HoldTarget | null>(null)
+  const heldRow = useRef<HTMLElement | null>(null)
+  const menu = useMenu({
+    onClose: () => {
+      heldRow.current?.removeAttribute('data-held')
+      setHeld(null)
+    },
   })
-  const close = () => {
-    anchorRef.current?.removeAttribute('data-held')
-    setHeld(null)
-  }
-  const menu =
+  const holdRef = useTrackHold((row) => {
+    heldRow.current?.removeAttribute('data-held')
+    row.setAttribute('data-held', '')
+    heldRow.current = row
+    setHeld(heldTarget(row))
+    // A touch has nothing to give the focus back to; the menu takes it
+    // itself, with no item highlighted, as a pointer's menu does.
+    menu.openAt(row, { focus: 'menu', returnTo: null })
+  })
+  const node =
     held == null ? null : (
       <TrackHoldMenu
-        key={held.nodeId}
+        key={`${held.kind}:${held.id}`}
         held={held}
-        anchorRef={anchorRef}
-        onClose={close}
-        playback={playback}
+        menu={menu}
+        queueTracks={playback.queueTracks}
         onOpenNode={onOpenNode}
         showAlbum={ownAlbumId == null}
       />
     )
-  return { holdRef, menu }
+  return { holdRef, menu: node }
 }

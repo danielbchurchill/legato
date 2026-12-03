@@ -3,6 +3,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
+import { ToastProvider } from '../ui/Toast'
 import type { Edge, NodeDetail } from '../panels/useNodeDetail'
 import type { usePlayback } from '../playback/usePlayback'
 
@@ -126,6 +127,7 @@ function fakePlayback(): Playback {
     playNode: vi.fn(async () => undefined),
     playTracks: vi.fn(async () => undefined),
     addToQueue: vi.fn(async () => undefined),
+    queueTracks: vi.fn(async (tracks: readonly unknown[], where: 'next' | 'end') => ({ placed: where, count: tracks.length })),
   } as unknown as Playback
 }
 
@@ -145,7 +147,9 @@ async function render(id: number, playback = fakePlayback(), onOpenNode: (id: nu
   const root = createRoot(container)
   roots.push(root)
   await act(async () => {
-    root.render(createElement(GraphDataContext.Provider, { value: graph }, createElement(Detail, { id, playback, onOpenNode })))
+    root.render(
+      createElement(ToastProvider, null, createElement(GraphDataContext.Provider, { value: graph }, createElement(Detail, { id, playback, onOpenNode }))),
+    )
   })
   // The summary, tracklist and credits.
   await act(async () => {
@@ -199,12 +203,13 @@ describe("a node's detail on the phone", () => {
     expect(button(byline, 'Dylan Moss Live')!.className).toContain('touch-target')
   })
 
-  it('offers add to queue, add to playlist, edit tags and change cover for a record, and edit tags opens the metadata tab', async () => {
+  it('offers play next, add to queue, add to playlist, edit tags and change cover for a record, and edit tags opens the metadata tab', async () => {
     const playback = fakePlayback()
     const container = await render(2, playback)
     act(() => button(container, 'More')!.click())
-    const menu = document.querySelector('[role="dialog"]')!
+    const menu = document.querySelector('[role="menu"]')!
     expect([...menu.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+      'play next',
       'add to queue',
       'add to playlist',
       'edit tags',
@@ -217,8 +222,9 @@ describe("a node's detail on the phone", () => {
   it('offers add to playlist for a track, which turns the menu into the playlist picker', async () => {
     const container = await render(3)
     act(() => button(container, 'More')!.click())
-    const menu = () => document.querySelector('[role="dialog"]')!
+    const menu = () => document.querySelector('[role="menu"], [role="dialog"]')!
     expect([...menu().querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+      'play next',
       'add to queue',
       'add to playlist',
       'edit tags',
@@ -228,7 +234,29 @@ describe("a node's detail on the phone", () => {
       button(menu(), 'add to playlist')!.click()
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    expect(menu().getAttribute('role')).toBe('dialog')
+    expect(menu().getAttribute('aria-label')).toBe('Add to playlist')
     expect(menu().querySelector('input[aria-label="New playlist name"]')).not.toBeNull()
+  })
+
+  // #588: a record's whole tracklist goes in, in its order, and says so.
+  it('plays a record next from more, its tracks in order, and names it in a toast', async () => {
+    const playback = fakePlayback()
+    const container = await render(2, playback)
+    act(() => button(container, 'More')!.click())
+    await act(async () => {
+      button(document.querySelector('[role="menu"]')!, 'play next')!.click()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(playback.queueTracks).toHaveBeenCalledWith(
+      [
+        { id: 3, title: "Dylan's Dream" },
+        { id: 4, title: 'Highway Blues' },
+      ],
+      'next',
+    )
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect([...document.querySelectorAll('[role="status"]')].map((t) => t.textContent)).toContain('playing nextDylan Moss Live · 2 tracks')
   })
 
   // #461: a track's "change cover" changes its album's.
@@ -236,7 +264,7 @@ describe("a node's detail on the phone", () => {
     const container = await render(3)
     act(() => button(container, 'More')!.click())
     await act(async () => {
-      button(document.querySelector('[role="dialog"]')!, 'change cover')!.click()
+      button(document.querySelector('[role="menu"]')!, 'change cover')!.click()
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
     const picker = document.querySelector('[role="dialog"][aria-modal="true"]')
@@ -247,7 +275,7 @@ describe("a node's detail on the phone", () => {
   it("adds a record's tracks to a playlist in its order, and says how many went in (#448)", async () => {
     const container = await render(2)
     act(() => button(container, 'More')!.click())
-    act(() => button(document.querySelector('[role="dialog"]')!, 'add to playlist')!.click())
+    act(() => button(document.querySelector('[role="menu"]')!, 'add to playlist')!.click())
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
@@ -327,7 +355,7 @@ describe('holding a track row on the phone', () => {
     touch(target, 'touchstart', { x: 10, y: 10 })
     act(() => vi.advanceTimersByTime(ms))
   }
-  const menuItems = () => [...(document.querySelector('[role="dialog"]')?.querySelectorAll('button') ?? [])].map((b) => b.textContent)
+  const menuItems = () => [...(document.querySelector('[role="menu"]')?.querySelectorAll('button') ?? [])].map((b) => b.textContent)
 
   afterEach(() => vi.useRealTimers())
 
@@ -338,7 +366,7 @@ describe('holding a track row on the phone', () => {
     const title = button(container, "1Dylan's Dream")!
     hold(title)
     // On the album's own list, there's no other album to go to.
-    expect(menuItems()).toEqual(['add to queue', 'add to playlist'])
+    expect(menuItems()).toEqual(['play next', 'add to queue', 'add to playlist'])
     expect(title.closest('li')!.hasAttribute('data-held')).toBe(true)
     // The touch ends; the click it makes doesn't play the track.
     const end = touch(title, 'touchend', { x: 10, y: 10 })
@@ -346,9 +374,12 @@ describe('holding a track row on the phone', () => {
     act(() => title.click())
     expect(playback.playTracks).not.toHaveBeenCalled()
 
-    act(() => button(document.querySelector('[role="dialog"]')!, 'add to queue')!.click())
-    expect(playback.addToQueue).toHaveBeenCalledWith(3)
-    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await act(async () => {
+      button(document.querySelector('[role="menu"]')!, 'add to queue')!.click()
+      await Promise.resolve()
+    })
+    expect(playback.queueTracks).toHaveBeenCalledWith([{ id: 3, title: "Dylan's Dream" }], 'end')
+    expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(title.closest('li')!.hasAttribute('data-held')).toBe(false)
   })
 
@@ -370,6 +401,32 @@ describe('holding a track row on the phone', () => {
     expect(menuItems()).toEqual([])
   })
 
+  // #588: an artist's albums take a hold too, and offer the same three.
+  it("opens an album's menu on a hold in an artist's albums, and plays the album next", async () => {
+    details.byId.set(1, { ...ARTIST, releases: [{ id: 2, title: 'Dylan Moss Live', trackCount: 2, totalDurationMs: 75_000, yearMin: 1966 }] } as NodeDetail)
+    const playback = fakePlayback()
+    const container = await render(1, playback)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const album = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.startsWith('Dylan Moss Live'))!
+    hold(album)
+    expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Album')
+    expect(menuItems()).toEqual(['play next', 'add to queue', 'add to playlist'])
+    expect(album.hasAttribute('data-held')).toBe(true)
+    vi.useRealTimers()
+    await act(async () => {
+      button(document.querySelector('[role="menu"]')!, 'play next')!.click()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(playback.queueTracks).toHaveBeenCalledWith(
+      [
+        { id: 3, title: "Dylan's Dream" },
+        { id: 4, title: 'Highway Blues' },
+      ],
+      'next',
+    )
+    expect(album.hasAttribute('data-held')).toBe(false)
+  })
+
   it('turns into the playlist picker, and goes to the album a held track is on', async () => {
     const opened: number[] = []
     const container = await render(5, fakePlayback(), (id) => opened.push(id))
@@ -379,13 +436,13 @@ describe('holding a track row on the phone', () => {
     await act(async () => {
       await vi.dynamicImportSettled()
     })
-    expect(menuItems()).toEqual(['add to queue', 'add to playlist', 'go to album'])
-    act(() => button(document.querySelector('[role="dialog"]')!, 'go to album')!.click())
+    expect(menuItems()).toEqual(['play next', 'add to queue', 'add to playlist', 'go to album'])
+    act(() => button(document.querySelector('[role="menu"]')!, 'go to album')!.click())
     expect(opened).toEqual([2])
 
     hold(button(container, '2Highway Blues')!)
     await act(async () => {
-      button(document.querySelector('[role="dialog"]')!, 'add to playlist')!.click()
+      button(document.querySelector('[role="menu"]')!, 'add to playlist')!.click()
       for (let i = 0; i < 20; i++) await Promise.resolve()
     })
     expect(document.querySelector('[role="dialog"] input[aria-label="New playlist name"]')).not.toBeNull()

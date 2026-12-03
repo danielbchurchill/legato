@@ -4,6 +4,7 @@ import { computeClusters } from '../canvas/clusters'
 import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
 import type { usePlayback } from '../playback/usePlayback'
+import type { MusicTarget } from '../panels/musicActions'
 
 /* What a search finds, for both of its surfaces: the desktop's palette and
  * the phone's search (#389). Both ask /search for the matches and take the
@@ -208,12 +209,11 @@ export function playItem(item: Item, playback: Playback, graph: GraphData, relat
   }
 }
 
-/** Adds the track, or each of a record's tracks in order, after whatever is
- * already queued. Anything else has no single thing to queue. */
-export async function enqueueItem(item: Pick<Item, 'kind' | 'id'>, playback: Playback) {
-  if (item.kind === 'recording') await playback.addToQueue(item.id)
-  else if (item.kind === 'release') {
-    const tracks = (await fetch(`${API}/nodes/${item.id}/tracklist`).then((r) => r.json())) as { id: number }[]
-    for (const track of tracks) await playback.addToQueue(track.id)
-  }
+/** What a result queues, and what its row menu is for (#588): a track, or
+ * a record's tracks in order (panels/musicActions.tsx). Anything else has no
+ * single thing to queue. */
+export function musicTarget(item: Pick<Item, 'kind' | 'id' | 'title'>): MusicTarget | null {
+  if (item.kind === 'recording') return { kind: 'track', id: item.id, title: item.title }
+  if (item.kind === 'release') return { kind: 'album', id: item.id, title: item.title }
+  return null
 }

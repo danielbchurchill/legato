@@ -1,26 +1,21 @@
-import { useEffect, useState, type RefObject } from 'react'
-import { Popover } from '../ui/Popover'
-import { PlaylistPicker } from '../panels/AddToPlaylistButton'
+import { useEffect, useState } from 'react'
+import type { MenuAction, MenuHandle } from '../ui/useMenu'
 import { API } from '../panels/useNodeDetail'
-import { enqueueItem } from '../search/searchData'
-import type { usePlayback } from '../playback/usePlayback'
-import { MenuItem } from './MenuItem'
+import { MusicMenu } from '../panels/MusicMenu'
+import type { QueueTracks } from '../panels/musicActions'
+import type { HoldTarget } from './trackHold'
 
-/* The menu a held track row opens on the phone (#447): add to queue, add
- * to playlist and go to album, in the rows node detail's "more" uses, with
- * add to playlist turning the menu into the same playlist picker. It hangs
- * from the held row, which is washed while the menu is open so it's clear
- * which track it's for.
+/* The menu a held row opens on the phone: the row menu every track and
+ * album has (#588, panels/musicActions.tsx: play next, add to queue, add to
+ * playlist) at the phone's size, in node detail's 44px rows, with add to
+ * playlist turning the menu into the same playlist picker. A held track
+ * also has go to album (#447). It hangs from the held row, which is washed
+ * while the menu is open so it's clear what it's for.
  *
- * A row names its track with `data-hold-track` and, where the list knows
- * it, its album with `data-hold-album`. Where it doesn't (a producer's
- * tracks), the track itself is asked as the menu opens. A list that is an
- * album's own tracks has nowhere else for go to album to go, so it leaves
- * it out. */
-
-type Playback = ReturnType<typeof usePlayback>
-
-export type HeldTrack = { nodeId: number; albumId: number | null }
+ * A track row names its album with `data-hold-album` where the list knows
+ * it. Where it doesn't (a producer's tracks), the track itself is asked as
+ * the menu opens. A list that is an album's own tracks has nowhere else for
+ * go to album to go, so it leaves it out. */
 
 /* The album a track is on, from the track's own edges. */
 async function albumOfTrack(nodeId: number): Promise<number | null> {
@@ -32,74 +27,44 @@ async function albumOfTrack(nodeId: number): Promise<number | null> {
 
 export function TrackHoldMenu({
   held,
-  anchorRef,
-  onClose,
-  playback,
+  menu,
+  queueTracks,
   onOpenNode,
   showAlbum,
 }: {
-  held: HeldTrack
-  anchorRef: RefObject<HTMLElement | null>
-  onClose: () => void
-  playback: Playback
+  held: HoldTarget
+  menu: MenuHandle
+  queueTracks: QueueTracks
   onOpenNode: (id: number) => void
   showAlbum: boolean
 }) {
-  const [picking, setPicking] = useState(false)
-  const [albumId, setAlbumId] = useState(held.albumId)
+  const goesToAlbum = showAlbum && held.kind === 'track'
+  const [albumId, setAlbumId] = useState(held.kind === 'track' ? held.albumId : null)
 
   useEffect(() => {
-    if (!showAlbum || held.albumId != null) return
+    if (!goesToAlbum || held.kind !== 'track' || held.albumId != null) return
     let cancelled = false
-    albumOfTrack(held.nodeId)
+    albumOfTrack(held.id)
       .then((id) => !cancelled && setAlbumId(id))
       .catch(() => undefined)
     return () => {
       cancelled = true
     }
-  }, [held, showAlbum])
+  }, [held, goesToAlbum])
+
+  const extra: MenuAction[] = goesToAlbum
+    ? [{ label: 'go to album', disabled: albumId == null, onSelect: () => albumId != null && onOpenNode(albumId) }]
+    : []
 
   return (
-    <Popover
-      label={picking ? 'Add to playlist' : 'Track'}
-      anchorRef={anchorRef}
+    <MusicMenu
+      menu={menu}
+      target={{ kind: held.kind, id: held.id, title: held.title }}
+      queueTracks={queueTracks}
+      extra={extra}
+      size="sheet"
       placement="bottom"
       align="end"
-      className="w-[240px] p-[6px]"
-      open
-      onOpenChange={(next) => {
-        if (!next) onClose()
-      }}
-    >
-      {(close) =>
-        picking ? (
-          <PlaylistPicker nodeId={held.nodeId} onDone={close} sheet />
-        ) : (
-          <ul className="flex flex-col">
-            <MenuItem
-              onClick={() => {
-                void enqueueItem({ kind: 'recording', id: held.nodeId }, playback)
-                close()
-              }}
-            >
-              add to queue
-            </MenuItem>
-            <MenuItem onClick={() => setPicking(true)}>add to playlist</MenuItem>
-            {showAlbum && (
-              <MenuItem
-                disabled={albumId == null}
-                onClick={() => {
-                  if (albumId == null) return
-                  close()
-                  onOpenNode(albumId)
-                }}
-              >
-                go to album
-              </MenuItem>
-            )}
-          </ul>
-        )
-      }
-    </Popover>
+    />
   )
 }

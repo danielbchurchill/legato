@@ -3,6 +3,10 @@ import { CoverArt } from '../ui/CoverArt'
 import { PlayCircle } from '../ui/PlayCircle'
 import { Button } from '../ui/Button'
 import { formatCount } from '../ui/format'
+import { MoreButton } from '../ui/Menu'
+import { useMenu } from '../ui/useMenu'
+import { MusicMenu } from '../panels/MusicMenu'
+import type { QueueTracks } from '../panels/musicActions'
 import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
 import { useLibraryPage } from './useLibraryPage'
@@ -24,12 +28,18 @@ type AlbumsGridProps = {
   dir: SortDir
   onOpen: (id: number) => void
   onPlay: (id: number) => void
+  /** The playback hook's queueTracks, for each album's menu (#588). */
+  queueTracks: QueueTracks
   onShowRecent: () => void
 }
 
 /* A cover with its title and artist under it. On hover the cover lifts 3px
  * into --shadow-panel and the 40px play button shows 10px in from its
- * corner. The shelf's cells are a fixed --library-shelf-cover wide with 8px
+ * corner, with "more" (#588) the same distance in from the other one. More,
+ * a right-click anywhere on the cell or Shift+F10 on its cover opens the
+ * album's menu: play next, add to queue, add to playlist, the whole album
+ * in its order (panels/musicActions.tsx). The shelf's cells are a fixed
+ * --library-shelf-cover wide with 8px
  * under the cover and the artist alone; the grid's fill their column with
  * 10px and "Artist · Year", as the frame captions each.
  *
@@ -41,15 +51,18 @@ const AlbumCell = memo(function AlbumCell({
   shelf = false,
   onOpen,
   onPlay,
+  queueTracks,
 }: {
   album: AlbumRow
   shelf?: boolean
   onOpen: (id: number) => void
   onPlay: (id: number) => void
+  queueTracks: QueueTracks
 }) {
+  const menu = useMenu()
   const sub = shelf ? (album.artistName ?? '') : [album.artistName, album.year].filter(Boolean).join(' · ')
   return (
-    <div className={`group flex min-w-0 flex-col ${shelf ? 'w-[var(--library-shelf-cover)] gap-[8px]' : 'gap-[10px]'}`}>
+    <div {...menu.rowProps} className={`group flex min-w-0 flex-col ${shelf ? 'w-[var(--library-shelf-cover)] gap-[8px]' : 'gap-[10px]'}`}>
       <div className="relative transition-transform duration-[var(--motion-base)] ease-[var(--ease-out)] group-hover:-translate-y-[3px]">
         <button
           type="button"
@@ -64,6 +77,15 @@ const AlbumCell = memo(function AlbumCell({
             className="aspect-square w-full transition-shadow duration-[var(--motion-base)] group-hover:shadow-[var(--shadow-panel)]"
           />
         </button>
+        {/* Centred on the play button's line, on glass so it reads on any
+         * cover. It stays while its menu is open. */}
+        <span
+          className={`glass absolute bottom-[14px] left-[10px] inline-flex rounded-full shadow-[var(--shadow-sm)] transition-opacity duration-[var(--motion-fast)] ${
+            menu.open ? '' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
+          }`}
+        >
+          <MoreButton menu={menu} size={32} round />
+        </span>
         <span className="absolute right-[10px] bottom-[10px] opacity-0 transition-opacity duration-[var(--motion-fast)] group-focus-within:opacity-100 group-hover:opacity-100">
           <PlayCircle size={40} label={`Play ${album.title}`} onClick={() => onPlay(album.id)} />
         </span>
@@ -76,6 +98,9 @@ const AlbumCell = memo(function AlbumCell({
           {sub}
         </span>
       </button>
+      {/* More sits at the cover's left corner, so the menu hangs from its
+       * left edge, over this cover rather than the one beside it. */}
+      <MusicMenu menu={menu} target={{ kind: 'album', id: album.id, title: album.title }} queueTracks={queueTracks} align="start" />
     </div>
   )
 })
@@ -88,10 +113,12 @@ const AlbumCell = memo(function AlbumCell({
 function RecentlyAdded({
   onOpen,
   onPlay,
+  queueTracks,
   onShowRecent,
 }: {
   onOpen: (id: number) => void
   onPlay: (id: number) => void
+  queueTracks: QueueTracks
   onShowRecent: () => void
 }) {
   const widthRef = useRef<HTMLDivElement>(null)
@@ -141,7 +168,7 @@ function RecentlyAdded({
           <div className="-mt-[3px] flex gap-[var(--library-shelf-gap)] overflow-hidden pt-[3px]">
             {albums.map((album) => (
               <div key={album.id} className="shrink-0">
-                <AlbumCell album={album} shelf onOpen={onOpen} onPlay={onPlay} />
+                <AlbumCell album={album} shelf onOpen={onOpen} onPlay={onPlay} queueTracks={queueTracks} />
               </div>
             ))}
           </div>
@@ -151,7 +178,7 @@ function RecentlyAdded({
   )
 }
 
-export function AlbumsGrid({ scrollRef, sort, dir, onOpen, onPlay, onShowRecent }: AlbumsGridProps) {
+export function AlbumsGrid({ scrollRef, sort, dir, onOpen, onPlay, queueTracks, onShowRecent }: AlbumsGridProps) {
   const { rows, total, loading, waitVisible, ensureRange } = useLibraryPage<AlbumRow>('library/albums', '', sort, dir)
 
   if (loading) return waitVisible ? <GridSkeleton label="Loading albums" /> : null
@@ -159,7 +186,7 @@ export function AlbumsGrid({ scrollRef, sort, dir, onOpen, onPlay, onShowRecent 
 
   return (
     <>
-      {sort !== 'dateAdded' && <RecentlyAdded onOpen={onOpen} onPlay={onPlay} onShowRecent={onShowRecent} />}
+      {sort !== 'dateAdded' && <RecentlyAdded onOpen={onOpen} onPlay={onPlay} queueTracks={queueTracks} onShowRecent={onShowRecent} />}
       <div className="mt-[32px] flex items-center justify-between">
         <h2 className="text-heading text-[var(--color-ink)]">{sort === 'dateAdded' && dir === 'desc' ? 'Newest first' : 'All albums'}</h2>
         <span className="mono text-mono text-[var(--color-ink-2)]">{formatCount(total)}</span>
@@ -169,7 +196,7 @@ export function AlbumsGrid({ scrollRef, sort, dir, onOpen, onPlay, onShowRecent 
         rows={rows}
         total={total}
         ensureRange={ensureRange}
-        renderCell={(album) => <AlbumCell album={album} onOpen={onOpen} onPlay={onPlay} />}
+        renderCell={(album) => <AlbumCell album={album} onOpen={onOpen} onPlay={onPlay} queueTracks={queueTracks} />}
       />
     </>
   )

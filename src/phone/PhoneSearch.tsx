@@ -7,7 +7,7 @@ import { formatDuration, plural } from '../ui/format'
 import { useGraph, type GraphData } from '../canvas/graphContext'
 import { playItem, useReleaseYears, useSearchRelations, type Group, type Item, type SearchRelations } from '../search/searchData'
 import type { usePlayback } from '../playback/usePlayback'
-import { holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
+import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
 import type { PhoneSearchState } from './searchState'
 
 /* Search on the phone (#389, Legato Mobile v2 screen 4). A tap on the
@@ -116,9 +116,15 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
   const people = usePeopleFacts(graph, relations)
   const shown = [...(top ? [top] : []), ...groups.flatMap((g) => g.rows)]
   const years = useReleaseYears(shown.filter((item) => item.kind === 'release').map((item) => item.id))
-  // A held track opens its menu (TrackHoldMenu.tsx); a tap still opens it.
+  // A held track or album opens its menu (TrackHoldMenu.tsx, #588); a tap
+  // still opens it.
   const { holdRef, menu } = useTrackHoldMenu({ playback, onOpenNode })
-  const holdProps = (item: Item) => (item.kind === 'recording' ? holdRowProps(item.id, relations.releaseOf.get(item.id)) : {})
+  const holdProps = (item: Item) =>
+    item.kind === 'recording'
+      ? holdRowProps(item.id, relations.releaseOf.get(item.id), item.title)
+      : item.kind === 'release'
+        ? holdAlbumProps(item.id, item.title)
+        : {}
 
   const open = (item: Item) => (item.kind === 'playlist' ? onOpenPlaylist(item.id) : onOpenNode(item.id))
 
@@ -236,7 +242,8 @@ function ResultRow({
   item: Item
   subtitle: string
   trailing: string | null
-  /** A track's data-hold-* attributes, which let a hold open its menu. */
+  /** A track's or an album's data-hold-* attributes, which let a hold
+   * open its menu. */
   holdProps: Record<string, string>
   onOpen: () => void
 }) {

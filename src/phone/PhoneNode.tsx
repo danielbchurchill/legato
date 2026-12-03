@@ -2,20 +2,20 @@ import { useState, type ReactNode, type Ref } from 'react'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
 import { Icon } from '../ui/Icon'
-import { Popover } from '../ui/Popover'
+import { useMenu } from '../ui/useMenu'
 import { Skeleton } from '../ui/Skeleton'
 import { Tabs } from '../ui/Tabs'
 import { TouchLayoutContext } from '../ui/touchLayout'
 import { useCoverColor, withAlpha } from '../ui/coverColor'
-import { PlaylistPicker } from '../panels/AddToPlaylistButton'
 import { CoverPicker } from '../panels/CoverPicker'
 import { CreditsTab, FavouriteButton, MetadataTab, Overview, TracksTab } from '../panels/NodeDetails'
 import { NodeByline } from '../panels/NodeByline'
 import { shuffle, type NodeDetailsData } from '../panels/nodeDetailsData'
-import { enqueueItem } from '../search/searchData'
+import { MusicMenu } from '../panels/MusicMenu'
 import type { usePlayback } from '../playback/usePlayback'
 import type { PhoneNodeState } from './nodeDetail'
 import { MenuItem } from './MenuItem'
+import type { HoldRef } from './trackHold'
 import { useTrackHoldMenu } from './useTrackHoldMenu'
 
 /* A node's detail on the phone (#389, Legato Mobile v2 screen 5): the
@@ -214,10 +214,11 @@ function HeaderSkeleton() {
 }
 
 /* "more": what the desktop's panel has beside the heart, for a record or a
- * track. Add to queue, add to playlist (the menu turns into the playlist
- * picker; a record's goes in whole, in its order, #448), edit tags,
- * which opens the metadata tab where Edit is, as the desktop's pencil
- * does, and change cover (#461), the desktop's click on the cover. */
+ * track. The row menu's items (#588, panels/musicActions.tsx): play next, add
+ * to queue, add to playlist (the menu turns into the playlist picker; a
+ * record's goes in whole, in its order, #448); then edit tags, which opens
+ * the metadata tab where Edit is, as the desktop's pencil does, and change
+ * cover (#461), the desktop's click on the cover. */
 function MoreMenu({
   details,
   playback,
@@ -229,68 +230,35 @@ function MoreMenu({
   onEditTags: () => void
   onChangeCover: () => void
 }) {
-  const [open, setOpen] = useState(false)
-  const [picking, setPicking] = useState(false)
+  const menu = useMenu()
   const { node } = details
-  const item = { kind: node.type === 'release' ? ('release' as const) : ('recording' as const), id: node.id }
+  const { ref, ...trigger } = menu.triggerProps
   return (
-    <Popover
-      label={picking ? 'Add to playlist' : 'More'}
-      placement="bottom"
-      align="end"
-      className="w-[240px] p-[6px]"
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) setPicking(false)
-      }}
-      trigger={({ open: isOpen, ...props }) => (
-        <button
-          type="button"
-          {...props}
-          aria-label="More"
-          className={`grid size-[44px] place-items-center rounded-[14px] transition-colors duration-[var(--motion-fast)] ${
-            isOpen ? 'bg-[var(--color-wash-2)] text-[var(--color-ink)]' : 'text-[var(--color-ink-2)]'
-          }`}
-        >
-          <Icon name="more" size={21} />
-        </button>
-      )}
-    >
-      {(close) =>
-        picking ? (
-          <PlaylistPicker {...(node.type === 'release' ? { albumId: node.id } : { nodeId: node.id })} onDone={close} sheet />
-        ) : (
-          <ul className="flex flex-col">
-            <MenuItem
-              onClick={() => {
-                void enqueueItem(item, playback)
-                close()
-              }}
-            >
-              add to queue
-            </MenuItem>
-            <MenuItem onClick={() => setPicking(true)}>add to playlist</MenuItem>
-            <MenuItem
-              onClick={() => {
-                onEditTags()
-                close()
-              }}
-            >
-              edit tags
-            </MenuItem>
-            <MenuItem
-              onClick={() => {
-                close()
-                onChangeCover()
-              }}
-            >
-              change cover
-            </MenuItem>
-          </ul>
-        )
-      }
-    </Popover>
+    <>
+      <button
+        type="button"
+        ref={ref}
+        {...trigger}
+        aria-label="More"
+        className={`grid size-[44px] place-items-center rounded-[14px] transition-colors duration-[var(--motion-fast)] ${
+          menu.open ? 'bg-[var(--color-wash-2)] text-[var(--color-ink)]' : 'text-[var(--color-ink-2)]'
+        }`}
+      >
+        <Icon name="more" size={21} />
+      </button>
+      <MusicMenu
+        menu={menu}
+        target={{ kind: node.type === 'release' ? 'album' : 'track', id: node.id, title: node.title }}
+        queueTracks={playback.queueTracks}
+        size="sheet"
+        placement="bottom"
+        align="end"
+        extra={[
+          { label: 'edit tags', onSelect: onEditTags },
+          { label: 'change cover', onSelect: onChangeCover },
+        ]}
+      />
+    </>
   )
 }
 
@@ -337,8 +305,8 @@ export function NodeBody({ node, playback, onOpenNode }: NodeSheetProps) {
 }
 
 /* An album's or a person's tracks take a hold, which opens the track's
- * menu (TrackHoldMenu.tsx). On an album's own tracks there's no other album
- * for go to album to open. */
+ * menu (TrackHoldMenu.tsx), and so do an artist's albums (#588). On an
+ * album's own tracks there's no other album for go to album to open. */
 function TrackHold({
   detail,
   playback,
@@ -348,7 +316,7 @@ function TrackHold({
   detail: NodeDetailsData['node']
   playback: Playback
   onOpenNode: (id: number) => void
-  children: (holdRef: (list: HTMLElement | null) => (() => void) | undefined) => ReactNode
+  children: (holdRef: HoldRef) => ReactNode
 }) {
   const { holdRef, menu } = useTrackHoldMenu({ playback, onOpenNode, ownAlbumId: detail.type === 'release' ? detail.id : null })
   return (

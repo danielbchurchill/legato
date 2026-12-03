@@ -2,6 +2,7 @@
 import { act, createElement, createRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ToastProvider } from '../ui/Toast'
 import { TracksTable } from './TracksTable'
 import type { TrackRow } from './types'
 
@@ -101,6 +102,7 @@ afterEach(() => {
 async function render() {
   const onOpen = vi.fn()
   const onPlay = vi.fn()
+  const queueTracks = vi.fn(async (tracks: readonly { id: number }[], where: 'next' | 'end') => ({ placed: where, count: tracks.length }))
   const container = document.createElement('div')
   document.body.appendChild(container)
   const scrollRef = createRef<HTMLDivElement>()
@@ -108,18 +110,23 @@ async function render() {
   await act(async () => {
     root!.render(
       createElement(
-        'div',
-        { ref: scrollRef },
-        createElement(TracksTable, {
-          scrollRef,
-          sort: 'title',
-          dir: 'asc',
-          onSort: () => undefined,
-          playingId: null,
-          playing: false,
-          onOpen,
-          onPlay,
-        }),
+        ToastProvider,
+        null,
+        createElement(
+          'div',
+          { ref: scrollRef },
+          createElement(TracksTable, {
+            scrollRef,
+            sort: 'title',
+            dir: 'asc',
+            onSort: () => undefined,
+            playingId: null,
+            playing: false,
+            onOpen,
+            onPlay,
+            queueTracks,
+          }),
+        ),
       ),
     )
   })
@@ -128,7 +135,7 @@ async function render() {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
   }
-  return { container, onOpen, onPlay }
+  return { container, onOpen, onPlay, queueTracks }
 }
 
 const row = (container: HTMLElement, title: string) =>
@@ -170,10 +177,12 @@ describe('the tracks table', () => {
   it('leaves a track with no artist or album tag as text', async () => {
     const { container } = await render()
     const untagged = row(container, 'Untagged')
-    // Its number plays it and its time cell's + adds it to a playlist (#447).
+    // Its number plays it, and its time cell's + adds it to a playlist
+    // (#447) and its more opens its menu (#588).
     expect([...untagged.querySelectorAll('[role="cell"] button')].map((b) => b.getAttribute('aria-label'))).toEqual([
       'Play Untagged',
       'Add to playlist',
+      'More',
     ])
   })
 })
@@ -184,7 +193,8 @@ describe("the tracks table's add to playlist", () => {
     const { container } = await render()
     const track = row(container, 'Like a Rolling Stone')
     const cells = [...track.querySelectorAll('[role="cell"]')]
-    const time = cells.find((c) => c.textContent === '6:13')!
+    // more.svg's raw source ends in a newline, which is all the text it adds.
+    const time = cells.find((c) => c.textContent?.trim() === '6:13')!
     expect(time.querySelector('button[aria-label="Add to playlist"]')).not.toBeNull()
     const [duration, add] = time.querySelectorAll('[class*="grid-area"]')
     expect(duration.className).toContain('group-hover:opacity-0')
@@ -211,5 +221,73 @@ describe("the tracks table's add to playlist", () => {
     expect(onPlay).not.toHaveBeenCalled()
     const post = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url).endsWith('/playlists/7/tracks') && init?.method === 'POST')
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ nodeId: 200 })
+  })
+})
+
+// #588: the row's menu, opened three ways, queueing the track.
+describe("the tracks table's row menu", () => {
+  const menu = () => document.querySelector<HTMLElement>('[role="menu"]')
+  const items = () => [...(menu()?.querySelectorAll('[role="menuitem"]') ?? [])].map((b) => b.textContent)
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+  }
+
+  it("opens at the pointer on a right-click, and keeps the browser's own menu away", async () => {
+    const { container, onOpen } = await render()
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 120 })
+    act(() => {
+      row(container, 'Like a Rolling Stone').querySelector('[title="Like a Rolling Stone"]')!.dispatchEvent(event)
+    })
+    expect(event.defaultPrevented).toBe(true)
+    expect(menu()?.getAttribute('aria-label')).toBe('Track')
+    expect(items()).toEqual(['play next', 'add to queue', 'add to playlist'])
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it("opens from the time cell's more, beside the +, without opening the track", async () => {
+    const { container, onOpen } = await render()
+    const more = row(container, 'Like a Rolling Stone').querySelector<HTMLButtonElement>('button[aria-label="More"]')!
+    expect(more.getAttribute('aria-haspopup')).toBe('menu')
+    expect(more.closest('[class*="grid-area"]')!.className).toContain('group-hover:opacity-100')
+    act(() => more.click())
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement?.textContent).toBe('play next')
+    expect(onOpen).not.toHaveBeenCalled()
+  })
+
+  it('opens from Shift+F10 on the play control, and gives the focus back on Escape', async () => {
+    const { container } = await render()
+    const play = container.querySelector<HTMLButtonElement>('[aria-label="Play Like a Rolling Stone"]')!
+    play.focus()
+    act(() => {
+      play.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(items()).toEqual(['play next', 'add to queue', 'add to playlist'])
+    act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(play)
+  })
+
+  it('plays the track next, adds it to the queue, and says which', async () => {
+    const { container, queueTracks } = await render()
+    const more = row(container, 'Like a Rolling Stone').querySelector<HTMLButtonElement>('button[aria-label="More"]')!
+    act(() => more.click())
+    act(() => [...menu()!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === 'play next')!.click())
+    await settle()
+    expect(queueTracks).toHaveBeenLastCalledWith([{ id: 200, title: 'Like a Rolling Stone' }], 'next')
+    expect(document.activeElement).toBe(more)
+    act(() => more.click())
+    act(() => [...menu()!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === 'add to queue')!.click())
+    await settle()
+    expect(queueTracks).toHaveBeenLastCalledWith([{ id: 200, title: 'Like a Rolling Stone' }], 'end')
+    const toasts = [...document.querySelectorAll('[role="status"]')].map((t) => t.textContent)
+    // Newest first: the toast's title, then what it was for.
+    expect(toasts).toEqual(['added to the queueLike a Rolling Stone', 'playing nextLike a Rolling Stone'])
   })
 })

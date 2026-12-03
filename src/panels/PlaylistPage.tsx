@@ -3,6 +3,7 @@ import { AlertDialog } from '../ui/Dialog'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
 import { IconButton } from '../ui/IconButton'
+import { MoreButton, WithMenu } from '../ui/Menu'
 import { Mosaic } from '../ui/Mosaic'
 import { TextField } from '../ui/TextField'
 import { formatDuration, formatHoursMinutes, NO_VALUE, plural } from '../ui/format'
@@ -13,11 +14,14 @@ import { useReconnectEpoch } from '../connect/reconnect'
 import type { usePlayback } from '../playback/usePlayback'
 import { AddToPlaylistButton } from './AddToPlaylistButton'
 import { totalDuration, usePlaylists, usePlaylistTracks, type PlaylistTrack } from './collectionsData'
+import { MusicMenu } from './MusicMenu'
 
 /* One playlist: a hero with its mosaic, name and length; play and shuffle;
  * rename and delete; then its tracks. Clicking a track plays the playlist
  * from there. Hovering one swaps its duration for the controls that add it
- * to a playlist (this one or another, #447), reorder it, or take it out. */
+ * to a playlist (this one or another, #447), open its menu (#588), reorder
+ * it, or take it out. More, a right-click on the row or Shift+F10 on its
+ * play button opens the track's menu (musicActions.tsx). */
 
 type ImportReport = { sourceFilename: string; entries: { matchType: 'path' | 'metadata' | 'missing' }[] }
 
@@ -175,54 +179,60 @@ export function PlaylistPage({ playlistId, onBack, onFocusNode, playback }: Play
       )}
       <ol className="-mx-[8px] mt-[14px] flex flex-col">
         {(tracks ?? []).map((track, i) => (
-          <li
-            key={track.playlist_track_id}
-            className="group grid h-[50px] grid-cols-[20px_36px_minmax(0,1fr)_auto] items-center gap-[10px] rounded-[var(--radius-control)] px-[8px] transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)]"
-          >
-            <span className="mono text-right text-[length:var(--text-mono)] text-[var(--color-ink-3)]">{i + 1}</span>
-            <CoverArt nodeId={track.id} size="thumb" radius="sm" className="size-[36px]" />
-            <button
-              type="button"
-              onClick={() => void playback.playTracks(tracks!, i, { kind: 'playlist', playlistId })}
-              onDoubleClick={() => onFocusNode(track.id)}
-              disabled={playback.queueBusy}
-              className="flex min-w-0 flex-col text-left"
-            >
-              <span
-                title={track.title}
-                className="truncate text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]"
+          <WithMenu key={track.playlist_track_id}>
+            {(menu) => (
+              <li
+                {...menu.rowProps}
+                className="group grid h-[50px] grid-cols-[20px_36px_minmax(0,1fr)_auto] items-center gap-[10px] rounded-[var(--radius-control)] px-[8px] transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)]"
               >
-                {track.title}
-              </span>
-              <span className="truncate text-small text-[var(--color-ink-2)]">{graph.byId.get(track.id)?.subtitle ?? NO_VALUE}</span>
-            </button>
-            <span
-              className={`mono text-[length:var(--text-mono)] text-[var(--color-ink-2)] ${
-                pickingFor === track.playlist_track_id ? 'hidden' : 'group-focus-within:hidden group-hover:hidden'
-              }`}
-            >
-              {formatDuration(track.canonical_duration_ms)}
-            </span>
-            <span
-              className={`items-center ${pickingFor === track.playlist_track_id ? 'flex' : 'hidden group-focus-within:flex group-hover:flex'}`}
-            >
-              <AddToPlaylistButton
-                nodeId={track.id}
-                size={26}
-                open={pickingFor === track.playlist_track_id}
-                onOpenChange={(open) => setPickingFor(open ? track.playlist_track_id : null)}
-              />
-              <IconButton icon="chevron-up" label="Move up" size={26} disabled={i === 0} onClick={() => void move(i, -1)} />
-              <IconButton
-                icon="chevron-down"
-                label="Move down"
-                size={26}
-                disabled={i === tracks!.length - 1}
-                onClick={() => void move(i, 1)}
-              />
-              <IconButton icon="cancel" label="Remove from playlist" size={26} tone="ink-3" onClick={() => void removeTrack(track)} />
-            </span>
-          </li>
+                <span className="mono text-right text-[length:var(--text-mono)] text-[var(--color-ink-3)]">{i + 1}</span>
+                <CoverArt nodeId={track.id} size="thumb" radius="sm" className="size-[36px]" />
+                <button
+                  type="button"
+                  onClick={() => void playback.playTracks(tracks!, i, { kind: 'playlist', playlistId })}
+                  onDoubleClick={() => onFocusNode(track.id)}
+                  disabled={playback.queueBusy}
+                  className="flex min-w-0 flex-col text-left"
+                >
+                  <span
+                    title={track.title}
+                    className="truncate text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]"
+                  >
+                    {track.title}
+                  </span>
+                  <span className="truncate text-small text-[var(--color-ink-2)]">{graph.byId.get(track.id)?.subtitle ?? NO_VALUE}</span>
+                </button>
+                <span
+                  className={`mono text-[length:var(--text-mono)] text-[var(--color-ink-2)] ${
+                    pickingFor === track.playlist_track_id || menu.open ? 'hidden' : 'group-focus-within:hidden group-hover:hidden'
+                  }`}
+                >
+                  {formatDuration(track.canonical_duration_ms)}
+                </span>
+                <span
+                  className={`items-center ${pickingFor === track.playlist_track_id || menu.open ? 'flex' : 'hidden group-focus-within:flex group-hover:flex'}`}
+                >
+                  <AddToPlaylistButton
+                    nodeId={track.id}
+                    size={26}
+                    open={pickingFor === track.playlist_track_id}
+                    onOpenChange={(open) => setPickingFor(open ? track.playlist_track_id : null)}
+                  />
+                  <MoreButton menu={menu} />
+                  <IconButton icon="chevron-up" label="Move up" size={26} disabled={i === 0} onClick={() => void move(i, -1)} />
+                  <IconButton
+                    icon="chevron-down"
+                    label="Move down"
+                    size={26}
+                    disabled={i === tracks!.length - 1}
+                    onClick={() => void move(i, 1)}
+                  />
+                  <IconButton icon="cancel" label="Remove from playlist" size={26} tone="ink-3" onClick={() => void removeTrack(track)} />
+                </span>
+                <MusicMenu menu={menu} target={{ kind: 'track', id: track.id, title: track.title }} queueTracks={playback.queueTracks} />
+              </li>
+            )}
+          </WithMenu>
         ))}
       </ol>
 

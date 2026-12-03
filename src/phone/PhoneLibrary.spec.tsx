@@ -6,6 +6,7 @@ import { GraphDataContext, type GraphData } from '../canvas/graphContext'
 import type { GraphNode } from '../canvas/useGraphData'
 import type { usePlayback } from '../playback/usePlayback'
 import type { AlbumRow, ArtistRow, CreditRow, TrackRow } from '../library/types'
+import { ToastProvider } from '../ui/Toast'
 import { PhoneLibrary } from './PhoneLibrary'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -68,6 +69,7 @@ beforeEach(() => {
       const page = PAGES[route]
       if (page) return Response.json({ items: page, total: page.length })
       if (route === '/scan-jobs') return Response.json([])
+      if (route === '/nodes/100/tracklist') return Response.json([{ id: 200, title: 'Like a Rolling Stone', track_no: 1 }])
       return Response.json({})
     }),
   )
@@ -138,22 +140,30 @@ async function settle() {
 async function render(props: Partial<Parameters<typeof PhoneLibrary>[0]> = {}, data = graph(10)) {
   const container = document.createElement('div')
   document.body.appendChild(container)
-  const playback = { playNode: vi.fn(), status: { currentRecordingNodeId: null, playing: false } }
+  const playback = {
+    playNode: vi.fn(),
+    queueTracks: vi.fn(async (tracks: readonly unknown[], where: 'next' | 'end') => ({ placed: where, count: tracks.length })),
+    status: { currentRecordingNodeId: null, playing: false },
+  }
   const onOpenNode = vi.fn()
   const onShowMap = vi.fn()
   await act(async () => {
     root = createRoot(container)
     root.render(
       createElement(
-        GraphDataContext.Provider,
-        { value: data },
-        createElement(PhoneLibrary, {
-          onOpenNode,
-          playback: playback as unknown as ReturnType<typeof usePlayback>,
-          noLibrary: false,
-          onShowMap,
-          ...props,
-        }),
+        ToastProvider,
+        null,
+        createElement(
+          GraphDataContext.Provider,
+          { value: data },
+          createElement(PhoneLibrary, {
+            onOpenNode,
+            playback: playback as unknown as ReturnType<typeof usePlayback>,
+            noLibrary: false,
+            onShowMap,
+            ...props,
+          }),
+        ),
       ),
     )
   })
@@ -248,4 +258,47 @@ describe('the phone library tab', () => {
       expect(container.querySelector('[aria-label="Show"]')).toBeNull()
     })
   }
+})
+
+// #588: a held album offers what a held track does.
+describe('holding an album in the phone library', () => {
+  const touch = (target: Element, type: string) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    const touches = type === 'touchend' ? [] : [{ identifier: 0, clientX: 10, clientY: 10, target }]
+    Object.defineProperty(event, 'touches', { value: touches })
+    target.dispatchEvent(event)
+    return event
+  }
+
+  afterEach(() => vi.useRealTimers())
+
+  it("opens the album's menu on a hold, without opening the album, and adds it to the queue whole", async () => {
+    const { container, playback, onOpenNode } = await render()
+    const cell = container.querySelector<HTMLButtonElement>('button[aria-label="Album 0, Bob Dylan"]')!
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    touch(cell, 'touchstart')
+    act(() => vi.advanceTimersByTime(400))
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+    expect(menu.getAttribute('aria-label')).toBe('Album')
+    expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual([
+      'play next',
+      'add to queue',
+      'add to playlist',
+    ])
+    // The phone's 44px rows.
+    expect(menu.querySelector('[role="menuitem"]')!.className).toContain('h-[44px]')
+    expect(cell.hasAttribute('data-held')).toBe(true)
+    touch(cell, 'touchend')
+    act(() => cell.click())
+    expect(onOpenNode).not.toHaveBeenCalled()
+    vi.useRealTimers()
+
+    await act(async () => {
+      ;[...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent === 'add to queue')!.click()
+    })
+    await settle()
+    expect(playback.queueTracks).toHaveBeenCalledWith([{ id: 200, title: 'Like a Rolling Stone' }], 'end')
+    expect(cell.hasAttribute('data-held')).toBe(false)
+    expect([...document.querySelectorAll('[role="status"]')].map((t) => t.textContent)).toContain('added to the queueAlbum 0 · 1 track')
+  })
 })
