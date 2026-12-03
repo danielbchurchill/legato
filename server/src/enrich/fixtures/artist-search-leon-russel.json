@@ -1,0 +1,43 @@
+{
+  "count": 2,
+  "artists": [
+    {
+      "id": "d4cc0ed5-0f76-4188-9e14-2a23ca12188a",
+      "name": "Leon Russell",
+      "sort-name": "Russell, Leon",
+      "aliases": [
+        {
+          "name": "Hank Wilson",
+          "sort-name": "Hank Wilson"
+        },
+        {
+          "name": "Leon Russel",
+          "sort-name": "Leon Russel"
+        },
+        {
+          "name": "Claude Russell Bridges",
+          "sort-name": "Bridges, Claude Russell"
+        },
+        {
+          "name": "Russell Bridges",
+          "sort-name": "Bridges, Russell"
+        },
+        {
+          "name": "C. J. Russell",
+          "sort-name": "Russell, C. J."
+        }
+      ]
+    },
+    {
+      "id": "85d8b1d6-7d67-4445-97c8-719d1e625bd0",
+      "name": "Leon Russell and The Shelter People",
+      "sort-name": "Russell, Leon and Shelter People, The",
+      "aliases": [
+        {
+          "name": "Leon Russel & The Shelter People",
+          "sort-name": "Leon Russel & The Shelter People"
+        }
+      ]
+    }
+  ]
+}

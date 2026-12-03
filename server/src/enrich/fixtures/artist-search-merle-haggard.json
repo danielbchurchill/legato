@@ -1,0 +1,51 @@
+{
+  "count": 2,
+  "artists": [
+    {
+      "id": "deb2448c-6fdf-4d31-921e-757630515dbd",
+      "name": "Merle Haggard",
+      "sort-name": "Haggard, Merle",
+      "aliases": [
+        {
+          "name": "Merle Haggard & The Strangers",
+          "sort-name": "Haggard, Merle & Strangers, The"
+        },
+        {
+          "name": "Merle Haggard & Friends",
+          "sort-name": "Merle Haggard & Friends"
+        },
+        {
+          "name": "Merle Ronald Haggard",
+          "sort-name": "Haggard, Merle Ronald"
+        },
+        {
+          "name": "M. Haggard",
+          "sort-name": "Haggard, M."
+        },
+        {
+          "name": "Haggard, Merle",
+          "sort-name": "Haggard, Merle"
+        },
+        {
+          "name": "Merle R. Haggard",
+          "sort-name": "Haggard, Merle R."
+        }
+      ]
+    },
+    {
+      "id": "54771e2f-5bb8-4feb-8a4c-7008708e01c1",
+      "name": "The Strangers",
+      "sort-name": "Strangers, The",
+      "aliases": [
+        {
+          "name": "Merle Haggard and The Strangers",
+          "sort-name": "Haggard, Merle and The Strangers"
+        },
+        {
+          "name": "Merle Haggard and the Strangers",
+          "sort-name": "Merle Haggard and the Strangers"
+        }
+      ]
+    }
+  ]
+}

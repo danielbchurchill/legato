@@ -2,6 +2,7 @@ import type { Database } from "./sqlite.js";
 import { deriveChangedLocalEdges } from "./match/localEdgesQueue.js";
 import { mergeDuplicatePeople } from "./match/people.js";
 import { enqueueEnrichmentIfNeeded, enqueueLookupsInBound } from "./enrich/queue.js";
+import { enqueueArtistCreditLookups } from "./enrich/artistCreditQueue.js";
 import { recomputeEntities } from "./entities/aggregate.js";
 import { recomputeCollaborationEdges } from "./entities/collaboration.js";
 import { recomputeAllLayouts } from "./layout/seed.js";
@@ -56,12 +57,20 @@ export function recompute(db: Database): void {
        FROM files f
        WHERE f.missing_since IS NULL
          AND f.match_source != 'mbid'
-         AND NOT EXISTS (SELECT 1 FROM enrich_jobs ej WHERE ej.node_id = f.recording_node_id)`,
+         AND NOT EXISTS (SELECT 1 FROM enrich_jobs ej WHERE ej.node_id = f.recording_node_id AND ej.job_type = 'recording_lookup')`,
     )
     .all() as { id: number }[];
   // In pieces, like everything recompute writes: a first scan of a large
   // library queues a lookup for every recording (writeInChunks.ts).
   writeInChunks(db, neverAttempted, ({ id }) => enqueueEnrichmentIfNeeded(db, id));
+
+  // Issue #607: the lines a scan or a tag edit brought that are owed an
+  // artist-credit lookup, queued after the recordings' own lookups above,
+  // which they wait on (enrich/artistCreditQueue.ts). A recording lookup,
+  // not any job, is what "never attempted" asks after: one of these queued
+  // before the recording's own lookup, at a start, mustn't stop it ever
+  // being queued.
+  enqueueArtistCreditLookups(db);
 
   // Same order scanner.ts's executeScan already established: entities before
   // collaboration edges (collaboration reads albums.primary_artist_node_id)

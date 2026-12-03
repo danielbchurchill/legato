@@ -49,6 +49,16 @@ export function normalizeArtistName(name: string): string {
     .trim();
 }
 
+// Issue #607: whether normalizeArtistName keeps every letter and digit of a
+// name, so two folds can be compared at all. It keeps only a-z and 0-9, so a
+// name in another script folds to little or nothing: MusicBrainz's Japanese
+// alias for Daryl Hall & John Oates folds to "and". A name that doesn't fold
+// whole is never looked up or matched by its fold.
+export function foldsWhole(name: string): boolean {
+  const unaccented = name.normalize("NFD").replace(/[̀-ͯ]/g, "");
+  return !/[\p{L}\p{N}]/u.test(unaccented.replace(/[A-Za-z0-9]/g, "")) && normalizeArtistName(name).length > 0;
+}
+
 // Whether a search result names the same artist as the local tag. Exact match
 // after normalization, nothing fuzzier: a name search already returns near
 // misses ranked as though they were hits — Deezer answers "Pussy Riot" with

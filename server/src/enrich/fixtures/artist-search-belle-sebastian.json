@@ -1,0 +1,40 @@
+{
+  "count": 1,
+  "artists": [
+    {
+      "id": "e5c7b94f-e264-473c-bb0f-37c85d4d5c70",
+      "name": "Belle and Sebastian",
+      "sort-name": "Belle and Sebastian",
+      "aliases": [
+        {
+          "name": "Belle et Sébastien",
+          "sort-name": "Belle et Sébastien"
+        },
+        {
+          "name": "Belle & Sebatian",
+          "sort-name": "Belle & Sebatian"
+        },
+        {
+          "name": "Belle Adn Sebastian",
+          "sort-name": "Belle Adn Sebastian"
+        },
+        {
+          "name": "Belle & Sebastien",
+          "sort-name": "Belle & Sebastien"
+        },
+        {
+          "name": "Belle and Sebastien",
+          "sort-name": "Belle and Sebastien"
+        },
+        {
+          "name": "Belle & Sebastian",
+          "sort-name": "Belle & Sebastian"
+        },
+        {
+          "name": "ベル・アンド・セバスチャン",
+          "sort-name": "ベル・アンド・セバスチャン"
+        }
+      ]
+    }
+  ]
+}

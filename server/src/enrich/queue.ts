@@ -24,8 +24,11 @@ export function enqueueEnrichmentIfNeeded(db: Database, nodeId: number): void {
     | undefined;
   if (file?.match_source === "mbid") return;
 
+  // A recording lookup, not any job: an artist-credit lookup waiting on
+  // this recording (enrich/artistCredit.ts) mustn't stop its own lookup
+  // being queued (#607).
   const existing = db
-    .prepare("SELECT id FROM enrich_jobs WHERE node_id = ? AND status IN ('queued','running')")
+    .prepare("SELECT id FROM enrich_jobs WHERE node_id = ? AND job_type = 'recording_lookup' AND status IN ('queued','running')")
     .get(nodeId);
   if (existing) return;
 

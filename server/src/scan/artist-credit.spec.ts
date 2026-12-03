@@ -1,5 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { extraCreditedArtists, splitArtistCredit, titleFeaturedArtists, withLibrary, type ArtistEvidence } from "./artist-credit.js";
+import {
+  extraCreditedArtists,
+  joinedParts,
+  musicBrainzQuestions,
+  splitArtistCredit,
+  titleFeatureClauses,
+  titleFeaturedArtists,
+  withLibrary,
+  type ArtistEvidence,
+} from "./artist-credit.js";
 
 describe("splitArtistCredit", () => {
   it("splits a semicolon-joined credit into its artists", () => {
@@ -326,6 +335,272 @@ describe("titleFeaturedArtists", () => {
     ]);
     expect(titleFeaturedArtists("Song feat. Earth, Wind & Fire")).toEqual(["Earth, Wind & Fire"]);
     expect(titleFeaturedArtists("Song (with Simon & Garfunkel)", ["Paul Simon", "Art Garfunkel"])).toEqual(["Simon & Garfunkel"]);
+  });
+});
+
+// Issue #607: what MusicBrainz's artist search said, as
+// match/musicBrainzArtists.ts answers it: true, false, or undefined when
+// not asked. Case aside, as the fold is.
+function musicBrainz(answers: Record<string, boolean>, library: string[] = [], names: string[] = []): ArtistEvidence {
+  const said = new Map(Object.entries(answers).map(([name, found]) => [name.toLowerCase(), found]));
+  const known = new Set(library.map((name) => name.toLowerCase()));
+  return withLibrary(
+    names,
+    (name) => known.has(name.toLowerCase()),
+    (name) => said.get(name.toLowerCase()),
+  );
+}
+
+// Every run of two or more adjacent names on a line, the whole line left
+// out, the way the search is asked about them.
+function runsOf(line: string): string[] {
+  const names = line.split(/\s*(?:,\s*&|,|&)\s*/);
+  const joiners = line.match(/\s*(?:,\s*&|,|&)\s*/g) ?? [];
+  const runs: string[] = [];
+  for (let first = 0; first < names.length; first++) {
+    for (let last = first + 1; last < names.length; last++) {
+      if (first === 0 && last === names.length - 1) continue;
+      runs.push(names.slice(first, last + 1).reduce((text, name, i) => (i === 0 ? name : text + joiners[first + i - 1] + name), ""));
+    }
+  }
+  return runs;
+}
+
+// MusicBrainz's answers for a line it doesn't have whole: every name on it
+// found, every run of names not, then `found` on top.
+function namesOnly(line: string, found: Record<string, boolean> = {}): Record<string, boolean> {
+  const names = line.split(/\s*(?:,\s*&|,|&)\s*/);
+  return {
+    [line]: false,
+    ...Object.fromEntries(runsOf(line).map((run) => [run, false])),
+    ...Object.fromEntries(names.map((name) => [name, true])),
+    ...found,
+  };
+}
+
+describe("splitArtistCredit with MusicBrainz's answers (#607)", () => {
+  it("splits a duet whose whole line is no artist and whose names both are", () => {
+    const answers = musicBrainz({ "Willie Nelson & Merle Haggard": false, "Willie Nelson": true, "Merle Haggard": true });
+    expect(splitArtistCredit("Willie Nelson & Merle Haggard", answers)).toEqual(["Willie Nelson", "Merle Haggard"]);
+  });
+
+  it("splits a line of commas and ampersands the same way", () => {
+    const line = "Willie Nelson, Johnny Cash, Waylon Jennings & Kris Kristofferson";
+    expect(splitArtistCredit(line, musicBrainz(namesOnly(line)))).toEqual([
+      "Willie Nelson",
+      "Johnny Cash",
+      "Waylon Jennings",
+      "Kris Kristofferson",
+    ]);
+  });
+
+  it("takes a name the library knows without asking about it", () => {
+    const answers = musicBrainz({ "Willie Nelson & Merle Haggard": false, "Merle Haggard": true }, ["Willie Nelson"]);
+    expect(splitArtistCredit("Willie Nelson & Merle Haggard", answers)).toEqual(["Willie Nelson", "Merle Haggard"]);
+  });
+
+  it("keeps a line whole that MusicBrainz has as one artist", () => {
+    expect(splitArtistCredit("Belle & Sebastian", musicBrainz({ "Belle & Sebastian": true }))).toEqual(["Belle & Sebastian"]);
+  });
+
+  // MusicBrainz having the whole line outranks the library.
+  it("undoes a split the library made when the whole line is an artist", () => {
+    expect(splitArtistCredit("Belle & Sebastian", musicBrainz({}, ["Belle", "Sebastian"]))).toEqual(["Belle", "Sebastian"]);
+    expect(splitArtistCredit("Belle & Sebastian", musicBrainz({ "Belle & Sebastian": true }, ["Belle", "Sebastian"]))).toEqual([
+      "Belle & Sebastian",
+    ]);
+  });
+
+  it("lets the library's split stand where MusicBrainz doesn't have the whole line", () => {
+    expect(splitArtistCredit("Belle & Sebastian", musicBrainz({ "Belle & Sebastian": false }, ["Belle", "Sebastian"]))).toEqual([
+      "Belle",
+      "Sebastian",
+    ]);
+  });
+
+  it("leaves a line whole while any name is unknown, or not yet asked about", () => {
+    const line = "Willie Nelson & Merle Haggard";
+    expect(splitArtistCredit(line, musicBrainz({ [line]: false, "Willie Nelson": true, "Merle Haggard": false }))).toEqual([line]);
+    expect(splitArtistCredit(line, musicBrainz({ [line]: false, "Willie Nelson": true }))).toEqual([line]);
+    expect(splitArtistCredit(line, musicBrainz({ "Willie Nelson": true, "Merle Haggard": true }))).toEqual([line]);
+  });
+
+  // The file and MusicBrainz's credit for the recording itself decide first.
+  it("lets the ARTISTS tag or the recording's own credit decide before the search", () => {
+    const tagged = musicBrainz({ "Belle & Sebastian": true }, [], ["Belle", "Sebastian"]);
+    expect(splitArtistCredit("Belle & Sebastian", tagged)).toEqual(["Belle", "Sebastian"]);
+    const credited = musicBrainz({ "Earth, Wind & Fire": false, Earth: true, Wind: true, Fire: true }, [], ["Earth, Wind & Fire"]);
+    expect(splitArtistCredit("Earth, Wind & Fire", credited)).toEqual(["Earth, Wind & Fire"]);
+  });
+
+  it("keeps #273's and #590's rules: no possessive alone, and no split on and", () => {
+    const loss = musicBrainz({ "Joe Loss & His Orchestra": false, "Joe Loss": true, "His Orchestra": true });
+    expect(splitArtistCredit("Joe Loss & His Orchestra", loss)).toEqual(["Joe Loss & His Orchestra"]);
+    const peter = musicBrainz({ "Peter Bjorn and John": false, Peter: true, Bjorn: true, John: true });
+    expect(splitArtistCredit("Peter Bjorn and John", peter)).toEqual(["Peter Bjorn and John"]);
+  });
+
+  it("splits a title's feature clause by the same rules", () => {
+    const line = "Kendrick Lamar & Ab-Soul & Earl Sweatshirt";
+    expect(titleFeaturedArtists(`Really Doe (feat. ${line})`, musicBrainz(namesOnly(line)))).toEqual([
+      "Kendrick Lamar",
+      "Ab-Soul",
+      "Earl Sweatshirt",
+    ]);
+  });
+
+  // The hole the review found: a band with a joiner in its own name, joined
+  // to a guest, isn't torn into its words because each word is some
+  // artist's name. MusicBrainz's real answers: every name below is an
+  // artist there, the band is, and the whole line isn't.
+  describe("keeps a band with a joiner in its name whole beside a guest", () => {
+    const cases: [string, string, string][] = [
+      ["Earth, Wind & Fire & The Emotions", "Earth, Wind & Fire", "The Emotions"],
+      ["Tom Petty & The Heartbreakers, Stevie Nicks", "Tom Petty & The Heartbreakers", "Stevie Nicks"],
+      ["Simon & Garfunkel, James Taylor", "Simon & Garfunkel", "James Taylor"],
+      ["Crosby, Stills & Nash & Neil Young", "Crosby, Stills & Nash", "Neil Young"],
+    ];
+    for (const [line, band, guest] of cases) {
+      it(line, () => {
+        expect(splitArtistCredit(line, musicBrainz(namesOnly(line, { [band]: true })))).toEqual([band, guest]);
+      });
+    }
+
+    it("and leaves it whole while the band's run hasn't been asked about", () => {
+      const line = "Earth, Wind & Fire & The Emotions";
+      const { "Earth, Wind & Fire": _band, ...unasked } = namesOnly(line);
+      expect(splitArtistCredit(line, musicBrainz(unasked))).toEqual([line]);
+    });
+  });
+
+  // "Stills & Nash" is a run of this line and an artist too ("Crosby &
+  // Nash" is one as well, but Stills sits between them here, so it's no
+  // run). The longer run decides.
+  it("prefers the longer run when a shorter one inside it is an artist too", () => {
+    const line = "Crosby, Stills & Nash & Neil Young";
+    const answers = namesOnly(line, { "Crosby, Stills & Nash": true, "Stills & Nash": true, "Crosby & Nash": true });
+    expect(splitArtistCredit(line, musicBrainz(answers))).toEqual(["Crosby, Stills & Nash", "Neil Young"]);
+  });
+});
+
+describe("musicBrainzQuestions (#607)", () => {
+  const duet = "Willie Nelson & Merle Haggard";
+
+  it("asks about the whole line first", () => {
+    expect(musicBrainzQuestions(duet, musicBrainz({}))).toEqual([duet]);
+  });
+
+  it("then about each name the library doesn't know and nobody has asked about", () => {
+    expect(musicBrainzQuestions(duet, musicBrainz({ [duet]: false }))).toEqual(["Willie Nelson", "Merle Haggard"]);
+    expect(musicBrainzQuestions(duet, musicBrainz({ [duet]: false, "Willie Nelson": true }))).toEqual(["Merle Haggard"]);
+    expect(musicBrainzQuestions(duet, musicBrainz({ [duet]: false }, ["Willie Nelson"]))).toEqual(["Merle Haggard"]);
+    expect(musicBrainzQuestions(duet, musicBrainz({ [duet]: false, "Willie Nelson": true, "Merle Haggard": true }))).toEqual([]);
+  });
+
+  it("asks nothing more once the whole line is an artist, or a name can't be covered", () => {
+    expect(musicBrainzQuestions("Belle & Sebastian", musicBrainz({ "Belle & Sebastian": true }))).toEqual([]);
+    const line = "Willie Nelson, Johnny Cash & Nobody Atall";
+    // Nobody Atall isn't an artist, but "Johnny Cash & Nobody Atall" might be.
+    expect(musicBrainzQuestions(line, musicBrainz({ [line]: false, "Nobody Atall": false }))).toEqual([
+      "Willie Nelson, Johnny Cash",
+      "Johnny Cash & Nobody Atall",
+    ]);
+    const answered = { [line]: false, "Nobody Atall": false, "Johnny Cash & Nobody Atall": false };
+    expect(musicBrainzQuestions(line, musicBrainz(answered))).toEqual([]);
+  });
+
+  it("asks about runs from the longest down, and nothing inside a run it found", () => {
+    const line = "Earth, Wind & Fire & The Emotions";
+    expect(musicBrainzQuestions(line, musicBrainz({ [line]: false }))).toEqual(["Earth, Wind & Fire", "Wind & Fire & The Emotions"]);
+    const band = { [line]: false, "Earth, Wind & Fire": true, "Wind & Fire & The Emotions": false };
+    expect(musicBrainzQuestions(line, musicBrainz(band))).toEqual(["Fire & The Emotions"]);
+    expect(musicBrainzQuestions(line, musicBrainz({ ...band, "Fire & The Emotions": false }))).toEqual(["The Emotions"]);
+  });
+
+  // Answers are shared between lines, so the names alone don't close it.
+  it("asks about a run though every name on it was found for other lines", () => {
+    const line = "Earth, Wind & Fire & The Emotions";
+    const names = { [line]: false, Earth: true, Wind: true, Fire: true, "The Emotions": true };
+    expect(musicBrainzQuestions(line, musicBrainz(names))).toEqual(["Earth, Wind & Fire", "Wind & Fire & The Emotions"]);
+  });
+
+  it("takes a run the library knows without asking about it", () => {
+    const line = "Earth, Wind & Fire & The Emotions";
+    expect(musicBrainzQuestions(line, musicBrainz({ [line]: false }, ["Earth, Wind & Fire"]))).toEqual(["Wind & Fire & The Emotions"]);
+  });
+
+  // The questions a whole lookup asks, a round at a time, against answers
+  // MusicBrainz would give.
+  function asked(line: string, answers: Record<string, boolean>, library: string[] = []): string[][] {
+    const said: Record<string, boolean> = {};
+    const rounds: string[][] = [];
+    for (;;) {
+      const questions = musicBrainzQuestions(line, musicBrainz(said, library));
+      if (questions.length === 0) return rounds;
+      rounds.push(questions);
+      for (const question of questions) said[question] = answers[question] ?? false;
+    }
+  }
+
+  it("asks a two-name line what it always has: the line, then each unknown name", () => {
+    expect(asked(duet, namesOnly(duet))).toEqual([[duet], ["Willie Nelson", "Merle Haggard"]]);
+    expect(asked(duet, namesOnly(duet), ["Willie Nelson"])).toEqual([[duet], ["Merle Haggard"]]);
+  });
+
+  it("asks a four-name line about its runs only as far as they can still change it", () => {
+    const line = "Earth, Wind & Fire & The Emotions";
+    expect(asked(line, namesOnly(line, { "Earth, Wind & Fire": true }))).toEqual([
+      [line],
+      ["Earth, Wind & Fire", "Wind & Fire & The Emotions"],
+      ["Fire & The Emotions"],
+      ["The Emotions"],
+    ]);
+    const four = "Willie Nelson, Johnny Cash, Waylon Jennings & Kris Kristofferson";
+    expect(asked(four, namesOnly(four)).flat()).toHaveLength(1 + 2 + 3 + 4);
+  });
+
+  it("asks only about the whole line when the library has split it", () => {
+    expect(musicBrainzQuestions("Belle & Sebastian", musicBrainz({}, ["Belle", "Sebastian"]))).toEqual(["Belle & Sebastian"]);
+    expect(musicBrainzQuestions("Belle & Sebastian", musicBrainz({ "Belle & Sebastian": false }, ["Belle", "Sebastian"]))).toEqual([]);
+  });
+
+  it("asks nothing when the file or the recording's credit decides", () => {
+    expect(musicBrainzQuestions(duet, musicBrainz({}, [], ["Willie Nelson", "Merle Haggard"]))).toEqual([]);
+    expect(musicBrainzQuestions("Earth, Wind & Fire", musicBrainz({}, [], ["Earth, Wind & Fire"]))).toEqual([]);
+  });
+
+  it("asks nothing about a line that can't split whatever the answers", () => {
+    expect(musicBrainzQuestions("Joe Loss & His Orchestra", musicBrainz({}))).toEqual([]);
+    expect(musicBrainzQuestions("Peter Bjorn and John", musicBrainz({}))).toEqual([]);
+    // More than six names: this rule doesn't try it, and the library's own
+    // limit of twelve stays.
+    const seven = Array.from({ length: 7 }, (_, i) => `Singer ${i + 1}`).join(", ");
+    expect(musicBrainzQuestions(seven, musicBrainz({}))).toEqual([]);
+    expect(splitArtistCredit(seven, musicBrainz(namesOnly(seven)))).toEqual([seven]);
+    const six = Array.from({ length: 6 }, (_, i) => `Singer ${i + 1}`).join(", ");
+    expect(musicBrainzQuestions(six, musicBrainz({}))).toEqual([six]);
+    expect(asked(six, namesOnly(six)).flat()).toHaveLength(1 + 20);
+  });
+
+  // normalizeArtistName keeps a-z and 0-9 only, so these can't be compared.
+  it("asks nothing about a line in a script the fold can't keep", () => {
+    expect(musicBrainzQuestions("\u30c0\u30ea\u30eb & \u30aa\u30fc\u30c4", musicBrainz({}))).toEqual([]);
+    expect(musicBrainzQuestions("Sigur R\u00f3s & Bj\u00f6rk", musicBrainz({}))).toEqual(["Sigur R\u00f3s & Bj\u00f6rk"]);
+  });
+
+  it("asks nothing without MusicBrainz's answers on the evidence", () => {
+    expect(musicBrainzQuestions(duet, withLibrary([], () => false))).toEqual([]);
+  });
+});
+
+describe("joinedParts and titleFeatureClauses (#607)", () => {
+  it("give the parts a lookup is about", () => {
+    expect(joinedParts("Cage The Elephant, Alison Mosshart feat. Beck")).toEqual(["Cage The Elephant, Alison Mosshart"]);
+    expect(joinedParts("JPEGMAFIA; Danny Brown")).toEqual([]);
+    expect(joinedParts(null)).toEqual([]);
+    expect(titleFeatureClauses("Really Doe (feat. Kendrick Lamar & Ab-Soul & Earl Sweatshirt)")).toEqual([
+      "Kendrick Lamar & Ab-Soul & Earl Sweatshirt",
+    ]);
   });
 });
 

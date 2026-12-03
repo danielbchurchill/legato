@@ -25,6 +25,7 @@ import {
 import { fetchDescriptionFromRelations } from "./wikipedia.js";
 import { applyCredits, recordIsrc, recordReleaseFields } from "./credits.js";
 import { applyMatchedArtistCredit, processArtistCreditLookup } from "./artistCredit.js";
+import { releaseSettledLookups } from "./artistCreditQueue.js";
 import { applyMemberRelations } from "./members.js";
 import {
   enqueueArtistImageLookupIfNeeded,
@@ -759,6 +760,10 @@ async function processJob(db: Database, job: EnrichJob): Promise<void> {
          last_error = ?, updated_at = datetime('now') WHERE id = ?`,
     ).run(attempts, `+${backoffSeconds}`, message, job.id);
   }
+
+  // Issue #607: a recording lookup that finished, or failed once more, may
+  // have settled the recordings whose artist-credit lookups wait on it.
+  if (job.job_type === "recording_lookup") releaseSettledLookups(db);
 }
 
 let running = false;

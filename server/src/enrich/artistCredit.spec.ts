@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
@@ -7,10 +7,15 @@ import type { Database } from "../sqlite.js";
 import { openDb } from "../db.js";
 import { mocked } from "../testing.js";
 import { deriveLocalEdges } from "../match/edges.js";
+import { backfillLocalEdges } from "../match/backfill-edges.js";
 import * as mbClient from "./mbClient.js";
 import { runFfmpeg } from "../test-ffmpeg.js";
 
-mock.module("./mbClient.js", () => ({ fetchRecordingArtistCredit: mock() }));
+// The real parser, kept before the module is mocked, for the captured
+// responses below.
+const { parseArtistNameSearch } = mbClient;
+
+mock.module("./mbClient.js", () => ({ fetchRecordingArtistCredit: mock(), searchArtistByAnyName: mock() }));
 
 const { applyMatchedArtistCredit, enqueueArtistCreditLookups, processArtistCreditLookup, showSplitLines } = await import(
   "./artistCredit.js"
@@ -18,6 +23,7 @@ const { applyMatchedArtistCredit, enqueueArtistCreditLookups, processArtistCredi
 const { runDueJobs } = await import("./worker.js");
 const { recomputeOffThread } = await import("../recompute.js");
 const { subscribe } = await import("../ws.js");
+const { releaseSettledLookups } = await import("./artistCreditQueue.js");
 
 let db: Database;
 let dir: string;
@@ -26,7 +32,31 @@ beforeEach(() => {
   db = openDb(":memory:");
   dir = mkdtempSync(path.join(tmpdir(), "legato-artist-credit-test-"));
   mock.clearAllMocks();
+  // Unless a spec says otherwise, MusicBrainz has every name asked about as
+  // an artist, so a line stays whole.
+  answerSearches({});
 });
+
+// Issue #607: MusicBrainz's artist search, stubbed. A name in `answers` gets
+// that answer: a captured real response (fixtures/artist-search-*.json),
+// true for an artist of exactly that name, false for none, or an Error to
+// throw. Any other name is found.
+type SearchAnswer = string | boolean | Error;
+function answerSearches(answers: Record<string, SearchAnswer>): void {
+  mocked(mbClient.searchArtistByAnyName).mockImplementation(async (name: string) => {
+    const answer = answers[name] ?? true;
+    if (answer instanceof Error) throw answer;
+    if (typeof answer === "string") {
+      const captured = readFileSync(path.join(import.meta.dir, "fixtures", `artist-search-${answer}.json`), "utf8");
+      return parseArtistNameSearch(JSON.parse(captured));
+    }
+    return answer ? [{ mbid: `mb-${name}`, names: [name] }] : [];
+  });
+}
+
+function searched(): string[] {
+  return mocked(mbClient.searchArtistByAnyName).mock.calls.map((call) => call[0] as string);
+}
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -107,12 +137,14 @@ describe("enqueueArtistCreditLookups", () => {
     const titled = scannedBefore(path.join(dir, "e.flac"), { artist: "JPEGMAFIA", title: "Song (feat. Danny Brown & Kenny Beats)" });
     scannedBefore(path.join(dir, "f.flac"), { artist: "JPEGMAFIA", title: "Song (feat. Danny Brown)" });
 
-    expect(enqueueArtistCreditLookups(db)).toBe(3);
-    expect(jobs()).toEqual([
-      { node_id: unread, status: "queued", priority: 1 },
-      { node_id: matched, status: "queued", priority: 1 },
-      { node_id: titled, status: "queued", priority: 1 },
-    ]);
+    // Issue #607: and a line nothing has split is owed MusicBrainz's
+    // answer about it, though its file has been read.
+    expect(enqueueArtistCreditLookups(db)).toBe(4);
+    const fileOf = db.prepare("SELECT recording_node_id AS id FROM files WHERE file_path LIKE ?");
+    const earthWindAndFire = (fileOf.get("%d.flac") as { id: number }).id;
+    expect(jobs()).toEqual(
+      [unread, matched, earthWindAndFire, titled].sort((a, b) => a - b).map((node_id) => ({ node_id, status: "queued", priority: 1 })),
+    );
 
     // Already waiting: not queued twice.
     expect(enqueueArtistCreditLookups(db)).toBe(0);
@@ -179,6 +211,8 @@ describe("artist_credit_lookup", () => {
     await runLookups();
 
     expect(performers(recording)).toEqual(["Simon & Garfunkel"]);
+    // With no credit to decide it, MusicBrainz's search does (#607), once.
+    expect(searched()).toEqual(["Simon & Garfunkel"]);
     expect(enqueueArtistCreditLookups(db)).toBe(0);
   });
 
@@ -295,3 +329,277 @@ describe("applyMatchedArtistCredit", () => {
     expect(events).toEqual([]);
   });
 });
+
+// Issue #607: a line nothing else splits, asked about in MusicBrainz's
+// artist search.
+describe("artist_credit_lookup asking MusicBrainz about a line's names", () => {
+  // A file a scan read since #273, on a track MusicBrainz didn't match: its
+  // own lookup is done.
+  function unmatched(name: string, tags: Record<string, unknown>): number {
+    const recording = scannedBefore(path.join(dir, name), { artists: null, ...tags });
+    db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status) VALUES (?, 'recording_lookup', 'done')").run(recording);
+    return recording;
+  }
+
+  function guests(recording: number): string[] {
+    return (
+      db
+        .prepare(
+          `SELECT n.title FROM edges e JOIN nodes n ON n.id = e.to_node
+            WHERE e.from_node = ? AND e.type = 'featured_artist' ORDER BY e.id`,
+        )
+        .all(recording) as { title: string }[]
+    ).map((r) => r.title);
+  }
+
+  function kept(): { name_key: string; found: number }[] {
+    const rows = db.prepare("SELECT name_key, found FROM musicbrainz_artist_names ORDER BY name_key").all();
+    return rows as { name_key: string; found: number }[];
+  }
+
+  it("splits a duet the whole of which is no artist and both names are", async () => {
+    const duet = unmatched("duet.flac", { artist: "Willie Nelson & Merle Haggard" });
+    answerSearches({ "Willie Nelson & Merle Haggard": "willie-nelson-merle-haggard", "Merle Haggard": "merle-haggard" });
+    expect(enqueueArtistCreditLookups(db)).toBe(1);
+
+    await runLookups();
+
+    expect(searched()).toEqual(["Willie Nelson & Merle Haggard", "Willie Nelson", "Merle Haggard"]);
+    expect(performers(duet)).toEqual(["Willie Nelson", "Merle Haggard"]);
+    expect(kept()).toEqual([
+      { name_key: "merle haggard", found: 1 },
+      { name_key: "willie nelson", found: 1 },
+      { name_key: "willie nelson and merle haggard", found: 0 },
+    ]);
+    expect(jobs().map((j) => j.status)).toEqual(["done"]);
+  });
+
+  it("keeps a band whole that MusicBrainz finds by its name, an alias or its sort name, with one search each", async () => {
+    const belle = unmatched("belle.flac", { artist: "Belle & Sebastian" });
+    const hall = unmatched("hall.flac", { artist: "Hall & Oates" });
+    const ochs = unmatched("ochs.flac", { artist: "Ochs, Phil" });
+    answerSearches({ "Belle & Sebastian": "belle-sebastian", "Hall & Oates": "hall-oates", "Ochs, Phil": "ochs-phil" });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect([performers(belle), performers(hall), performers(ochs)]).toEqual([["Belle & Sebastian"], ["Hall & Oates"], ["Ochs, Phil"]]);
+    expect(searched().sort()).toEqual(["Belle & Sebastian", "Hall & Oates", "Ochs, Phil"]);
+  });
+
+  it("finds a name by an alias spelled as the tag has it", async () => {
+    const duet = unmatched("leon.flac", { artist: "Willie Nelson & Leon Russel" });
+    answerSearches({ "Willie Nelson & Leon Russel": false, "Leon Russel": "leon-russel" });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(performers(duet)).toEqual(["Willie Nelson", "Leon Russel"]);
+  });
+
+  it("leaves a line whole when one name on it is no artist", async () => {
+    const line = unmatched("nobody.flac", { artist: "Willie Nelson & Nobody Atall" });
+    answerSearches({ "Willie Nelson & Nobody Atall": false, "Nobody Atall": false });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(performers(line)).toEqual(["Willie Nelson & Nobody Atall"]);
+    // Remembered: nothing is owed, so nothing is asked again.
+    expect(enqueueArtistCreditLookups(db)).toBe(0);
+  });
+
+  it("undoes a split the library made when MusicBrainz has the whole line", async () => {
+    unmatched("belle-solo.flac", { artist: "Belle" });
+    unmatched("sebastian-solo.flac", { artist: "Sebastian" });
+    const band = unmatched("band.flac", { artist: "Belle & Sebastian" });
+    expect(performers(band)).toEqual(["Belle", "Sebastian"]);
+    answerSearches({ "Belle & Sebastian": "belle-sebastian" });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(searched()).toEqual(["Belle & Sebastian"]);
+    expect(performers(band)).toEqual(["Belle & Sebastian"]);
+  });
+
+  it("lets the library's split stand, with no search for each name, when MusicBrainz hasn't the whole line", async () => {
+    unmatched("cage-solo.flac", { artist: "Cage The Elephant" });
+    unmatched("alison-solo.flac", { artist: "Alison Mosshart" });
+    const line = unmatched("line.flac", { artist: "Cage The Elephant, Alison Mosshart" });
+    answerSearches({ "Cage The Elephant, Alison Mosshart": false });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(searched()).toEqual(["Cage The Elephant, Alison Mosshart"]);
+    expect(performers(line)).toEqual(["Cage The Elephant", "Alison Mosshart"]);
+  });
+
+  it("never splits on a failed search, keeps what it had, and asks only the rest when retried", async () => {
+    const duet = unmatched("duet.flac", { artist: "Willie Nelson & Merle Haggard" });
+    const rateLimited = new Error("MusicBrainz artist search failed: 503 Service Unavailable");
+    answerSearches({ "Willie Nelson & Merle Haggard": false, "Merle Haggard": rateLimited });
+    enqueueArtistCreditLookups(db);
+    const job = db.prepare("SELECT id, node_id FROM enrich_jobs WHERE job_type = 'artist_credit_lookup'").get() as {
+      id: number;
+      node_id: number;
+    };
+
+    await expect(processArtistCreditLookup(db, job)).rejects.toThrow("503");
+    expect(performers(duet)).toEqual(["Willie Nelson & Merle Haggard"]);
+
+    mock.clearAllMocks();
+    answerSearches({ "Willie Nelson & Merle Haggard": false, "Merle Haggard": "merle-haggard" });
+    await processArtistCreditLookup(db, job);
+
+    expect(searched()).toEqual(["Merle Haggard"]);
+    expect(performers(duet)).toEqual(["Willie Nelson", "Merle Haggard"]);
+  });
+
+  it("splits the line again on a rescan, or a re-derive of every file, with no request", async () => {
+    const duet = unmatched("duet.flac", { artist: "Willie Nelson & Merle Haggard" });
+    answerSearches({ "Willie Nelson & Merle Haggard": false });
+    enqueueArtistCreditLookups(db);
+    await runLookups();
+    mock.clearAllMocks();
+
+    backfillLocalEdges(db);
+    const again = unmatched("same-line-elsewhere.flac", { artist: "Willie Nelson & Merle Haggard" });
+
+    expect([performers(duet), performers(again)]).toEqual([
+      ["Willie Nelson", "Merle Haggard"],
+      ["Willie Nelson", "Merle Haggard"],
+    ]);
+    expect(enqueueArtistCreditLookups(db)).toBe(0);
+    expect(searched()).toEqual([]);
+  });
+
+  it("asks about a name two lines share once", async () => {
+    unmatched("haggard.flac", { artist: "Willie Nelson & Merle Haggard" });
+    unmatched("price.flac", { artist: "Willie Nelson & Ray Price" });
+    answerSearches({ "Willie Nelson & Merle Haggard": false, "Willie Nelson & Ray Price": false });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(searched()).toEqual([
+      "Willie Nelson & Merle Haggard",
+      "Willie Nelson",
+      "Merle Haggard",
+      "Willie Nelson & Ray Price",
+      "Ray Price",
+    ]);
+  });
+
+  it("splits a title's feature clause the same way", async () => {
+    const title = "Really Doe (feat. Kendrick Lamar & Ab-Soul & Earl Sweatshirt)";
+    const song = unmatched("really-doe.flac", { artist: "Danny Brown", title });
+    answerSearches({
+      "Kendrick Lamar & Ab-Soul & Earl Sweatshirt": false,
+      "Kendrick Lamar & Ab-Soul": false,
+      "Ab-Soul & Earl Sweatshirt": false,
+    });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(guests(song)).toEqual(["Kendrick Lamar", "Ab-Soul", "Earl Sweatshirt"]);
+  });
+
+  // A band with a joiner in its own name, joined to a guest: the runs of
+  // names are asked about, longest first, and nothing inside the band once
+  // it's found.
+  it("keeps a band whole beside its guest, asking only what can still change the line", async () => {
+    const line = "Earth, Wind & Fire & The Emotions";
+    const song = unmatched("boogie.flac", { artist: line });
+    answerSearches({ [line]: false, "Wind & Fire & The Emotions": false, "Fire & The Emotions": false });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(searched()).toEqual([line, "Earth, Wind & Fire", "Wind & Fire & The Emotions", "Fire & The Emotions", "The Emotions"]);
+    expect(performers(song)).toEqual(["Earth, Wind & Fire", "The Emotions"]);
+  });
+
+  it("puts what a split makes on the map and tells open views", async () => {
+    const duet = unmatched("duet.flac", { artist: "Willie Nelson & Merle Haggard" });
+    answerSearches({ "Willie Nelson & Merle Haggard": false });
+    enqueueArtistCreditLookups(db);
+    const events: string[] = [];
+    const stop = subscribe((message) => events.push((JSON.parse(message) as { event: string }).event));
+    try {
+      await runLookups();
+    } finally {
+      stop();
+    }
+
+    expect(performers(duet)).toEqual(["Willie Nelson", "Merle Haggard"]);
+    const merle = db.prepare("SELECT id FROM nodes WHERE type = 'artist' AND title = 'Merle Haggard'").get() as { id: number };
+    expect(db.prepare("SELECT 1 AS placed FROM positions WHERE node_id = ?").get(merle.id)).toEqual({ placed: 1 });
+    expect(events).toEqual(["library:changed", "enrich:applied"]);
+  });
+
+  // The recording's own match decides first: its credit outranks a search.
+  it("waits for the recording's own lookup, then is brought forward when it settles", async () => {
+    const duet = scannedBefore(path.join(dir, "duet.flac"), { artist: "Willie Nelson & Merle Haggard", artists: null });
+    db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status) VALUES (?, 'recording_lookup', 'queued')").run(duet);
+    answerSearches({ "Willie Nelson & Merle Haggard": false });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+    const deferred = () =>
+      db
+        .prepare("SELECT status, next_attempt_at > datetime('now') AS later FROM enrich_jobs WHERE job_type = 'artist_credit_lookup'")
+        .get();
+    expect(searched()).toEqual([]);
+    expect(deferred()).toEqual({ status: "queued", later: 1 });
+
+    // Still failing, but not yet given up on: still waiting.
+    db.prepare("UPDATE enrich_jobs SET status = 'error', attempts = 2 WHERE job_type = 'recording_lookup'").run();
+    releaseSettledLookups(db);
+    expect(deferred()).toEqual({ status: "queued", later: 1 });
+
+    // No match after all.
+    db.prepare("UPDATE enrich_jobs SET status = 'done' WHERE job_type = 'recording_lookup'").run();
+    releaseSettledLookups(db);
+    expect(deferred()).toEqual({ status: "queued", later: 0 });
+
+    await runDueLookups();
+    expect(performers(duet)).toEqual(["Willie Nelson", "Merle Haggard"]);
+  });
+
+  it("counts a recording whose own lookup keeps failing as settled", async () => {
+    const duet = scannedBefore(path.join(dir, "duet.flac"), { artist: "Willie Nelson & Merle Haggard", artists: null });
+    db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status, attempts) VALUES (?, 'recording_lookup', 'error', 3)").run(duet);
+    answerSearches({ "Willie Nelson & Merle Haggard": false });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(performers(duet)).toEqual(["Willie Nelson", "Merle Haggard"]);
+  });
+
+  it("asks nothing with lookups off", async () => {
+    const duet = unmatched("duet.flac", { artist: "Willie Nelson & Merle Haggard" });
+    db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status, priority) VALUES (?, 'artist_credit_lookup', 'queued', 1)").run(duet);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('enrichmentEnabled', 'false')").run();
+
+    expect(enqueueArtistCreditLookups(db)).toBe(0);
+    await runLookups();
+
+    expect(searched()).toEqual([]);
+    expect(performers(duet)).toEqual(["Willie Nelson & Merle Haggard"]);
+  });
+});
+
+// Due lookups of this type, as the worker would take them, and nothing else.
+async function runDueLookups(): Promise<void> {
+  const due = db
+    .prepare(
+      `SELECT id, node_id FROM enrich_jobs WHERE job_type = 'artist_credit_lookup' AND status = 'queued'
+        AND next_attempt_at <= datetime('now') ORDER BY id`,
+    )
+    .all() as { id: number; node_id: number }[];
+  for (const job of due) await processArtistCreditLookup(db, job);
+}

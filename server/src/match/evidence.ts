@@ -2,6 +2,7 @@ import type { Database } from "../sqlite.js";
 import type { MbArtistCredit } from "../enrich/mbClient.js";
 import { extraCreditedArtists, splitArtistCredit, titleFeaturedArtists, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
 import { artistNameKey, artistsByKeyQuery } from "./artistLookup.js";
+import { musicBrainzArtists } from "./musicBrainzArtists.js";
 
 // Issue #273: the names that let splitArtistCredit (scan/artist-credit.ts)
 // split a credit line joined by "," or "&". The separators can't tell
@@ -46,9 +47,14 @@ type EvidenceTags = { artists?: string[] | null; featuredArtists?: string[] | nu
  *  values and MusicBrainz's artist credit. featuredArtists is included
  *  because a library scanned before scan/artist-credit.ts existed stored
  *  the whole ARTISTS list there. Issue #590: and the library, through
- *  libraryArtists below. */
+ *  libraryArtists below. Issue #607: and what MusicBrainz's artist search
+ *  said about the line and its names (match/musicBrainzArtists.ts). */
 export function performerEvidence(db: Database, recordingNodeId: number, tags: EvidenceTags): ArtistEvidence {
-  return withLibrary(explicitPerformerEvidence(db, recordingNodeId, tags), libraryArtists(db, recordingNodeId));
+  return withLibrary(
+    explicitPerformerEvidence(db, recordingNodeId, tags),
+    libraryArtists(db, recordingNodeId),
+    musicBrainzArtists(db),
+  );
 }
 
 function explicitPerformerEvidence(db: Database, recordingNodeId: number, tags: EvidenceTags): string[] {

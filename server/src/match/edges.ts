@@ -335,7 +335,8 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // Issue #321: an artist this recording no longer credits may have left
   // the membership bound with it, so the next start prunes.
   markBoundMayHaveShrunk(db);
-  retireSplitLines(db, recordingNodeId, dropped, after, withLibrary([...performers, ...credited], performers.inLibrary));
+  const evidence = withLibrary([...performers, ...credited], performers.inLibrary, performers.musicBrainz);
+  retireSplitLines(db, recordingNodeId, dropped, after, evidence);
 }
 
 // Issue #590: the artist nodes named after a whole joined line, with each
