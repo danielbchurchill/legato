@@ -114,8 +114,8 @@ describe("widened field vocabulary (MP4)", () => {
 
     const { common, native } = await parseFile(filePath, { duration: true });
     expect(common.bpm).toBe(120);
-    expect(common.label).toEqual(["Apple Records"]);
-    expect(common.releasetype).toEqual(["album"]);
+    expect(common.labels).toEqual(["Apple Records"]);
+    expect(common.releaseType).toEqual(["album"]);
 
     const nativeIds = native.iTunes?.map((tag) => tag.id) ?? [];
     expect(nativeIds).toContain("----:com.apple.iTunes:LABEL");
@@ -140,17 +140,17 @@ describe("widened field vocabulary (MP4)", () => {
     await applyTagWrite(filePath, { genre: ["Rock", "Psychedelic Rock"] });
 
     const { common } = await parseFile(filePath, { duration: true });
-    expect(common.genre).toEqual(["Rock; Psychedelic Rock"]);
+    expect(common.genres).toEqual(["Rock; Psychedelic Rock"]);
   });
 
   // Same LABEL-style freeform atom as above, one field over: TagLib# has no
   // named property that lands on ORIGINALDATE, so fields.ts writes the atom
   // directly via setItunesStrings rather than risking a mismatched default.
-  it("writes releaseDate to the ORIGINALDATE freeform atom music-metadata reads back as originaldate", async () => {
+  it("writes releaseDate to the ORIGINALDATE freeform atom music-metadata reads back as originalDate", async () => {
     await applyTagWrite(filePath, { releaseDate: "1969-09-26" });
 
     const { common, native } = await parseFile(filePath, { duration: true });
-    expect(common.originaldate).toBe("1969-09-26");
+    expect(common.originalDate).toBe("1969-09-26");
 
     const nativeIds = native.iTunes?.map((tag) => tag.id) ?? [];
     expect(nativeIds).toContain("----:com.apple.iTunes:ORIGINALDATE");

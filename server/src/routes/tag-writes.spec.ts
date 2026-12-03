@@ -180,15 +180,17 @@ describe("editing a track", () => {
       title: "Come Together",
       artist: "The Beatles",
       album: "Abbey Road",
-      albumartist: "The Beatles",
-      originaldate: "1969-09-26",
-      track: { no: 3, of: null },
-      disk: { no: 2, of: null },
-      genre: ["Rock", "Pop"],
+      albumArtist: "The Beatles",
+      originalDate: "1969-09-26",
+      trackNumber: 3,
+      discNumber: 2,
+      genres: ["Rock", "Pop"],
       bpm: 82,
-      label: ["Apple"],
-      releasetype: ["album"],
+      labels: ["Apple"],
+      releaseType: ["album"],
     });
+    expect(common.trackTotal).toBeUndefined();
+    expect(common.discTotal).toBeUndefined();
 
     // The post-write refresh: the row, its tags and its edges, read back.
     expect(db.prepare("SELECT title FROM nodes WHERE id = ?").get(track.recordingId)).toEqual({ title: "Come Together" });
@@ -289,7 +291,7 @@ describe("editing an album", () => {
 
     for (const track of tracks) {
       const { common } = await parseFile(track.path);
-      expect(common).toMatchObject({ album: "Abbey Road", albumartist: "The Beatles", originaldate: "1969-09-26", label: ["Apple"] });
+      expect(common).toMatchObject({ album: "Abbey Road", albumArtist: "The Beatles", originalDate: "1969-09-26", labels: ["Apple"] });
       expect(linked(track.recordingId, "appears_on")).toEqual([{ id: albumId, title: "Abbey Road" }]);
     }
     expect(named("release", "Abbey Rd")).toEqual([]);

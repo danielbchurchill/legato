@@ -62,39 +62,43 @@ export function normalizeTags(common: ICommonTagsResult, format: IFormat): Norma
     title: common.title ?? null,
     artist: common.artist ?? null,
     album: common.album ?? null,
-    albumartist: common.albumartist ?? null,
-    trackNo: common.track?.no ?? null,
-    totalTracks: common.track?.of ?? null,
+    albumartist: common.albumArtist ?? null,
+    trackNo: common.trackNumber ?? null,
+    totalTracks: common.trackTotal ?? null,
     // Issue #465: a file with no disc tag takes its disc from the album's
     // suffix ("… CD2", "(disc 3)"), so a set's tracks sort by disc once its
     // parts are one album (match/albumIdentity.ts).
-    discNo: common.disk?.no ?? (common.album ? stripDiscSuffix(common.album).disc : null),
+    discNo: common.discNumber ?? (common.album ? stripDiscSuffix(common.album).disc : null),
     year: common.year ?? null,
-    mbRecordingId: common.musicbrainz_recordingid ?? null,
-    mbReleaseId: common.musicbrainz_albumid ?? null,
-    mbArtistId: common.musicbrainz_artistid?.[0] ?? null,
-    replaygainTrackGain: common.replaygain_track_gain?.dB ?? null,
-    replaygainAlbumGain: common.replaygain_album_gain?.dB ?? null,
+    mbRecordingId: common.mbRecordingId ?? null,
+    mbReleaseId: common.mbReleaseId ?? null,
+    mbArtistId: common.mbArtistId?.[0] ?? null,
+    replaygainTrackGain: common.replayGainTrackGain?.dB ?? null,
+    replaygainAlbumGain: common.replayGainAlbumGain?.dB ?? null,
     durationMs: format.duration != null ? Math.round(format.duration * 1000) : null,
     format: format.container ?? null,
     bitrate: format.bitrate != null ? Math.round(format.bitrate) : null,
     sampleRate: format.sampleRate ?? null,
     channels: format.numberOfChannels ?? null,
-    // originaldate first, not releasedate: "when was this music made" is
+    // originalDate first, not releaseDate: "when was this music made" is
     // the fact the canvas layout and the metadata panel both actually want
     // (M-7) — a Mobile Fidelity reissue's `date` disagreeing with the
     // original 1969 pressing is exactly the case that matters, and the
     // original should win. Falls through to the bare `year` field for
     // files with no date-string tag at all (still bucket-only, e.g. a
     // TDRC/YEAR-only ID3 tag).
-    releaseDate: common.originaldate ?? common.releasedate ?? common.date ?? (common.year != null ? String(common.year) : null),
+    releaseDate: common.originalDate ?? common.releaseDate ?? common.date ?? (common.year != null ? String(common.year) : null),
     pressingDate: common.date ?? null,
     bpm: common.bpm ?? null,
-    label: common.label?.[0] ?? null,
-    releaseType: common.releasetype?.[0] ?? null,
-    genre: common.genre && common.genre.length > 0 ? common.genre : null,
-    producer: common.producer && common.producer.length > 0 ? common.producer : null,
-    engineer: common.engineer && common.engineer.length > 0 ? common.engineer : null,
+    label: common.labels?.[0] ?? null,
+    releaseType: common.releaseType?.[0] ?? null,
+    genre: common.genres && common.genres.length > 0 ? common.genres : null,
+    producer: common.producers && common.producers.length > 0 ? common.producers : null,
+    engineer: common.engineers && common.engineers.length > 0 ? common.engineers : null,
+    // Since music-metadata 13, `artists` is left out when the file stores
+    // only the one ARTIST credit, rather than echoing it back as a
+    // one-name list. Both mean "no breakdown to subtract", so a missing
+    // list and a one-name list come out the same here and below.
     featuredArtists: emptyToNull(extraCreditedArtists(common.artist, common.artists)),
     artists: common.artists && common.artists.length > 1 ? common.artists : null,
   };
