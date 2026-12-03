@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import chokidar, { type FSWatcher } from "chokidar";
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { Database } from "../sqlite.js";
 import { openDb } from "../db.js";
 import * as ws from "../ws.js";
+import { startRestoring } from "../trash/restoring.js";
 import { unwatchLibraryRoot, watchLibraryRoot } from "./watcher.js";
 
 type LibraryRootRow = { watch_status: string; watch_fallback_reason: string | null };
@@ -335,6 +336,37 @@ describe("recompute after the watcher's changes", () => {
     fake.emit("add", path.join(dir, "cover.jpg"));
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(calls).toHaveLength(1);
+  });
+
+  // Issue #593: a delete into the trash takes its files' rows out, then
+  // moves them, and the watcher sees them go.
+  it("leaves alone the unlinks of files the library no longer has, even every file the root had", async () => {
+    const broadcasts = spyOn(ws, "broadcast");
+    try {
+      const { fake, calls } = watchWithRecompute(30);
+      // An empty root: the last album went to the trash.
+      for (const name of ["01.flac", "02.flac"]) fake.emit("unlink", path.join(dir, "Artist/Album", name));
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(broadcasts.mock.calls.filter(([event]) => event === "scan:error")).toEqual([]);
+      expect(calls).toHaveLength(0);
+    } finally {
+      broadcasts.mockRestore();
+    }
+  });
+
+  it("leaves a file a restore is putting back to the restore, and reads it once that's done", async () => {
+    const { fake } = watchWithRecompute(30);
+    const album = path.join(dir, "Artist/Album");
+    const filePath = path.join(album, "01.flac");
+    mkdirSync(album, { recursive: true });
+    writeFileSync(filePath, "x");
+    const done = startRestoring([album]);
+    fake.emit("add", filePath);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(fileRow(filePath)).toBeUndefined();
+    done();
+    fake.emit("add", filePath);
+    await waitUntil(() => fileRow(filePath) !== undefined);
   });
 
   it("drops a recompute still waiting when the root stops being watched", async () => {

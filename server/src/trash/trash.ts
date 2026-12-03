@@ -10,6 +10,7 @@ import { forget, gatherMemories, NO_MEMORIES, type Memories } from "./forget.js"
 import { checkDeleteMoves, checkRestoreMoves, removeEmptyFolders, renameAll, trashDestinations, type Move } from "./move.js";
 import { isWithin, shownPath, TRASH_DAYS, trashFolder } from "./paths.js";
 import { isRefusal, planDelete, type DeletePlan } from "./plan.js";
+import { startRestoring } from "./restoring.js";
 
 // Issue #593: deleting a track or an album into its library folder's trash,
 // putting it back, and emptying the trash, by hand or after 30 days. The
@@ -241,6 +242,7 @@ export async function restoreFromTrash(db: Database, itemId: number): Promise<Re
   }
 
   restoring.add(itemId);
+  const restored = startRestoring(moves.map((m) => m.from));
   try {
     try {
       renameAll(moves, true);
@@ -250,8 +252,7 @@ export async function restoreFromTrash(db: Database, itemId: number): Promise<Re
     for (const move of moves) removeEmptyFolders(path.dirname(move.to), move.rootPath);
 
     // Back in the library the way copied-in music arrives. The watcher sees
-    // the same files arrive and reads them too; whichever reads a file
-    // second finds it unchanged.
+    // the same files arrive and leaves them to this (restoring.ts).
     for (const move of moves) {
       for (const filePath of await restoredAudio(move, memories)) {
         try {
@@ -262,9 +263,9 @@ export async function restoreFromTrash(db: Database, itemId: number): Promise<Re
       }
     }
 
-    const restored = giveBack(db, itemId, memories);
-    return restored;
+    return giveBack(db, itemId, memories);
   } finally {
+    restored();
     restoring.delete(itemId);
   }
 }
