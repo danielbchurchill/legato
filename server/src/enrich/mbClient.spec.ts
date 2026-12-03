@@ -155,6 +155,41 @@ describe("parseReleaseDetail — M-8's wider field harvest", () => {
     expect(detail.tracks[0].durationMs).toBe(259460);
   });
 
+  // Issue #594: what a release set by hand is reviewed and written by.
+  it("pulls the release's title, credit, date and discs, and each track's title and artist IDs", () => {
+    const detail = parseReleaseDetail({
+      id: "rel",
+      title: "Abbey Road",
+      date: "1969-09-26",
+      "artist-credit": [{ name: "The Beatles", artist: { id: "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d", name: "The Beatles" } }],
+      media: [
+        { position: 1, tracks: [{ position: 1, title: "Come Together", recording: { id: "rec-1", title: "Come Together (2019 Mix)" } }] },
+        {
+          position: 2,
+          tracks: [
+            {
+              position: 1,
+              recording: {
+                id: "rec-2",
+                title: "Something",
+                "artist-credit": [
+                  { name: "Simon", joinphrase: " & ", artist: { id: "a-1", name: "Paul Simon" } },
+                  { name: "Garfunkel", artist: { id: "a-2", name: "Art Garfunkel" } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(detail).toMatchObject({ title: "Abbey Road", artistCredit: "The Beatles", date: "1969-09-26", mediumCount: 2 });
+    expect(detail.artistIds).toEqual(["b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d"]);
+    expect(detail.tracks.map((t) => [t.title, t.mediumPosition, t.artistIds])).toEqual([
+      ["Come Together", 1, []],
+      ["Something", 2, ["a-1", "a-2"]],
+    ]);
+  });
+
   it("handles a release with no media at all", () => {
     const detail = parseReleaseDetail({ id: "empty" });
     expect(detail.tracks).toEqual([]);

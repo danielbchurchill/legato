@@ -38,7 +38,19 @@ export type MbReleaseCandidate = {
 // evidence that splits a tag line joined by "," or "&" (match/evidence.ts).
 export type MbArtistCredit = { name: string; artist: string; joinphrase: string }[];
 
-type RawArtistCredit = { name?: string; joinphrase?: string; artist?: { name?: string } }[];
+type RawArtistCredit = { name?: string; joinphrase?: string; artist?: { id?: string; name?: string } }[];
+
+// Issue #594: the MusicBrainz IDs of the artists a credit names, in credit
+// order, which a match made by hand writes into the files.
+function artistCreditIds(raw: RawArtistCredit | undefined): string[] {
+  return (raw ?? []).flatMap((entry) => (entry.artist?.id ? [entry.artist.id] : []));
+}
+
+// The credit as printed, "Simon & Garfunkel", for the review to show.
+function artistCreditText(raw: RawArtistCredit | undefined): string | null {
+  const text = (raw ?? []).map((entry) => `${entry.name ?? entry.artist?.name ?? ""}${entry.joinphrase ?? ""}`).join("");
+  return text.trim() || null;
+}
 
 export function parseArtistCredit(raw: RawArtistCredit | undefined): MbArtistCredit | null {
   const credit = (raw ?? []).flatMap((entry) => {
@@ -380,6 +392,11 @@ export type MbReleaseTrack = {
   credits: MbCredit[];
   // Optional for the same reason as MbRecordingCandidate's.
   artistCredit?: MbArtistCredit | null;
+  // Issue #594: the track's title on this release, and its artists' IDs,
+  // for pairing an album with a release set by hand and writing the IDs.
+  // Optional, as artistCredit is, for tracks a spec builds by hand.
+  title?: string | null;
+  artistIds?: string[];
 };
 
 export type MbReleaseDetail = {
@@ -397,6 +414,13 @@ export type MbReleaseDetail = {
   labelName: string | null;
   catalogNumber: string | null;
   tracks: MbReleaseTrack[];
+  // Issue #594: what the review of a release set by hand shows, and the
+  // album artists' IDs it writes. Optional for releases a spec builds.
+  title?: string | null;
+  artistCredit?: string | null;
+  artistIds?: string[];
+  date?: string | null;
+  mediumCount?: number;
 };
 
 type RawArtistRel = {
@@ -407,10 +431,12 @@ type RawArtistRel = {
 };
 type RawDetailTrack = {
   position: number;
+  title?: string;
   length?: number | null;
   "artist-credit"?: RawArtistCredit;
   recording?: {
     id: string;
+    title?: string;
     length?: number | null;
     isrcs?: string[];
     relations?: RawArtistRel[];
@@ -422,6 +448,9 @@ type RawLabelInfo = { "catalog-number"?: string | null; label?: { name?: string 
 type RawReleaseGroup = { id?: string; "first-release-date"?: string | null };
 export type RawReleaseDetail = {
   id: string;
+  title?: string;
+  date?: string | null;
+  "artist-credit"?: RawArtistCredit;
   status?: string | null;
   country?: string | null;
   barcode?: string | null;
@@ -470,6 +499,8 @@ export function parseReleaseDetail(data: RawReleaseDetail): MbReleaseDetail {
         // The track's credit is the one printed on this release; the
         // recording's is the fallback when a release leaves it off.
         artistCredit: parseArtistCredit(t["artist-credit"] ?? t.recording?.["artist-credit"]),
+        title: t.title ?? t.recording?.title ?? null,
+        artistIds: artistCreditIds(t["artist-credit"] ?? t.recording?.["artist-credit"]),
       });
     }
   }
@@ -491,6 +522,11 @@ export function parseReleaseDetail(data: RawReleaseDetail): MbReleaseDetail {
     labelName: labelInfo?.label?.name ?? null,
     catalogNumber: labelInfo?.["catalog-number"] ?? null,
     tracks,
+    title: data.title ?? null,
+    artistCredit: artistCreditText(data["artist-credit"]),
+    artistIds: artistCreditIds(data["artist-credit"]),
+    date: data.date || null,
+    mediumCount: data.media?.length ?? 0,
   };
 }
 
