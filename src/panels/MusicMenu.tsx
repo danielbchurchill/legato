@@ -24,15 +24,8 @@ export function MusicMenu(props: MusicMenuProps) {
 }
 
 function OpenMusicMenu({ menu, target, queueTracks, extra = [], size = 'md', placement, align }: MusicMenuProps) {
-  const actions = useMusicActions(target, queueTracks, { sheet: size === 'sheet' })
+  const actions = useMusicActions(target, queueTracks, { sheet: size === 'sheet', extra })
   return (
-    <Menu
-      menu={menu}
-      label={target.kind === 'album' ? 'Album' : 'Track'}
-      items={[...actions, ...extra]}
-      size={size}
-      placement={placement}
-      align={align}
-    />
+    <Menu menu={menu} label={target.kind === 'album' ? 'Album' : 'Track'} items={actions} size={size} placement={placement} align={align} />
   )
 }

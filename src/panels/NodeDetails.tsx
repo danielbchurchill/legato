@@ -10,6 +10,7 @@ import { SectionLabel } from '../ui/SectionLabel'
 import { Skeleton } from '../ui/Skeleton'
 import { StatusDot } from '../ui/StatusDot'
 import { Tabs } from '../ui/Tabs'
+import { useToast } from '../ui/toastContext'
 import { TextField } from '../ui/TextField'
 import { formatClock, formatCount, formatDuration, NO_VALUE, plural } from '../ui/format'
 import { useGraph } from '../canvas/graphContext'
@@ -17,11 +18,11 @@ import type { DetailsTab } from '../shell/panels'
 import type { usePlayback } from '../playback/usePlayback'
 import { AddToPlaylistButton, RowAddToPlaylist } from './AddToPlaylistButton'
 import { ChangeCover } from './CoverPicker'
-import { DetailRows } from './DetailRows'
+import { DetailRows, type DetailRow } from './DetailRows'
 import { holdAttributes, type HoldRef } from '../phone/trackHold'
 import { formatBitrate, formatFormat } from './format'
 import { MusicMenu } from './MusicMenu'
-import type { QueueTracks } from './musicActions'
+import { copyMbidAndSay, type QueueTracks } from './musicActions'
 import { NodeByline } from './NodeByline'
 import { useFavourite } from './useFavourite'
 import { API, type NodeDetail } from './useNodeDetail'
@@ -834,7 +835,12 @@ function metadataValue(entry: MetadataValue | null): ReactNode {
   if (entry.source === 'tags') return entry.value
   return (
     <span className="flex min-w-0 items-baseline gap-[6px]" title="From MusicBrainz. Not in this file's tags.">
-      <span className="truncate">{entry.value}</span>
+      {/* Beside the MusicBrainz row's copy button an ID truncates: the whole
+       * of it on hover (DESIGN.md, nothing truncated without a way to read
+       * it). */}
+      <span className="truncate" title={entry.value}>
+        {entry.value}
+      </span>
       <span className="shrink-0 text-small text-[var(--color-ink-3)]">MusicBrainz</span>
     </span>
   )
@@ -885,6 +891,23 @@ function SkippedFiles({ files }: { files: SkippedFile[] }) {
 
 const KIND: Record<string, string> = { artist: 'artist', release: 'album' }
 
+/* Copies the MusicBrainz row's ID (#589): a track's recording, an album's
+ * release, an artist's own, whichever the row shows. In the phone's sheet
+ * it takes taps across 44px, inside the row's 36px. */
+function CopyMbidButton({ mbid, sheet }: { mbid: string; sheet: boolean }) {
+  const toast = useToast()
+  return (
+    <IconButton
+      icon="copy"
+      label="Copy MusicBrainz ID"
+      size={sheet ? 32 : 26}
+      tooltip={!sheet}
+      className={sheet ? 'touch-target' : ''}
+      onClick={() => void copyMbidAndSay(mbid, toast)}
+    />
+  )
+}
+
 export function MetadataTab({
   node,
   summary,
@@ -914,10 +937,14 @@ export function MetadataTab({
     if (key === 'releaseDate' || key === 'releaseType' || key === 'label') return metadataValue(metadata?.[key] ?? null)
     return values[key] || NO_VALUE
   }
-  const fixed: { label: string; value: ReactNode }[] = [
+  const fixed: DetailRow[] = [
     ...(node.type === 'release' && summary?.kind === 'release' ? [{ label: 'tracks', value: summary.tracks }] : []),
     ...(node.type === 'recording' ? [{ label: 'length', value: formatDuration(node.recording?.canonical_duration_ms) }] : []),
-    { label: 'mbid', value: metadataValue(metadata?.mbid ?? null) },
+    {
+      label: 'mbid',
+      value: metadataValue(metadata?.mbid ?? null),
+      action: metadata?.mbid ? <CopyMbidButton mbid={metadata.mbid.value} sheet={sheet} /> : undefined,
+    },
   ]
 
   if (edit.phase === 'review' && edit.review) {
