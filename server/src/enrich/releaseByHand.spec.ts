@@ -490,6 +490,19 @@ describe("applying a release set by hand", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM nodes WHERE type = 'release' AND title = 'Abbey Road'").get()).toEqual({ n: 1 });
   });
 
+  it("with lookups off, asks MusicBrainz for the release alone and queues no cover lookup", async () => {
+    await addAlbum();
+    db.prepare("INSERT INTO settings (key, value) VALUES ('enrichmentEnabled', 'false')").run();
+
+    const { applied } = await reviewAndApply(release(RELEASE, [THREE]));
+
+    expect(applied).toMatchObject({ placed: 3, written: 3 });
+    expect(mbClient.fetchReleaseDetail).toHaveBeenCalledTimes(1);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM enrich_jobs WHERE job_type != 'recording_lookup' AND status = 'queued'").get()).toEqual({
+      n: 0,
+    });
+  });
+
   it("refuses a review that has expired or belongs to another album", async () => {
     await addAlbum();
     expect((await apply("not-a-token")).statusCode).toBe(410);
