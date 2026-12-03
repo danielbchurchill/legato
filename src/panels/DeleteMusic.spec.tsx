@@ -205,6 +205,8 @@ describe('the confirmation', () => {
     act(() => requestDelete(ALBUM))
     await settle()
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('read-only drive or mount')
+    expect(document.querySelector('[role="alertdialog"] h2')?.textContent).toBe("Can't delete Night Ferry")
+    expect(document.body.textContent).not.toContain('move to the trash')
     expect([...document.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['close'])
   })
 

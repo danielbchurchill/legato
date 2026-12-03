@@ -35,8 +35,8 @@ function TrashSection() {
         </ul>
       )}
       <p className="text-small [text-wrap:pretty] text-[var(--color-ink-3)]">
-        Deleted tracks and albums wait in a .legato-trash folder at the top of their library folder. Legato removes each
-        for good 30 days after it was deleted.
+        Deleted tracks and albums wait in a <span className="mono whitespace-nowrap">.legato-trash</span> folder at the top
+        of their library folder. Legato removes each for good 30 days after it was deleted.
       </p>
       {list && list.items.length > 0 && (
         <Button variant="secondary" size="sm" className="self-start" onClick={askToEmpty}>
@@ -59,9 +59,8 @@ function TrashRow({ item, restoring, onRestore }: { item: TrashItem; restoring: 
         <p className="text-small text-[var(--color-ink-2)]">
           {by} · {deletedWhen(item)}
         </p>
-        <p className="mono text-[var(--color-ink-3)]">
-          {filesAndSpace(item.fileCount, item.bytes)} · {expiresWhen(item)}
-        </p>
+        <p className="mono text-[var(--color-ink-2)]">{filesAndSpace(item.fileCount, item.bytes)}</p>
+        <p className="text-small text-[var(--color-ink-3)]">{expiresWhen(item)}</p>
       </div>
       <Button variant="secondary" size="sm" onClick={onRestore} disabled={restoring} aria-label={`Restore ${item.title}`}>
         {restoring ? 'restoring…' : 'restore'}

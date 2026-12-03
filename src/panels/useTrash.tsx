@@ -88,6 +88,7 @@ export function useTrashActions(list: TrashList | null) {
       confirmLabel={emptying ? 'emptying…' : 'empty trash'}
       destructive
       busy={emptying}
+      className="w-[min(420px,calc(100vw-32px))]"
     />
   )
 

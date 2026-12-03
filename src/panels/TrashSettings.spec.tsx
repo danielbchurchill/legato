@@ -143,7 +143,8 @@ describe('Settings → library on the desktop', () => {
     expect(rows[0]).toContain('track by The Crossing · deleted today')
     expect(rows[0]).toContain('1 file · 28.0 MB')
     expect(rows[1]).toContain('Night Ferry')
-    expect(rows[1]).toContain('14 files · 512 MB · goes for good in 27 days')
+    expect(rows[1]).toContain('14 files · 512 MB')
+    expect(rows[1]).toContain('goes for good in 27 days')
     expect(section.textContent).toContain('.legato-trash folder at the top of their library folder')
     expect(section.textContent).toContain('30 days')
   })
@@ -202,7 +203,7 @@ describe("the phone's Settings", () => {
   it('lists the same with restore on each, and empties after asking', async () => {
     const container = await mount(OWNER, createElement(TrashPage), true)
     expect(container.textContent).toContain('in the trash · 15 files · 540 MB')
-    expect(container.textContent).toContain('The Crossing · deleted 3 days ago · 14 files · 512 MB · goes for good in 27 days')
+    expect(container.textContent).toContain('The Crossing · deleted 3 days ago14 files · 512 MBgoes for good in 27 days')
     await act(async () => button('Restore Tide').click())
     await settle()
     expect(requests).toContainEqual({ method: 'POST', path: '/trash/12/restore' })

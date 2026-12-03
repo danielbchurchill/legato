@@ -100,7 +100,7 @@ function DeleteConfirmation({ target, onDeleted }: { target: DeleteTarget | null
 
   const preview = current?.preview ?? null
   const refusal = current?.refusal ?? null
-  const title = target ? `Delete ${target.title}?` : ''
+  const title = target ? (refusal ? `Can't delete ${target.title}` : `Delete ${target.title}?`) : ''
 
   return (
     <Dialog
@@ -113,7 +113,7 @@ function DeleteConfirmation({ target, onDeleted }: { target: DeleteTarget | null
       description={
         current == null ? (
           <p>Working out what goes…</p>
-        ) : preview ? (
+        ) : preview && !refusal ? (
           <p className="[text-wrap:pretty]">{deleteSentence(preview)}</p>
         ) : null
       }
