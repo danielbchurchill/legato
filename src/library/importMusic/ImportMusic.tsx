@@ -9,6 +9,7 @@ import { Progress } from '../../ui/Progress'
 import { ScrollArea } from '../../ui/ScrollArea'
 import { Select } from '../../ui/Select'
 import { Spinner } from '../../ui/Spinner'
+import { StatusDot } from '../../ui/StatusDot'
 import { TextField } from '../../ui/TextField'
 import { API_BASE } from '../../config/serverHost'
 import { useWsEvent } from '../../hooks/useWs'
@@ -21,6 +22,7 @@ import {
   foldersOnly,
   formatBytes,
   ImportError,
+  keepingOldNames,
   openSession,
   overrideKey,
   planImport,
@@ -75,6 +77,9 @@ export function ImportMusic() {
   const [planning, setPlanning] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  // Renamed albums, by override key, whose tracks that can't take the new
+  // names the person chose to copy anyway (#602).
+  const [copyAnyway, setCopyAnyway] = useState<Set<string>>(new Set())
   const busy = step.kind === 'reading' || step.kind === 'copying'
   const busyRef = useRef(busy)
   busyRef.current = busy
@@ -115,6 +120,7 @@ export function ImportMusic() {
       setError(null)
       setPlan(null)
       setOverrides(new Map())
+      setCopyAnyway(new Set())
       setStep({ kind: 'reading', done: 0, total: 0 })
       try {
         const chosen = await readFolders(paths)
@@ -135,6 +141,7 @@ export function ImportMusic() {
     setFolders([])
     setPlan(null)
     setOverrides(new Map())
+    setCopyAnyway(new Set())
     setError(null)
     setEditing(null)
   }
@@ -205,6 +212,31 @@ export function ImportMusic() {
     if (rootId != null) void replan(rootId, folders, next)
   }
 
+  // A new rename is a new question: copy anyway answered the last one.
+  const rename = (album: PlannedAlbum, artist: string, title: string) => {
+    forgetCopyAnyway(album)
+    setOverride(album, { artist, album: title })
+  }
+
+  // Dropping a rename plans the album under the names its tags carry, so it
+  // arrives in one piece (#602). A skip stays as it was.
+  const keepOldNames = (album: PlannedAlbum) => {
+    const key = overrideKey(album.folder, album.source)
+    const next = new Map(overrides)
+    const { artist: _artist, album: _album, ...rest } = next.get(key) ?? { folder: album.folder, source: album.source }
+    next.set(key, rest)
+    forgetCopyAnyway(album)
+    setOverrides(next)
+    if (rootId != null) void replan(rootId, folders, next)
+  }
+
+  const forgetCopyAnyway = (album: PlannedAlbum) =>
+    setCopyAnyway((current) => {
+      const next = new Set(current)
+      next.delete(overrideKey(album.folder, album.source))
+      return next
+    })
+
   const copy = async () => {
     if (rootId == null) return
     setError(null)
@@ -242,12 +274,15 @@ export function ImportMusic() {
   const filesToSend = included.reduce((sum, a) => sum + a.files.filter((f) => !f.onServer).length, 0)
   const archives = folders.flatMap((f) => f.archives)
   const unsupported = folders.flatMap((f) => f.unsupported)
+  // Renamed albums the copy would split, not yet answered (#602).
+  const unanswered = included.filter((a) => keepingOldNames(a) && !copyAnyway.has(overrideKey(a.folder, a.source)))
   const canCopy =
     step.kind === 'review' &&
     plan != null &&
     !planning &&
     plan.root.writable &&
     plan.collisions.length === 0 &&
+    unanswered.length === 0 &&
     filesToSend > 0 &&
     error == null
 
@@ -353,6 +388,16 @@ export function ImportMusic() {
                 {count(c.albums.length, 'album')} would go into <span className={MONO}>{c.destination}</span>. Rename or skip all but one.
               </p>
             ))}
+            {unanswered.length > 0 && (
+              <p className="flex items-start gap-[8px] text-[var(--color-ink)]">
+                <StatusDot status="warn" className="mt-[6px]" />
+                <span>
+                  {unanswered.length === 1
+                    ? "A renamed album holds tracks that can't take its new names. Choose below: copy it anyway, or keep the old names."
+                    : `${unanswered.length} renamed albums hold tracks that can't take their new names. Choose for each below: copy it anyway, or keep the old names.`}
+                </span>
+              </p>
+            )}
             {archives.length > 0 && (
               <p className="text-[var(--color-ink-2)]">
                 {count(archives.length, 'archive')} ({uniqueExtensions(archives)}) weren't opened. Unzip them first (double-click one in
@@ -374,8 +419,11 @@ export function ImportMusic() {
                       album={album}
                       editing={editing === overrideKey(album.folder, album.source)}
                       onEdit={(on) => setEditing(on ? overrideKey(album.folder, album.source) : null)}
-                      onRename={(artist, album_) => setOverride(album, { artist, album: album_ })}
+                      onRename={(artist, title) => rename(album, artist, title)}
                       onSkip={(skip) => setOverride(album, { skip })}
+                      copyingAnyway={copyAnyway.has(overrideKey(album.folder, album.source))}
+                      onCopyAnyway={() => setCopyAnyway((current) => new Set(current).add(overrideKey(album.folder, album.source)))}
+                      onKeepOldNames={() => keepOldNames(album)}
                     />
                   ))}
                 </ul>
@@ -400,12 +448,18 @@ function AlbumRow({
   onEdit,
   onRename,
   onSkip,
+  copyingAnyway,
+  onCopyAnyway,
+  onKeepOldNames,
 }: {
   album: PlannedAlbum
   editing: boolean
   onEdit: (on: boolean) => void
   onRename: (artist: string, album: string) => void
   onSkip: (skip: boolean) => void
+  copyingAnyway: boolean
+  onCopyAnyway: () => void
+  onKeepOldNames: () => void
 }) {
   // The row is keyed on its names too (ImportMusic above), so a rename
   // that comes back from the server starts these afresh.
@@ -416,6 +470,7 @@ function AlbumRow({
     if (artist.trim() !== album.artist || title.trim() !== album.album) onRename(artist.trim(), title.trim())
   }
   const allThere = album.files.length > 0 && album.alreadyOnServer === album.files.length
+  const kept = album.skip ? null : keepingOldNames(album)
   return (
     <li className={`flex items-start gap-[var(--spacing-sm)] py-[var(--spacing-sm)] ${album.skip ? 'opacity-60' : ''}`}>
       <Checkbox
@@ -467,8 +522,12 @@ function AlbumRow({
             </p>
           )
         )}
-        {album.retag && (
-          <p className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">renamed: the copies' tags will carry these names</p>
+        {kept ? (
+          <KeepsOldNames kept={kept} copyingAnyway={copyingAnyway} onCopyAnyway={onCopyAnyway} onKeepOldNames={onKeepOldNames} />
+        ) : (
+          album.retag && (
+            <p className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">renamed: the copies' tags will carry these names</p>
+          )
         )}
         {album.notes.map((note) => (
           <p key={note} className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">
@@ -477,6 +536,56 @@ function AlbumRow({
         ))}
       </div>
     </li>
+  )
+}
+
+function joinFormats(formats: string[]): string {
+  return formats.length < 2 ? (formats[0] ?? '') : `${formats.slice(0, -1).join(', ')} and ${formats.at(-1)}`
+}
+
+/* #602: a renamed album whose copies include tracks Legato can't write tags
+ * to. The library files tracks by their tags, so those would arrive under
+ * the old names, apart from the rest, or the whole album would if they're all
+ * it has. Said before anything is copied, with the two ways on: copy it
+ * anyway, or drop the rename so it arrives in one piece. The copy waits for
+ * one of them. */
+function KeepsOldNames({
+  kept,
+  copyingAnyway,
+  onCopyAnyway,
+  onKeepOldNames,
+}: {
+  kept: { tracks: number; of: number; formats: string[] }
+  copyingAnyway: boolean
+  onCopyAnyway: () => void
+  onKeepOldNames: () => void
+}) {
+  const one = kept.tracks === 1
+  const formats = joinFormats(kept.formats)
+  const all = kept.tracks === kept.of
+  const what = one ? `${/^[AEIOU]/.test(formats) ? 'an' : 'a'} ${formats} file` : `${formats} files`
+  const sentence = all
+    ? `${one ? 'Its one track is' : `Its ${kept.tracks} tracks are`} ${what}, and Legato can't write new names into ${one ? 'that' : 'those'} yet, so the library would file ${one ? 'it' : 'them'} under the old names. Only the folders would be renamed.`
+    : `${kept.tracks} of its ${kept.of} tracks ${one ? 'is' : 'are'} ${what}, and Legato can't write new names into ${one ? 'that' : 'those'} yet, so the library would file ${one ? 'it' : 'them'} under the old names, apart from the rest.`
+  return (
+    <div className="flex flex-col gap-[var(--spacing-xs)]">
+      <p className="flex items-start gap-[8px] text-[length:var(--text-sm)] text-[var(--color-ink)]">
+        <StatusDot status="warn" size={6} className="mt-[7px]" />
+        <span>{sentence}</span>
+      </p>
+      <div className="flex items-center gap-[var(--spacing-sm)] pl-[14px]">
+        {copyingAnyway ? (
+          <span className="text-[length:var(--text-sm)] text-[var(--color-ink-3)]">copying it anyway</span>
+        ) : (
+          <Button size="sm" variant="secondary" onClick={onCopyAnyway}>
+            copy anyway
+          </Button>
+        )}
+        <Button size="sm" variant="link" onClick={onKeepOldNames}>
+          keep the old names
+        </Button>
+      </div>
+    </div>
   )
 }
 

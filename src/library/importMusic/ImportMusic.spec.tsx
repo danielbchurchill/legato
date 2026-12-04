@@ -30,7 +30,7 @@ vi.mock('../../hooks/useWs', () => ({
 
 const { ImportMusic } = await import('./ImportMusic')
 const { openImportMusic } = await import('./openImportMusic')
-const { localPath, formatBytes, PROGRESS_EVENT, READING_EVENT } = await import('./importMusicApi')
+const { localPath, formatBytes, keepingOldNames, PROGRESS_EVENT, READING_EVENT } = await import('./importMusicApi')
 
 const FOLDERS = [
   {
@@ -345,6 +345,86 @@ describe('ImportMusic', () => {
     expect(text()).not.toContain('new names')
   })
 
+  // #602: tracks Legato can't write tags to keep their old names, so a
+  // renamed album holding some would arrive as two albums.
+  describe('a renamed album with tracks that can’t take the new names', () => {
+    /** The default plan, with Days's files swapped for these names. */
+    function daysHolds(names: string[]) {
+      const plain = planFor
+      planFor = (body) => {
+        const plan = plain(body) as { albums: ReturnType<typeof album>[] }
+        const days = plan.albums[0]!
+        days.files = names.map((name) => ({ path: `Days/${name}`, target: `${days.destination}/${name}`, size: 10, onServer: false }))
+        days.tracks = names.length
+        return plan
+      }
+    }
+
+    async function renameDays(title: string) {
+      await act(async () => button('rename').click())
+      await act(async () => type('Album', title))
+      await act(async () => button('save').click())
+      await settle()
+    }
+
+    it('says how many before anything is copied, and copies anyway once asked to', async () => {
+      daysHolds(['01.flac', '02.flac', '03.wav', 'cover.jpg'])
+      await openWith(['/Users/someone/Downloads'])
+      expect(text()).not.toContain('new names')
+      await renameDays('All Hail West Texas')
+      expect(text()).toContain(
+        "1 of its 3 tracks is a WAV file, and Legato can't write new names into that yet, so the library would file it under the old names, apart from the rest.",
+      )
+      expect(text()).toContain("A renamed album holds tracks that can't take its new names.")
+      expect(text()).not.toContain("renamed: the copies' tags will carry these names")
+      expect(button('copy 2 albums').disabled).toBe(true)
+
+      await act(async () => button('copy anyway').click())
+      expect(text()).toContain('copying it anyway')
+      expect(text()).not.toContain("A renamed album holds tracks that can't take its new names.")
+      expect(button('copy 2 albums').disabled).toBe(false)
+      await act(async () => button('copy 2 albums').click())
+      await settle()
+      const session = calls.find((c) => c.url.endsWith('/import/sessions'))!
+      expect(session.body!.overrides).toEqual([{ folder: 0, source: 'Days', artist: 'The Mountain Goats', album: 'All Hail West Texas' }])
+      expect(text()).toContain('Copied 2 files.')
+    })
+
+    it('keeps an album of only such tracks in one piece when the rename is dropped', async () => {
+      daysHolds(['01.ogg', '02.ogg'])
+      await openWith(['/Users/someone/Downloads'])
+      await renameDays('All Hail West Texas')
+      expect(text()).toContain(
+        "Its 2 tracks are Ogg files, and Legato can't write new names into those yet, so the library would file them under the old names. Only the folders would be renamed.",
+      )
+      expect(button('copy 2 albums').disabled).toBe(true)
+
+      await act(async () => button('keep the old names').click())
+      await settle()
+      const last = calls.filter((c) => c.url.endsWith('/import/plan')).at(-1)!
+      expect(last.body!.overrides).toEqual([{ folder: 0, source: 'Days' }])
+      expect(text()).toContain('The Mountain Goats – Days')
+      expect(text()).not.toContain('new names')
+      expect(button('copy 2 albums').disabled).toBe(false)
+    })
+
+    it('asks again after a second rename, and not for an album that was unticked', async () => {
+      daysHolds(['01.flac', '02.wav'])
+      await openWith(['/Users/someone/Downloads'])
+      await renameDays('All Hail West Texas')
+      await act(async () => button('copy anyway').click())
+      await renameDays('Tallahassee')
+      expect(text()).toContain('1 of its 2 tracks is a WAV file')
+      expect(button('copy 2 albums').disabled).toBe(true)
+
+      const box = document.querySelector('[aria-label="Add The Mountain Goats – Tallahassee"]') as HTMLElement
+      await act(async () => box.click())
+      await settle()
+      expect(text()).not.toContain('new names')
+      expect(button('copy 1 album').disabled).toBe(false)
+    })
+  })
+
   it("won't copy while two albums would share a folder", async () => {
     planFor = () => ({
       root: { id: 3, path: '/mnt/music/Library', writable: true },
@@ -387,6 +467,22 @@ describe('the helpers', () => {
     expect(localPath('/Users/a/Music', 'Album/01.flac')).toBe('/Users/a/Music/Album/01.flac')
     expect(localPath('/Users/a/Music/', 'Album/01.flac')).toBe('/Users/a/Music/Album/01.flac')
     expect(localPath('C:\\Users\\a\\Music', 'Album/Disc 1/01.flac')).toBe('C:\\Users\\a\\Music\\Album\\Disc 1\\01.flac')
+  })
+
+  // #602: from the plan's own file names, only what the copy sends.
+  it('counts the tracks a rename would leave under their old names', () => {
+    const files = (...names: [string, boolean][]) =>
+      names.map(([path, onServer]) => ({ path, target: `A/B/${path}`, size: 1, onServer }))
+    const renamed = (list: ReturnType<typeof files>) => ({ ...album('B', 'A', 'B', 1), retag: { album: 'C' }, files: list })
+    expect(keepingOldNames(renamed(files(['01.FLAC', false], ['02.Wav', false], ['03.ape', false], ['04.ogg', true])))).toEqual({
+      tracks: 2,
+      of: 3,
+      formats: ['APE', 'WAV'],
+    })
+    // Not a track (.opus, .aiff, art) or not renamed: nothing to say.
+    expect(keepingOldNames(renamed(files(['01.flac', false], ['02.opus', false], ['cover.jpg', false])))).toBeNull()
+    expect(keepingOldNames({ ...album('B', 'A', 'B', 1), files: files(['01.wav', false]) })).toBeNull()
+    expect(keepingOldNames({ ...renamed(files(['01.wav', false])), retag: null })).toBeNull()
   })
 
   it('sizes in decimal units', () => {
