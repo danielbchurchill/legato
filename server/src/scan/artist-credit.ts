@@ -418,22 +418,123 @@ export function splitArtistCredit(
 const TITLE_BRACKETED_FEATURE = /[([]\s*(?:featuring|feat\.?|ft\.?|with)\s+([^)\]]*?)\s*[)\]]/gi;
 const TITLE_TRAILING_FEATURE = /\sfeat\.\s+([^([]+?)\s*(?:[([].*)?$/i;
 
+// Issue #619: and a guest is sometimes named by more than their name.
+// "feat. Brendon Urie of Panic! At The Disco" says which band he's from,
+// and "feat. More Lana Del Rey" is a release's own title for a version with
+// more of her on it. Read whole, each became an artist of its own. The name
+// inside the phrase is credited instead, but only when something knows that
+// name and nothing knows the whole phrase, because plenty of bands have
+// "of" in their own names ("Queens of the Stone Age", "Sons of Kemet"), and
+// a name can start with "More". In this order (guestInside):
+//   1. the recording's own evidence naming the name inside, as MusicBrainz's
+//      credit for a matched recording does: it credits the artist "Brendon
+//      Urie" under the name "Brendon Urie of Panic! at the Disco";
+//   2. the evidence, MusicBrainz's search (#607) or the library (#590)
+//      knowing the whole phrase, which keeps it whole;
+//   3. the library knowing the name inside;
+//   4. MusicBrainz's search having the name inside, once it has said the
+//      whole phrase isn't an artist: as with a joined line, never on part
+//      of its answers (guestInsideQuestions asks, whole phrase first).
+// Otherwise the phrase stays whole, as it always did. Only a title's guests
+// are read this way: on an artist line, "X of Y" is the act as the file
+// credits it.
+const LEADING_MORE = /^more\s+(\S.*)$/i;
+const OF = /\s+of\s+/gi;
+
+/** The names a phrase could stand for, longest first: what follows a
+ *  leading "More ", and what comes before each " of " in that. None when
+ *  it has neither shape. "Of Montreal" has no " of " to cut at. */
+function namesInside(text: string): string[] {
+  const rest = LEADING_MORE.exec(text)?.[1];
+  const base = rest ?? text;
+  const beforeOf = [...base.matchAll(OF)].map((match) => base.slice(0, match.index)).filter((name) => name.length > 0);
+  return [...(rest ? [rest] : []), ...beforeOf.reverse()];
+}
+
+/** The name `name` credits by the rules above: the name inside it, the
+ *  phrase whole, or null when nothing decides, which the callers read as
+ *  whole (titleFeaturedArtists) or as not yet named (titleGuestsNamedOnTheirOwn). */
+function guestInside(name: string, evidence: ArtistEvidence): string | null {
+  const text = collapseSpaces(name);
+  const inside = namesInside(text);
+  if (inside.length === 0) return name;
+  const named = inside.find((candidate) => namedWhole(candidate, evidence));
+  if (named) return named;
+  const { inLibrary, musicBrainz } = evidence;
+  const whole = musicBrainz?.(text);
+  if (namedWhole(text, evidence) || whole === true || inLibrary?.(text)) return name;
+  const known = inside.find((candidate) => inLibrary?.(candidate));
+  if (known) return known;
+  if (whole === false) return inside.find((candidate) => musicBrainz?.(candidate) === true) ?? null;
+  return null;
+}
+
+// Each clause's guests, split by the artist line's rules, before #619's.
+function titleGuestNames(title: string | null | undefined, evidence: ArtistEvidence): string[] {
+  return titleFeatureClauses(title).flatMap((clause) => splitArtistCredit(clause, evidence));
+}
+
+function uniqueNames(names: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const name of names) {
+    const key = normalizeName(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(name);
+  }
+  return unique;
+}
+
 /** The guests a track's title names in a feature clause, in title order,
  *  for featured_artist edges (match/edges.ts). The title itself is left as
  *  tagged: this only reads it. Each clause's guests split by the rules the
  *  artist line splits by, with the same evidence (splitArtistCredit), so
  *  "feat. X; Y" is two guests, "feat. X & Y" two when the file or
- *  MusicBrainz says so, and "feat. Peter Bjorn and John" one band. */
+ *  MusicBrainz says so, and "feat. Peter Bjorn and John" one band. Issue
+ *  #619: and "feat. X of Y" or "feat. More X" is X when the evidence says
+ *  so (guestInside). */
 export function titleFeaturedArtists(title: string | null | undefined, evidence: ArtistEvidence = []): string[] {
-  const seen = new Set<string>();
-  const guests: string[] = [];
-  for (const name of titleFeatureClauses(title).flatMap((clause) => splitArtistCredit(clause, evidence))) {
-    const key = normalizeName(name);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    guests.push(name);
-  }
-  return guests;
+  return uniqueNames(titleGuestNames(title, evidence).map((name) => guestInside(name, evidence) ?? name));
+}
+
+/** Issue #619: the guests a title names that the recording's own evidence
+ *  decides, for whether the library knows a name (match/evidence.ts). A
+ *  phrase nothing has decided yet is left out rather than counted whole, so
+ *  two titles naming "X of Y" never keep each other whole by each making
+ *  the library know the phrase. */
+export function titleGuestsNamedOnTheirOwn(title: string | null | undefined, explicit: readonly string[]): string[] {
+  return uniqueNames(
+    titleGuestNames(title, explicit).flatMap((name) => {
+      const guest = guestInside(name, explicit);
+      return guest === null ? [] : [guest];
+    }),
+  );
+}
+
+/** Issue #619: whether a guest the title names reads as "X of Y" or "More
+ *  X", whose name the evidence may yet decide (enrich/artistCreditQueue.ts). */
+export function titleHasGuestPhrase(title: string | null | undefined): boolean {
+  return titleGuestNames(title, []).some((name) => namesInside(collapseSpaces(name)).length > 0);
+}
+
+/** Issue #619: the names to ask MusicBrainz's artist search about next for
+ *  the guests a title names as "X of Y" or "More X": the whole phrase
+ *  first, and only if it isn't an artist, the names inside it. None for a
+ *  phrase something else decides, or once the answers do. */
+export function guestInsideQuestions(title: string | null | undefined, evidence: ArtistEvidence): string[] {
+  const { inLibrary, musicBrainz } = evidence;
+  if (!musicBrainz) return [];
+  return titleGuestNames(title, evidence).flatMap((name) => {
+    const text = collapseSpaces(name);
+    const inside = namesInside(text);
+    if (inside.length === 0 || !foldsWhole(text)) return [];
+    if (inside.some((candidate) => namedWhole(candidate, evidence)) || namedWhole(text, evidence) || inLibrary?.(text)) return [];
+    const whole = musicBrainz(text);
+    if (whole === undefined) return [text];
+    if (whole || inside.some((candidate) => inLibrary?.(candidate))) return [];
+    return inside.filter((candidate) => foldsWhole(candidate) && musicBrainz(candidate) === undefined);
+  });
 }
 
 /** The feature clauses a title holds, each as written: "Danny Brown &
