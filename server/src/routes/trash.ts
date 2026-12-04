@@ -4,7 +4,7 @@ import { bearerToken, SESSION_COOKIE } from "../auth/gate.js";
 import { libraryChanged } from "../libraryRevision.js";
 import { recomputeOffThread } from "../recompute.js";
 import { broadcast } from "../ws.js";
-import { deleteToTrash, emptyTrash, listTrash, previewDelete, restoreFromTrash, type Refusal } from "../trash/trash.js";
+import { deleteToTrash, emptyTrash, forgetTrashItem, listTrash, previewDelete, restoreFromTrash, type Refusal } from "../trash/trash.js";
 
 // Issue #593: deleting tracks and albums, and the trash they wait in.
 //
@@ -12,6 +12,8 @@ import { deleteToTrash, emptyTrash, listTrash, previewDelete, restoreFromTrash, 
 //   POST   /trash                 { nodeId }: delete it into the trash
 //   GET    /trash                 what's in the trash, and its total
 //   POST   /trash/:id/restore     put it back
+//   POST   /trash/:id/forget      take an item emptying refuses out of the
+//                                 list, touching nothing on the disk (#615)
 //   DELETE /trash                 empty the trash now, for good
 //
 // The owner's alone, and only on a real session: a media ticket rides in
@@ -103,6 +105,18 @@ export function trashRoutes(db: Database) {
       announce({}, result.playlists);
       broadcast("scan:done", { jobId: null, libraryRootId: null });
       return { restored: result };
+    });
+
+    app.post<{ Params: { id: string } }>("/trash/:id/forget", async (request, reply) => {
+      const denied = refuseUnlessOwner(request, reply);
+      if (denied) return denied;
+      const id = nodeIdOf(request.params.id);
+      if (id == null) return refused(reply, { status: 400, reason: "bad_request", error: "Name something in the trash." });
+      const result = forgetTrashItem(db, id);
+      if (isRefusal(result)) return refused(reply, result);
+      // Only the list changed: nothing left the library or came back to it.
+      broadcast("trash:changed", {});
+      return result;
     });
 
     app.delete("/trash", async (request, reply) => {

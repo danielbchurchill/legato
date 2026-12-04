@@ -543,7 +543,8 @@ function Tracks({ playback, onOpenNode }: { playback: Playback; onOpenNode: (id:
 
 /* A person as the handoff's search results draw one: a round avatar in the
  * map's credit colour, the name over what they did, and their track count
- * in mono. */
+ * in mono. What they did is every role they hold, in the Words table's
+ * nouns, "producer · mixer" (#603). */
 const PersonRow = memo(function PersonRow({ person, onOpen }: { person: CreditRow; onOpen: (id: number) => void }) {
   return (
     <button type="button" onClick={() => onOpen(person.id)} className="flex h-full w-full items-center gap-[12px] px-[4px] text-left">
@@ -587,7 +588,7 @@ function Credits({ onOpen }: { onOpen: (id: number) => void }) {
         ) : total === 0 ? (
           <LibraryEmpty
             title="No people yet"
-            body="Producers, engineers and players appear here from your tags, and from MusicBrainz when Look up metadata online is on."
+            body="The producers, engineers, mixers and players credited on your records appear here, from your tags and from MusicBrainz when Look up metadata online is on."
           />
         ) : (
           <PagedRows
