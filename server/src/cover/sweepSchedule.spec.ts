@@ -207,7 +207,7 @@ describe("startCacheSweeps", () => {
     let scanning = true;
     const expire = async () => {
       order.push("trash");
-      return { items: 2, fileCount: 7, bytes: 7_000, waiting: 0 };
+      return { items: 2, fileCount: 7, bytes: 7_000, waiting: 0, refused: 0 };
     };
     sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 20, retryMs: 20, busy: () => scanning, expire });
     await new Promise((resolve) => setTimeout(resolve, 60));
@@ -222,7 +222,7 @@ describe("startCacheSweeps", () => {
     let runs = 0;
     const expire = async () => {
       runs += 1;
-      return { items: 0, fileCount: 0, bytes: 0, waiting: 0 };
+      return { items: 0, fileCount: 0, bytes: 0, waiting: 0, refused: 0 };
     };
     sweeps = startCacheSweeps(db, log, { cacheDir: cacheDir(), startDelayMs: 60_000, dailyMs: 30, busy: () => false, expire });
     await until(() => runs >= 2);
