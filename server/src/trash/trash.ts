@@ -32,7 +32,16 @@ export type TrashItem = {
   /** Where it was, relative to its library folder: the album's folder, or
    *  the track's file. */
   from: string[];
+  /** Why emptying the trash won't remove it, or null when it will (#615):
+   *  its row names a place that isn't strictly inside its library folder's
+   *  trash. Such an item stays on the disk and in the list, and the owner
+   *  can only take it out of the list (forgetTrashItem). */
+  refused: ItemRefusal | null;
 };
+
+/** Why emptying leaves an item where it is: a sentence for the list, and
+ *  the place on the disk it's about, shown under it. */
+export type ItemRefusal = { reason: "outside_trash" | "leads_outside" | "unchecked"; error: string; path: string };
 
 export type Deleted = {
   item: TrashItem;
@@ -85,6 +94,7 @@ type ItemRow = {
 const ITEM_COLUMNS = `id, kind, title, artist, deleted_at, datetime(deleted_at, '+${TRASH_DAYS} days') AS expires_at, file_count, bytes`;
 
 function toItem(db: Database, row: ItemRow): TrashItem {
+  const moves = moveRows(db, row.id);
   return {
     id: row.id,
     kind: row.kind,
@@ -94,7 +104,8 @@ function toItem(db: Database, row: ItemRow): TrashItem {
     expiresAt: row.expires_at,
     fileCount: row.file_count,
     bytes: row.bytes,
-    from: moveRows(db, row.id).map((m) => shownPath(m.rootPath, m.from)),
+    from: moves.map((m) => shownPath(m.rootPath, m.from)),
+    refused: refusalOf(moves),
   };
 }
 
@@ -378,21 +389,47 @@ function trashReachable(rootPath: string): "here" | "gone" | "unreachable" {
  *  library folder's trash, resolved, and so does the folder it's in once
  *  every link on the way is followed: a link inside the trash, or a trash
  *  folder that is itself a link, can't lead the remove somewhere else. A
- *  path with nothing at it has nothing to remove. */
-function notRemovable(move: Move): string | null {
+ *  path with nothing at it has nothing to remove, which is also how one on a
+ *  drive that isn't connected looks: that waits for the drive instead. */
+function notRemovable(move: Move): ItemRefusal | null {
   const trash = trashFolder(move.rootPath);
-  if (!isInTrash(move.rootPath, move.to)) return `${move.to} isn't inside ${trash}`;
+  if (!isInTrash(move.rootPath, move.to)) {
+    return {
+      reason: "outside_trash",
+      error: "Legato's record puts it outside the trash, so Legato won't remove anything there or put it back.",
+      path: move.to,
+    };
+  }
   try {
     lstatSync(move.to);
   } catch {
     return null;
   }
   try {
-    if (!lstatSync(trash).isDirectory()) return `${trash} isn't a folder`;
+    if (!lstatSync(trash).isDirectory()) {
+      return {
+        reason: "leads_outside",
+        error: "The trash here is a link or a file, not a folder, so Legato won't remove anything through it.",
+        path: trash,
+      };
+    }
     const realTrash = realpathSync(trash);
-    if (!isWithin(realTrash, realpathSync(path.dirname(move.to)))) return `${move.to} leads outside ${trash}`;
+    if (!isWithin(realTrash, realpathSync(path.dirname(move.to)))) {
+      return { reason: "leads_outside", error: "A link in the trash leads out of it, so Legato won't remove anything through it.", path: move.to };
+    }
   } catch (err) {
-    return `${move.to} couldn't be checked: ${(err as Error).message}`;
+    return { reason: "unchecked", error: `Legato couldn't check where it is (${(err as Error).message}), so it won't remove it.`, path: move.to };
+  }
+  return null;
+}
+
+/** The first of an item's moves that emptying won't remove, if any. Every
+ *  path is checked before any is removed, so an item goes whole or not at
+ *  all. */
+function refusalOf(moves: Move[]): ItemRefusal | null {
+  for (const move of moves) {
+    const refusal = notRemovable(move);
+    if (refusal) return refusal;
   }
   return null;
 }
@@ -400,12 +437,16 @@ function notRemovable(move: Move): string | null {
 // Items already said to be left alone, so a daily sweep doesn't say so again.
 const leftAlone = new Set<number>();
 
-export type Emptied = { items: number; fileCount: number; bytes: number; waiting: number };
+/** What an emptying did: the items it removed, with their files and space;
+ *  how many wait for a drive that isn't connected; and how many it refused
+ *  (notRemovable), which stay on the disk and in the list, marked, until the
+ *  owner takes them out of it (#615). */
+export type Emptied = { items: number; fileCount: number; bytes: number; waiting: number; refused: number };
 
 /** Removes trash items' files for good, and their rows: every item, or
  *  those deleted at least `olderThanDays` ago. An item on a drive that isn't
- *  connected waits for it, and so does one with a path emptying won't touch
- *  (notRemovable): it stays on the disk and in the list. */
+ *  connected waits for it. One with a path emptying won't touch
+ *  (notRemovable) is refused: it stays on the disk and in the list. */
 export async function emptyTrash(db: Database, { olderThanDays }: { olderThanDays?: number } = {}): Promise<Emptied> {
   const rows = (
     olderThanDays == null
@@ -415,22 +456,24 @@ export async function emptyTrash(db: Database, { olderThanDays }: { olderThanDay
           .all(`-${olderThanDays} days`)
   ) as ItemRow[];
 
-  const emptied: Emptied = { items: 0, fileCount: 0, bytes: 0, waiting: 0 };
+  const emptied: Emptied = { items: 0, fileCount: 0, bytes: 0, waiting: 0, refused: 0 };
   const touched = new Set<string>();
   for (const row of rows) {
     const moves = moveRows(db, row.id);
-    if (moves.some((m) => trashReachable(m.rootPath) === "unreachable")) {
-      emptied.waiting += 1;
-      continue;
-    }
-    // Every path is checked before any is removed, so an item is removed
-    // whole or not at all. One that fails stays listed, as waiting.
-    const problems = moves.map(notRemovable).filter((problem): problem is string => problem != null);
-    if (problems.length > 0) {
+    // Refused before waiting: a row that names a place outside the trash is
+    // refused whether or not its drive is there, as the list marks it. One
+    // whose paths are right but whose drive is gone has nothing at them yet,
+    // which notRemovable lets by, and waits.
+    const refusal = refusalOf(moves);
+    if (refusal) {
       if (!leftAlone.has(row.id)) {
         leftAlone.add(row.id);
-        console.warn(`[trash] left trash item ${row.id} on the disk: ${problems.join("; ")}`);
+        console.warn(`[trash] left trash item ${row.id} on the disk: ${refusal.error} (${refusal.path})`);
       }
+      emptied.refused += 1;
+      continue;
+    }
+    if (moves.some((m) => trashReachable(m.rootPath) === "unreachable")) {
       emptied.waiting += 1;
       continue;
     }
@@ -464,6 +507,29 @@ export async function emptyTrash(db: Database, { olderThanDays }: { olderThanDay
     } catch {}
   }
   return emptied;
+}
+
+/** Takes a refused item out of the trash's list, and does nothing else
+ *  (#615): no file is removed or moved, and its folder in the trash, if it
+ *  has one, stays as it is. Only for an item emptying refuses, checked again
+ *  now: anything else can be emptied or put back, and taking it out of the
+ *  list would leave its files in the trash with nothing to remove them.
+ *  What the delete kept aside (plays, favourites, playlist places) goes with
+ *  the row, as it does when the trash is emptied. */
+export function forgetTrashItem(db: Database, itemId: number): { forgotten: number } | Refusal {
+  const item = db.prepare("SELECT id FROM trash_items WHERE id = ?").get(itemId);
+  if (!item) return { status: 404, reason: "not_found", error: "That isn't in the trash." };
+  if (restoring.has(itemId)) return { status: 409, reason: "busy", error: "That's being put back." };
+  if (!refusalOf(moveRows(db, itemId))) {
+    return {
+      status: 409,
+      reason: "not_refused",
+      error: "Legato can remove this one or put it back, so it stays in the trash until then.",
+    };
+  }
+  db.prepare("DELETE FROM trash_items WHERE id = ?").run(itemId);
+  leftAlone.delete(itemId);
+  return { forgotten: itemId };
 }
 
 /** The server's own emptying: anything deleted 30 days ago or more. */

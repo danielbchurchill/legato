@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
@@ -12,7 +12,7 @@ import type { Database } from "../sqlite.js";
 import { runFfmpeg } from "../test-ffmpeg.js";
 import { checkRestoreMoves, renameAll } from "./move.js";
 import { TRASH_DIR } from "./paths.js";
-import { deleteToTrash, emptyTrash, expireTrash, listTrash, previewDelete, restoreFromTrash, type Refusal } from "./trash.js";
+import { deleteToTrash, emptyTrash, expireTrash, forgetTrashItem, listTrash, previewDelete, restoreFromTrash, type Refusal } from "./trash.js";
 
 // Issue #593, on a real temporary library folder: every delete, restore and
 // empty here moves and removes files under a folder this spec made, and
@@ -85,6 +85,23 @@ const recordingTitles = () => (db.prepare("SELECT title FROM nodes WHERE type = 
 const positioned = () => (db.prepare("SELECT n.title FROM positions p JOIN nodes n ON n.id = p.node_id ORDER BY n.title").all() as { title: string }[]).map((r) => r.title);
 const filePaths = () => (db.prepare("SELECT file_path FROM files ORDER BY file_path").all() as { file_path: string }[]).map((r) => r.file_path);
 const searchHits = (text: string) => (db.prepare("SELECT n.title FROM nodes_fts f JOIN nodes n ON n.id = f.rowid WHERE nodes_fts MATCH ?").all(text) as { title: string }[]).map((r) => r.title);
+
+/** Everything under `folder`, links not followed, each with its kind, size
+ *  and modified time: what "nothing on the disk changed" is checked against. */
+function diskState(folder: string): string[] {
+  const out: string[] = [];
+  const walk = (current: string) => {
+    for (const name of readdirSync(current).sort()) {
+      const full = path.join(current, name);
+      const stat = lstatSync(full);
+      const kind = stat.isSymbolicLink() ? "link" : stat.isDirectory() ? "dir" : "file";
+      out.push(`${path.relative(folder, full)} ${kind} ${kind === "file" ? stat.size : ""} ${stat.mtimeMs}`);
+      if (kind === "dir") walk(full);
+    }
+  };
+  walk(folder);
+  return out;
+}
 
 function deleted(nodeIdToDelete: number) {
   const result = deleteToTrash(db, nodeIdToDelete);
@@ -254,8 +271,9 @@ describe("emptying", () => {
     const moved = path.join(dir, "unplugged");
     cpSync(root, moved, { recursive: true });
     rmSync(root, { recursive: true, force: true });
-    expect(await emptyTrash(db)).toMatchObject({ items: 0, waiting: 1 });
+    expect(await emptyTrash(db)).toMatchObject({ items: 0, waiting: 1, refused: 0 });
     expect(listTrash(db).items.map((i) => i.id)).toEqual([item.id]);
+    expect(listTrash(db).items[0]!.refused).toBeNull();
   });
 });
 
@@ -333,7 +351,8 @@ describe("a trash row that names something outside the trash", () => {
     const id = doctored(target());
     for (const empty of [() => emptyTrash(db), () => expireTrash(db)]) {
       db.prepare("UPDATE trash_items SET deleted_at = datetime('now', '-31 days') WHERE id = ?").run(id);
-      expect(await empty()).toMatchObject({ items: 0, waiting: 1 });
+      // #615: refused, not waiting for a drive that isn't connected.
+      expect(await empty()).toMatchObject({ items: 0, waiting: 0, refused: 1 });
     }
     expect(existsSync(path.join(root, "beside.txt"))).toBe(true);
     expect(existsSync(libraryFile())).toBe(true);
@@ -349,17 +368,96 @@ describe("a trash row that names something outside the trash", () => {
     mkdirSync(trash(), { recursive: true });
     symlinkSync(outside, path.join(trash(), "link"));
     const id = doctored(path.join(trash(), "link", "keep.txt"));
-    expect(await emptyTrash(db)).toMatchObject({ items: 0, waiting: 1 });
+    expect(await emptyTrash(db)).toMatchObject({ items: 0, waiting: 0, refused: 1 });
     expect(existsSync(path.join(outside, "keep.txt"))).toBe(true);
     expect(listTrash(db).items.map((i) => i.id)).toEqual([id]);
+    expect(listTrash(db).items[0]!.refused).toEqual({
+      reason: "leads_outside",
+      error: "A link in the trash leads out of it, so Legato won't remove anything through it.",
+      path: path.join(trash(), "link", "keep.txt"),
+    });
   });
 
   it("still lets the rest of the trash empty", async () => {
     const id = doctored(libraryFile());
     deleted(nodeId("release", "First"));
-    expect(await emptyTrash(db)).toMatchObject({ items: 1, waiting: 1 });
+    expect(await emptyTrash(db)).toMatchObject({ items: 1, waiting: 0, refused: 1 });
     expect(existsSync(path.join(trash(), "Alpha"))).toBe(false);
     expect(listTrash(db).items.map((i) => i.id)).toEqual([id]);
+  });
+
+  // #615: the toast had said a drive wasn't connected.
+  it("is counted apart from an item waiting for a drive that isn't connected", async () => {
+    const id = doctored(libraryFile());
+    // Another item, on a library folder whose drive isn't there: its paths
+    // are right, and nothing is at them.
+    const { item } = deleted(nodeId("release", "First"));
+    const unplugged = path.join(dir, "unplugged");
+    db.prepare("UPDATE trash_moves SET root_path = ?, original_path = ?, trash_path = ? WHERE item_id = ?").run(
+      unplugged,
+      path.join(unplugged, "Alpha/First"),
+      path.join(unplugged, TRASH_DIR, "Alpha/First"),
+      item.id,
+    );
+    expect(await emptyTrash(db)).toMatchObject({ items: 0, waiting: 1, refused: 1 });
+    const listed = listTrash(db).items;
+    expect(listed.map((i) => [i.id, i.refused?.reason ?? null])).toEqual([
+      [item.id, null],
+      [id, "outside_trash"],
+    ]);
+  });
+
+  it("is marked in the list, with the reason", () => {
+    const id = doctored(libraryFile());
+    const normal = deleted(nodeId("release", "First")).item;
+    expect(normal.refused).toBeNull();
+    const marked = listTrash(db).items.find((i) => i.id === id)!;
+    expect(marked.refused).toEqual({
+      reason: "outside_trash",
+      error: "Legato's record puts it outside the trash, so Legato won't remove anything there or put it back.",
+      path: libraryFile(),
+    });
+    expect(listTrash(db).items.find((i) => i.id === normal.id)!.refused).toBeNull();
+  });
+
+  it.each([
+    ["a file in the library", () => libraryFile()],
+    ["the library folder", () => root],
+    ["a file beside the trash", () => path.join(root, "beside.txt")],
+  ])("can be taken out of the list, and nothing on the disk is removed or moved: %s", async (_, target) => {
+    writeFileSync(path.join(root, "beside.txt"), "not Legato's");
+    const id = doctored(target());
+    const before = diskState(dir);
+    expect(forgetTrashItem(db, id)).toEqual({ forgotten: id });
+    expect(diskState(dir)).toEqual(before);
+    expect(existsSync(path.join(trash(), "Beta/Second/02 Second Two.flac"))).toBe(true);
+    expect(listTrash(db).items).toEqual([]);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM trash_moves").get()).toEqual({ n: 0 });
+    // And emptying afterwards has nothing to say about it.
+    expect(await emptyTrash(db)).toMatchObject({ items: 0, waiting: 0, refused: 0 });
+    expect(diskState(dir)).toEqual(before);
+  });
+
+  it("can be taken out of the list when a link inside the trash leads outside it, and the link stays", () => {
+    const outside = path.join(dir, "outside");
+    mkdirSync(outside);
+    writeFileSync(path.join(outside, "keep.txt"), "not Legato's");
+    mkdirSync(trash(), { recursive: true });
+    symlinkSync(outside, path.join(trash(), "link"));
+    const id = doctored(path.join(trash(), "link", "keep.txt"));
+    const before = diskState(dir);
+    expect(forgetTrashItem(db, id)).toEqual({ forgotten: id });
+    expect(diskState(dir)).toEqual(before);
+    expect(existsSync(path.join(outside, "keep.txt"))).toBe(true);
+  });
+
+  it("won't take out of the list an item that can be emptied or put back, or one that isn't there", () => {
+    const { item } = deleted(nodeId("recording", "Second Two"));
+    const before = diskState(dir);
+    expect(forgetTrashItem(db, item.id)).toMatchObject({ status: 409, reason: "not_refused" });
+    expect(forgetTrashItem(db, item.id + 100)).toMatchObject({ status: 404, reason: "not_found" });
+    expect(diskState(dir)).toEqual(before);
+    expect(listTrash(db).items.map((i) => i.id)).toEqual([item.id]);
   });
 
   it("is refused on restore, and nothing moves", async () => {
