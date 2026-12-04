@@ -38,18 +38,36 @@ const edge = (id: number, from: number, to: number, type: string): GraphEdge => 
 })
 
 // Dylan Moss and their record Dylan Moss Live, with two tracks.
+// Two people credited on them: one who only mixed, one who produced one
+// track and engineered the other.
 const nodes = [
   node(1, 'artist', 'Dylan Moss'),
   node(2, 'release', 'Dylan Moss Live'),
   node(3, 'recording', "Dylan's Dream"),
   node(4, 'recording', 'Highway Blues'),
+  node(5, 'credit', 'Dylan Faders'),
+  node(6, 'credit', 'Dylan Desk'),
 ]
-const edges = [edge(1, 3, 1, 'performed_by'), edge(2, 4, 1, 'performed_by'), edge(3, 3, 2, 'appears_on'), edge(4, 4, 2, 'appears_on')]
+const edges = [
+  edge(1, 3, 1, 'performed_by'),
+  edge(2, 4, 1, 'performed_by'),
+  edge(3, 3, 2, 'appears_on'),
+  edge(4, 4, 2, 'appears_on'),
+  edge(5, 3, 5, 'mixed_by'),
+  edge(6, 4, 6, 'engineered_by'),
+  edge(7, 3, 6, 'produced_by'),
+]
+const ARTIST_AND_ALBUM = [
+  { id: 1, type: 'artist', title: 'Dylan Moss' },
+  { id: 2, type: 'release', title: 'Dylan Moss Live' },
+]
+let searchHits: { id: number; type: string; title: string }[] = ARTIST_AND_ALBUM
 const graph: GraphData = { nodes, edges, loading: false, refetch: async () => undefined, byId: new Map(nodes.map((n) => [n.id, n])) }
 
 const roots: Root[] = []
 
 beforeEach(() => {
+  searchHits = ARTIST_AND_ALBUM
   vi.stubGlobal(
     'matchMedia',
     vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })),
@@ -59,10 +77,7 @@ beforeEach(() => {
     vi.fn(async (url: string) => {
       const path = new URL(url, 'http://test').pathname
       const body = path.endsWith('/search')
-        ? [
-            { id: 1, type: 'artist', title: 'Dylan Moss' },
-            { id: 2, type: 'release', title: 'Dylan Moss Live' },
-          ]
+        ? searchHits
         : path.endsWith('/2/tracklist')
           ? [
               { id: 3, title: "Dylan's Dream", track_no: 1, canonical_duration_ms: 27_000 },
@@ -147,6 +162,26 @@ describe('playing an artist from the search palette', () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }))
     })
     expect(playback.playTracks).toHaveBeenCalledWith(expect.any(Array), 0, { kind: 'artist', nodeId: 1, name: 'Dylan Moss' })
+  })
+})
+
+// #603: the chip says people, as the Words table does, and each person
+// found says what they did, mixers included.
+describe('people in the search palette', () => {
+  it('names the chip people, and says what each person did', async () => {
+    searchHits = [
+      { id: 5, type: 'credit', title: 'Dylan Faders' },
+      { id: 6, type: 'credit', title: 'Dylan Desk' },
+    ]
+    const { container } = await search('dyl', fakePlayback())
+    const chips = [...container.querySelectorAll('button')].map((b) => b.textContent ?? '')
+    expect(chips).toContain('people2')
+    expect(chips.some((text) => text.startsWith('producers'))).toBe(false)
+
+    act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'people2')!.click())
+    expect(container.textContent).toContain('Dylan Fadersmixer')
+    expect(container.textContent).toContain('Dylan Deskproducer · engineer')
+    expect(container.textContent).not.toContain('producers')
   })
 })
 
