@@ -5,6 +5,7 @@ import { enqueueEnrichmentIfNeeded, enqueueLookupsInBound } from "./enrich/queue
 import { enqueueArtistCreditLookups } from "./enrich/artistCreditQueue.js";
 import { recomputeEntities } from "./entities/aggregate.js";
 import { recomputeCollaborationEdges } from "./entities/collaboration.js";
+import { removeUnusedPeople } from "./entities/unusedPeople.js";
 import { recomputeAllLayouts } from "./layout/seed.js";
 import { recomputeSimilarityFeatures, refreshSimilarityVectors } from "./similarity/similarity.js";
 import { recomputeArticles } from "./articles/recompute.js";
@@ -78,6 +79,9 @@ export function recompute(db: Database): void {
   // tables), collaboration edges before similarity (its artist-cluster
   // feature group reads them), and articles last (reads all of the above).
   recomputeEntities(db);
+  // Issue #617: the artists and credits nothing credits any more, once the
+  // entities no longer name them and before anything after reads them.
+  removeUnusedPeople(db);
   recomputeCollaborationEdges(db);
   recomputeAllLayouts(db);
   recomputeSimilarityFeatures(db);
