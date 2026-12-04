@@ -1,6 +1,13 @@
 import type { Database } from "../sqlite.js";
 import { hasArtistCredit, performerEvidence } from "../match/evidence.js";
-import { joinedParts, musicBrainzQuestions, titleFeatureClauses, titleFeaturedArtists } from "../scan/artist-credit.js";
+import {
+  guestInsideQuestions,
+  joinedParts,
+  musicBrainzQuestions,
+  titleFeatureClauses,
+  titleFeaturedArtists,
+  titleHasGuestPhrase,
+} from "../scan/artist-credit.js";
 import { isEnrichmentEnabled } from "./queue.js";
 
 // Which recordings an 'artist_credit_lookup' job is owed for, and when one
@@ -13,6 +20,8 @@ import { isEnrichmentEnabled } from "./queue.js";
 // MusicBrainz's credit for a matched recording. Issue #607: or one whose
 // line nothing has split yet, and whose names MusicBrainz's artist search
 // hasn't been asked about (scan/artist-credit.ts's musicBrainzQuestions).
+// Issue #619: or one whose title names a guest as "X of Y" or "More X",
+// which the same evidence and answers decide (guestInsideQuestions).
 
 export const ARTIST_CREDIT_JOB = "artist_credit_lookup";
 
@@ -45,17 +54,20 @@ export function parseCreditLines(tagsRaw: string | null): CreditLines | null {
 
 // Issue #591: a title's feature clause ("feat. X & Y") is a line its
 // guests split from by the artist line's rules, so it gathers the same
-// evidence.
+// evidence. Issue #619: so is a guest it names as "X of Y" or "More X".
 export function hasJoinedLine(tags: CreditLines): boolean {
-  return [tags.artist, ...(tags.producer ?? []), ...(tags.engineer ?? []), ...titleFeaturedArtists(tags.title)].some(
-    (line) => line && JOINED_LINE.test(line),
+  return (
+    [tags.artist, ...(tags.producer ?? []), ...(tags.engineer ?? []), ...titleFeaturedArtists(tags.title)].some(
+      (line) => line && JOINED_LINE.test(line),
+    ) || titleHasGuestPhrase(tags.title)
   );
 }
 
 /** Issue #607: the names this recording's lines need MusicBrainz's artist
  *  search to answer next, once each, whole lines before the names on them.
  *  Its artist line and its title's feature clauses, which split by the same
- *  function; producer and engineer lines are #319's. */
+ *  function; producer and engineer lines are #319's. Issue #619: and the
+ *  guests its title names as "X of Y" or "More X", whole phrase first. */
 export function musicBrainzQuestionsFor(db: Database, recordingNodeId: number): string[] {
   const files = db
     .prepare("SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL ORDER BY id")
@@ -65,11 +77,12 @@ export function musicBrainzQuestionsFor(db: Database, recordingNodeId: number): 
     const tags = parseCreditLines(file.tags_raw);
     if (!tags) continue;
     const parts = [...joinedParts(tags.artist), ...titleFeatureClauses(tags.title).flatMap(joinedParts)];
-    if (parts.length === 0) continue;
+    if (parts.length === 0 && !titleHasGuestPhrase(tags.title)) continue;
     const evidence = performerEvidence(db, recordingNodeId, tags);
     for (const part of parts) {
       for (const name of musicBrainzQuestions(part, evidence)) questions.set(name.toLowerCase(), name);
     }
+    for (const name of guestInsideQuestions(tags.title, evidence)) questions.set(name.toLowerCase(), name);
   }
   return [...questions.values()];
 }
@@ -120,15 +133,17 @@ export function releaseSettledLookups(db: Database): void {
 }
 
 // The present files whose artist or title, or a producer or engineer line,
-// holds "," or "&". In SQL, so a recompute doesn't parse every file's tags
-// to find the few that have one. Producer and engineer are arrays, whose
-// JSON text has a comma between any two values: a superset, which
-// hasJoinedLine narrows.
+// holds "," or "&", or whose title holds " of " or "more " (#619). In SQL,
+// so a recompute doesn't parse every file's tags to find the few that have
+// one. Producer and engineer are arrays, whose JSON text has a comma
+// between any two values, and most titles with "of" in them name no guest:
+// a superset, which hasJoinedLine narrows.
 const JOINED_FILES_SQL = `SELECT f.recording_node_id AS nodeId, f.tags_raw AS tagsRaw, n.mbid
     FROM files f JOIN nodes n ON n.id = f.recording_node_id
    WHERE f.missing_since IS NULL AND CASE WHEN json_valid(f.tags_raw) THEN
      instr(coalesce(json_extract(f.tags_raw, '$.artist'), ''), ',') + instr(coalesce(json_extract(f.tags_raw, '$.artist'), ''), '&')
      + instr(coalesce(json_extract(f.tags_raw, '$.title'), ''), ',') + instr(coalesce(json_extract(f.tags_raw, '$.title'), ''), '&')
+     + instr(lower(coalesce(json_extract(f.tags_raw, '$.title'), '')), ' of ') + instr(lower(coalesce(json_extract(f.tags_raw, '$.title'), '')), 'more ')
      + instr(coalesce(json_extract(f.tags_raw, '$.producer'), ''), ',') + instr(coalesce(json_extract(f.tags_raw, '$.producer'), ''), '&')
      + instr(coalesce(json_extract(f.tags_raw, '$.engineer'), ''), ',') + instr(coalesce(json_extract(f.tags_raw, '$.engineer'), ''), '&')
      > 0 ELSE 0 END`;

@@ -1,12 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import {
   extraCreditedArtists,
+  guestInsideQuestions,
   joinedParts,
   musicBrainzQuestions,
   namesAtJoiners,
   splitArtistCredit,
   titleFeatureClauses,
   titleFeaturedArtists,
+  titleGuestsNamedOnTheirOwn,
+  titleHasGuestPhrase,
   withLibrary,
   type ArtistEvidence,
 } from "./artist-credit.js";
@@ -667,5 +670,154 @@ describe("splitArtistCredit with a decision by hand (#595)", () => {
   it("proposes the names at each joiner", () => {
     expect(namesAtJoiners("Earth, Wind  & Fire & The Emotions")).toEqual(["Earth", "Wind", "Fire", "The Emotions"]);
     expect(namesAtJoiners("Peter Bjorn and John")).toEqual([]);
+  });
+});
+
+// Issue #619: a guest the title names by more than their name, "feat. X of
+// Y" or "feat. More X", is X when something knows X and nothing knows the
+// whole phrase. The two phrases are the issue's, from real tags.
+describe("titleFeaturedArtists with a guest named as X of Y or More X (#619)", () => {
+  const me = "ME! (feat. Brendon Urie of Panic! At The Disco)";
+  const urie = "Brendon Urie of Panic! At The Disco";
+  const snow = "Snow On The Beach (feat. More Lana Del Rey)";
+
+  it("credits the artist the recording's MusicBrainz credit names behind the phrase", () => {
+    // MusicBrainz's real credits: each entry's credited name, then its artist.
+    const meCredit = ["Headliner", "Headliner", "Brendon Urie of Panic! at the Disco", "Brendon Urie"];
+    expect(titleFeaturedArtists(me, meCredit)).toEqual(["Brendon Urie"]);
+    expect(titleFeaturedArtists(snow, ["Headliner", "Headliner", "Lana Del Rey", "Lana Del Rey"])).toEqual(["Lana Del Rey"]);
+    // Or the file's ARTISTS tag, the way Picard writes it.
+    expect(titleFeaturedArtists(me, ["Headliner", "Brendon Urie"])).toEqual(["Brendon Urie"]);
+  });
+
+  it("credits a name the library knows when nothing knows the whole phrase", () => {
+    expect(titleFeaturedArtists(me, library("Brendon Urie"))).toEqual(["Brendon Urie"]);
+    expect(titleFeaturedArtists(snow, library("Lana Del Rey"))).toEqual(["Lana Del Rey"]);
+    expect(titleFeaturedArtists("Song (feat. brendon urie OF Panic! At The Disco)", library("Brendon Urie"))).toEqual(["brendon urie"]);
+  });
+
+  it("credits a name MusicBrainz's search found once it has said the whole phrase is no artist", () => {
+    expect(titleFeaturedArtists(me, musicBrainz({ [urie]: false, "Brendon Urie": true }))).toEqual(["Brendon Urie"]);
+    expect(titleFeaturedArtists(snow, musicBrainz({ "More Lana Del Rey": false, "Lana Del Rey": true }))).toEqual(["Lana Del Rey"]);
+    // Not on part of its answers.
+    expect(titleFeaturedArtists(me, musicBrainz({ "Brendon Urie": true }))).toEqual([urie]);
+    expect(titleFeaturedArtists(me, musicBrainz({ [urie]: false }))).toEqual([urie]);
+    expect(titleFeaturedArtists(me, musicBrainz({ [urie]: false, "Brendon Urie": false }))).toEqual([urie]);
+  });
+
+  it("keeps the phrase whole when nothing knows the name inside it", () => {
+    expect(titleFeaturedArtists(me)).toEqual([urie]);
+    expect(titleFeaturedArtists(snow)).toEqual(["More Lana Del Rey"]);
+    expect(titleFeaturedArtists(me, library("Panic! At The Disco"))).toEqual([urie]);
+    expect(titleFeaturedArtists(snow, library("Lana"))).toEqual(["More Lana Del Rey"]);
+  });
+
+  describe("keeps a band whose own name has of in it, or starts with More, whole", () => {
+    it("when nothing knows a name inside it", () => {
+      for (const band of ["Queens of the Stone Age", "Sons of Kemet", "Children of Bodom", "Fields of the Nephilim", "More Fire Crew"]) {
+        expect(titleFeaturedArtists(`Song (feat. ${band})`, musicBrainz({ [band]: true }))).toEqual([band]);
+        expect(titleFeaturedArtists(`Song (feat. ${band})`, library(band))).toEqual([band]);
+        expect(titleFeaturedArtists(`Song (feat. ${band})`)).toEqual([band]);
+      }
+    });
+
+    it("when a name inside it is an artist too, but something knows the whole band", () => {
+      const band = "Daughter of Swords";
+      const title = `Song (feat. ${band})`;
+      expect(titleFeaturedArtists(title, library("Daughter", band))).toEqual([band]);
+      expect(titleFeaturedArtists(title, musicBrainz({ [band]: true }, ["Daughter"]))).toEqual([band]);
+      expect(titleFeaturedArtists(title, musicBrainz({ [band]: true, Daughter: true }))).toEqual([band]);
+      expect(titleFeaturedArtists(title, withLibrary([band], () => true))).toEqual([band]);
+      expect(titleFeaturedArtists("Song (feat. More Fire Crew)", musicBrainz({ "More Fire Crew": true }, ["Fire Crew"]))).toEqual([
+        "More Fire Crew",
+      ]);
+    });
+
+    it("when its name starts with Of, which has no name before it", () => {
+      expect(titleFeaturedArtists("Song (feat. Of Montreal)", library("Montreal", "Of"))).toEqual(["Of Montreal"]);
+    });
+  });
+
+  it("prefers the longest name inside the phrase that something knows", () => {
+    const title = "Song (feat. Alex Fielding of Queens of the Stone Age)";
+    expect(titleFeaturedArtists(title, library("Alex Fielding"))).toEqual(["Alex Fielding"]);
+    expect(titleFeaturedArtists("Song (feat. More Alex Fielding of The Example Band)", library("Alex Fielding"))).toEqual(["Alex Fielding"]);
+    expect(titleFeaturedArtists("Song (feat. Sons of Kemet of London)", library("Sons", "Sons of Kemet"))).toEqual(["Sons of Kemet"]);
+  });
+
+  it("reads each guest of a clause, after the clause splits", () => {
+    expect(titleFeaturedArtists(`Song (feat. ${urie}; More Lana Del Rey)`, library("Brendon Urie", "Lana Del Rey"))).toEqual([
+      "Brendon Urie",
+      "Lana Del Rey",
+    ]);
+    expect(titleFeaturedArtists(`Song (feat. Brendon Urie; ${urie})`, library("Brendon Urie"))).toEqual(["Brendon Urie"]);
+  });
+
+  it("leaves the artist line alone", () => {
+    expect(splitArtistCredit(urie, library("Brendon Urie"))).toEqual([urie]);
+    expect(splitArtistCredit("Headliner feat. More Lana Del Rey", library("Lana Del Rey"))).toEqual([
+      "Headliner",
+      "More Lana Del Rey",
+    ]);
+    // And a title's "of" outside a feature clause is no guest at all.
+    expect(titleFeaturedArtists("Queen of Hearts", library("Queen"))).toEqual([]);
+    expect(titleFeaturedArtists("One More Time", library("Time"))).toEqual([]);
+  });
+});
+
+describe("titleGuestsNamedOnTheirOwn (#619)", () => {
+  it("leaves out a phrase the recording's own evidence hasn't decided", () => {
+    expect(titleGuestsNamedOnTheirOwn("ME! (feat. Brendon Urie of Panic! At The Disco)", [])).toEqual([]);
+    expect(titleGuestsNamedOnTheirOwn("Song (feat. Danny Brown; More Lana Del Rey)", [])).toEqual(["Danny Brown"]);
+  });
+
+  it("counts the name the evidence decides, the name inside or the whole band", () => {
+    expect(titleGuestsNamedOnTheirOwn("ME! (feat. Brendon Urie of Panic! At The Disco)", ["Brendon Urie"])).toEqual(["Brendon Urie"]);
+    expect(titleGuestsNamedOnTheirOwn("Song (feat. Daughter of Swords)", ["Daughter of Swords"])).toEqual(["Daughter of Swords"]);
+  });
+});
+
+describe("titleHasGuestPhrase (#619)", () => {
+  it("is true only for a guest named as X of Y or More X", () => {
+    expect(titleHasGuestPhrase("ME! (feat. Brendon Urie of Panic! At The Disco)")).toBe(true);
+    expect(titleHasGuestPhrase("Snow On The Beach (feat. More Lana Del Rey)")).toBe(true);
+    expect(titleHasGuestPhrase("Song feat. Queens of the Stone Age")).toBe(true);
+    expect(titleHasGuestPhrase("Song (feat. Danny Brown)")).toBe(false);
+    expect(titleHasGuestPhrase("Song (feat. Of Montreal)")).toBe(false);
+    expect(titleHasGuestPhrase("Queen of Hearts")).toBe(false);
+    expect(titleHasGuestPhrase("One More Time")).toBe(false);
+    expect(titleHasGuestPhrase(null)).toBe(false);
+  });
+});
+
+describe("guestInsideQuestions (#619)", () => {
+  const me = "ME! (feat. Brendon Urie of Panic! At The Disco)";
+  const urie = "Brendon Urie of Panic! At The Disco";
+
+  it("asks about the whole phrase first", () => {
+    expect(guestInsideQuestions(me, musicBrainz({}))).toEqual([urie]);
+    expect(guestInsideQuestions("Snow On The Beach (feat. More Lana Del Rey)", musicBrainz({}))).toEqual(["More Lana Del Rey"]);
+  });
+
+  it("then about the names inside it, only once the phrase is no artist", () => {
+    expect(guestInsideQuestions(me, musicBrainz({ [urie]: false }))).toEqual(["Brendon Urie"]);
+    expect(guestInsideQuestions(me, musicBrainz({ [urie]: true }))).toEqual([]);
+    expect(guestInsideQuestions(me, musicBrainz({ [urie]: false, "Brendon Urie": true }))).toEqual([]);
+    expect(guestInsideQuestions(me, musicBrainz({ [urie]: false, "Brendon Urie": false }))).toEqual([]);
+    expect(guestInsideQuestions("Song (feat. A of B of C)", musicBrainz({ "A of B of C": false, A: true }))).toEqual(["A of B"]);
+  });
+
+  it("asks only about the phrase when the library knows a name inside it", () => {
+    expect(guestInsideQuestions(me, musicBrainz({}, ["Brendon Urie"]))).toEqual([urie]);
+    expect(guestInsideQuestions(me, musicBrainz({ [urie]: false }, ["Brendon Urie"]))).toEqual([]);
+  });
+
+  it("asks nothing when the recording's evidence or the library decides, or without MusicBrainz's answers", () => {
+    expect(guestInsideQuestions(me, musicBrainz({}, [], ["Brendon Urie"]))).toEqual([]);
+    expect(guestInsideQuestions(me, musicBrainz({}, [], [urie]))).toEqual([]);
+    expect(guestInsideQuestions(me, musicBrainz({}, [urie]))).toEqual([]);
+    expect(guestInsideQuestions(me, library("Brendon Urie"))).toEqual([]);
+    expect(guestInsideQuestions("Song (feat. Danny Brown)", musicBrainz({}))).toEqual([]);
+    expect(guestInsideQuestions("Queen of Hearts", musicBrainz({}))).toEqual([]);
   });
 });

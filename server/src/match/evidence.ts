@@ -1,6 +1,6 @@
 import type { Database } from "../sqlite.js";
 import type { MbArtistCredit } from "../enrich/mbClient.js";
-import { extraCreditedArtists, splitArtistCredit, titleFeaturedArtists, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
+import { extraCreditedArtists, splitArtistCredit, titleGuestsNamedOnTheirOwn, withLibrary, type ArtistEvidence } from "../scan/artist-credit.js";
 import { artistNameKey, artistsByKeyQuery } from "./artistLookup.js";
 import { musicBrainzArtists } from "./musicBrainzArtists.js";
 import { lineDecisions } from "./artistLineDecisions.js";
@@ -96,7 +96,8 @@ type LineTags = EvidenceTags & { artist?: string | null; title?: string | null }
 /** Names a recording's own tags credit as performers without asking the
  *  library: its artist line split by the separators and its own evidence,
  *  its featured artists, and the guests its title names, split the same
- *  way (#591). */
+ *  way (#591). A guest named as "X of Y" or "More X" counts only once its
+ *  own evidence decides which (#619). */
 function namesCreditedOnTheirOwn(db: Database, recordingNodeId: number): Set<string> {
   const files = db
     .prepare("SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL")
@@ -114,7 +115,7 @@ function namesCreditedOnTheirOwn(db: Database, recordingNodeId: number): Set<str
     const credited = [
       ...splitArtistCredit(tags.artist, explicit),
       ...extraCreditedArtists(tags.artist, tags.featuredArtists),
-      ...titleFeaturedArtists(tags.title, explicit),
+      ...titleGuestsNamedOnTheirOwn(tags.title, explicit),
     ];
     for (const name of credited) keys.add(artistNameKey(name));
   }

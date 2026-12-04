@@ -1,10 +1,13 @@
 import type { Database } from "../sqlite.js";
 import {
   extraCreditedArtists,
+  guestPhraseMayNameInside,
+  isGuestPhrase,
   namesAtJoiners,
   splitArtistCredit,
   splitJoinedNames,
   titleFeaturedArtists,
+  titleGuestReadInside,
   withLibrary,
   type ArtistEvidence,
 } from "../scan/artist-credit.js";
@@ -123,6 +126,12 @@ function localPersonTargets(db: Database, recordingNodeId: number): number[] {
 // credits, so an artist dropped because a tag was edited is left alone, as
 // it always has been. The derived types recomputeCollaborationEdges
 // (entities/collaboration.ts) rebuilds from scratch don't count as use.
+//
+// Issue #619: and a guest a title credited whole as "X of Y" or "More X",
+// credited now as X, is retired into X the same way. Only when one of the
+// recording's own titles still names that phrase and X is among the people
+// it now credits: a band whose own name has "of" in it, dropped because a
+// tag was edited, is left alone too.
 function retireSplitLines(
   db: Database,
   recordingNodeId: number,
@@ -135,6 +144,17 @@ function retireSplitLines(
       | { title: string }
       | undefined;
     if (!node) continue;
+    if (isGuestPhrase(node.title)) {
+      const titles = db
+        .prepare("SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL")
+        .all(recordingNodeId) as { tags_raw: string | null }[];
+      const inside = titles.map((file) => titleGuestReadInside(parseTagsRaw(file.tags_raw)?.title, node.title, evidence)).find((name) => name);
+      const into = inside ? findArtistByName(db, inside) : undefined;
+      if (into !== undefined && after.has(into) && !stillUsed(db, id)) {
+        retireNodeInto(db, id, into);
+        continue;
+      }
+    }
     const parts = splitArtistCredit(node.title, evidence).map(
       (name) => (db.prepare(NODE_LOOKUP_SQL).get("artist", name) ?? db.prepare(NODE_LOOKUP_SQL).get("credit", name)) as
         | { id: number }
@@ -456,10 +476,13 @@ function deriveRecording(db: Database, recordingNodeId: number, albums: AlbumFol
 // recording whose performer line still credits one, or, from #591, whose
 // title's feature clause does. It reads every artist node's title, by an
 // index whose first column is the type: there's no index on what a title
-// contains, and the titles with a joiner are few.
+// contains, and the titles with a joiner are few. Issue #619: and the
+// artist nodes named "X of Y" or "More X", which a title's guest is
+// credited as until something knows X.
 const JOINED_LINES_SQL = `SELECT DISTINCT n.title, e.from_node AS recording FROM nodes n
     JOIN edges e ON e.to_node = n.id AND e.source = 'local' AND e.type IN ('performed_by', 'featured_artist')
-   WHERE n.type = 'artist' AND (instr(n.title, ',') > 0 OR instr(n.title, '&') > 0)`;
+   WHERE n.type = 'artist' AND (instr(n.title, ',') > 0 OR instr(n.title, '&') > 0
+     OR instr(lower(n.title), ' of ') > 0 OR lower(n.title) LIKE 'more %')`;
 
 /** Issue #590: the present files of every recording that still credits a
  *  line joined by "," or "&" as one artist, when its line, split again
@@ -488,7 +511,7 @@ export function filesTheLibraryNowSplits(db: Database): number[] {
   const recordings = new Set<number>();
   for (const { title, recording } of lines) {
     if (recordings.has(recording)) continue;
-    if (splitArtistCredit(title, withLibrary([], nodeExists)).length < 2) continue;
+    if (splitArtistCredit(title, withLibrary([], nodeExists)).length < 2 && !guestPhraseMayNameInside(title, nodeExists)) continue;
     const copies = (presentTags.all(recording) as { tags_raw: string | null }[]).flatMap((row) => {
       const tags = parseTagsRaw(row.tags_raw);
       return tags ? [{ tags }] : [];

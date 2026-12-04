@@ -603,3 +603,77 @@ async function runDueLookups(): Promise<void> {
     .all() as { id: number; node_id: number }[];
   for (const job of due) await processArtistCreditLookup(db, job);
 }
+
+// Issue #619: a guest the title names as "X of Y" or "More X" on a track
+// MusicBrainz didn't match. The lookup asks the search about the whole
+// phrase, then the name inside it, and links that name once the phrase is
+// no artist and the name is.
+describe("artist_credit_lookup asking MusicBrainz about a guest named as X of Y or More X", () => {
+  const me = "ME! (feat. Brendon Urie of Panic! At The Disco)";
+  const urie = "Brendon Urie of Panic! At The Disco";
+
+  function unmatched(name: string, tags: Record<string, unknown>): number {
+    const recording = scannedBefore(path.join(dir, name), { artists: null, ...tags });
+    db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status) VALUES (?, 'recording_lookup', 'done')").run(recording);
+    return recording;
+  }
+
+  function guests(recording: number): string[] {
+    return (
+      db
+        .prepare(`SELECT n.title FROM edges e JOIN nodes n ON n.id = e.to_node WHERE e.from_node = ? AND e.type = 'featured_artist'`)
+        .all(recording) as { title: string }[]
+    ).map((r) => r.title);
+  }
+
+  it("asks about the phrase, then the name inside it, and links that name", async () => {
+    const song = unmatched("me.flac", { artist: "Headliner", title: me });
+    const snow = unmatched("snow.flac", { artist: "Headliner", title: "Snow On The Beach (feat. More Lana Del Rey)" });
+    expect(guests(song)).toEqual([urie]);
+    answerSearches({ [urie]: false, "More Lana Del Rey": false });
+    expect(enqueueArtistCreditLookups(db)).toBe(2);
+
+    await runLookups();
+
+    expect(searched()).toEqual([urie, "Brendon Urie", "More Lana Del Rey", "Lana Del Rey"]);
+    expect([guests(song), guests(snow)]).toEqual([["Brendon Urie"], ["Lana Del Rey"]]);
+    expect(enqueueArtistCreditLookups(db)).toBe(0);
+  });
+
+  it("keeps a band whole that MusicBrainz has by its name, with one search", async () => {
+    const song = unmatched("qotsa.flac", { artist: "Somebody", title: "Song (feat. Queens of the Stone Age)" });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(searched()).toEqual(["Queens of the Stone Age"]);
+    expect(guests(song)).toEqual(["Queens of the Stone Age"]);
+    expect(enqueueArtistCreditLookups(db)).toBe(0);
+  });
+
+  it("keeps the phrase whole when the name inside it is no artist either", async () => {
+    const song = unmatched("me.flac", { artist: "Headliner", title: me });
+    answerSearches({ [urie]: false, "Brendon Urie": false });
+    enqueueArtistCreditLookups(db);
+
+    await runLookups();
+
+    expect(guests(song)).toEqual([urie]);
+    expect(enqueueArtistCreditLookups(db)).toBe(0);
+  });
+
+  it("asks nothing when the recording's own match names the artist, and links them when it's matched", async () => {
+    const song = scannedBefore(path.join(dir, "me.flac"), { artist: "Headliner", title: me, artists: null }, "mb-me");
+    expect(guests(song)).toEqual([urie]);
+
+    applyMatchedArtistCredit(db, "mb-me", [
+      { name: "Headliner", artist: "Headliner", joinphrase: " featuring " },
+      { name: "Brendon Urie of Panic! at the Disco", artist: "Brendon Urie", joinphrase: "" },
+    ]);
+    await showSplitLines(db);
+
+    expect(guests(song)).toEqual(["Brendon Urie"]);
+    expect(enqueueArtistCreditLookups(db)).toBe(0);
+    expect(searched()).toEqual([]);
+  });
+});
