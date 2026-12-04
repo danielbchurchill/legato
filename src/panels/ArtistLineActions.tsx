@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
@@ -9,6 +9,7 @@ import { plural } from '../ui/format'
 import { useJson } from './nodeDetailsData'
 import { API } from './useNodeDetail'
 import { listNames, tracksAndAlbums, usableNames, type ArtistLines, type LineChoice, type LineReview } from './artistLineWords'
+import { focusedElement, useFocusNext } from './useFocusNext'
 
 /* Issue #595, on an artist's metadata tab, on the desktop and in the
  * phone's sheet. An artist named after a line joined by "," or "&" offers
@@ -19,7 +20,12 @@ import { listNames, tracksAndAlbums, usableNames, type ArtistLines, type LineCho
  * is written to the files.
  *
  * Applying a split retires the joined artist, so the panel moves to the
- * line's first artist (or, kept whole, to the line's) when it's done. */
+ * line's first artist (or, kept whole, to the line's) when it's done.
+ *
+ * Each step takes the place of the button that opened it, so focus moves
+ * with it (#616): to the first name as the editor opens, to the review's
+ * heading as a review does, and back to "split into…" or "this is one
+ * artist" when either is cancelled. */
 
 type Phase = { kind: 'idle' } | { kind: 'edit'; line: string; names: string[] } | { kind: 'review'; choice: LineChoice; review: LineReview }
 
@@ -56,6 +62,11 @@ export function ArtistLineActions({
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const splitRef = useRef<HTMLButtonElement>(null)
+  const wholeRefs = useRef(new Map<string, HTMLButtonElement>())
+  const firstNameRef = useRef<HTMLInputElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const focusNext = useFocusNext()
 
   // An older server, without these routes, answers nothing this can use.
   const joined = lines?.joined ?? null
@@ -65,20 +76,29 @@ export function ArtistLineActions({
   const size = sheet ? 'sheet' : 'md'
 
   const review = async (choice: LineChoice) => {
+    // The button that asked is disabled while it asks, which drops its focus.
+    const from = focusedElement()
     setBusy(true)
     setProblem(null)
     const result = await send<LineReview>('/hygiene/artist-lines/review', choice)
     setBusy(false)
-    if (result.ok) setPhase({ kind: 'review', choice, review: result.value })
-    else setProblem(result.error)
+    if (result.ok) {
+      focusNext(() => headingRef.current)
+      setPhase({ kind: 'review', choice, review: result.value })
+    } else {
+      focusNext(() => from)
+      setProblem(result.error)
+    }
   }
 
   const apply = async (choice: LineChoice) => {
+    const from = focusedElement()
     setBusy(true)
     setProblem(null)
     const result = await send<{ nodeId: number | null }>('/hygiene/artist-lines', choice)
     setBusy(false)
     if (!result.ok) {
+      focusNext(() => from)
       setProblem(result.error)
       return
     }
@@ -88,7 +108,16 @@ export function ArtistLineActions({
     else onChanged()
   }
 
+  const edit = (line: string, names: string[]) => {
+    focusNext(() => firstNameRef.current)
+    setPhase({ kind: 'edit', line, names })
+  }
+
   const cancel = () => {
+    // A split, whether in its editor or its review, was opened by "split
+    // into…"; keeping a line whole, by that line's own button.
+    const line = phase.kind === 'review' && phase.choice.kind === 'whole' ? phase.choice.line : null
+    focusNext(() => (line == null ? splitRef.current : wholeRefs.current.get(line)))
     setPhase({ kind: 'idle' })
     setProblem(null)
   }
@@ -112,6 +141,7 @@ export function ArtistLineActions({
                 size={sheet ? 'lg' : 'md'}
                 className="flex-1"
                 label={`Artist ${i + 1}`}
+                ref={i === 0 ? firstNameRef : undefined}
                 value={name}
                 onChange={(value) => setName(i, value)}
                 onEnter={() => names && void review({ line: phase.line, kind: 'split', names })}
@@ -154,7 +184,7 @@ export function ArtistLineActions({
     const split = choice.kind === 'split'
     return (
       <section className="mt-[20px] flex flex-col gap-[10px]" aria-label="Review the artists">
-        <SectionLabel>{split ? 'review before splitting' : 'review before joining'}</SectionLabel>
+        <SectionLabel headingRef={headingRef}>{split ? 'review before splitting' : 'review before joining'}</SectionLabel>
         <p className="text-[length:var(--text-secondary)] text-[var(--color-ink)]">
           {tracksAndAlbums(r.tracks, r.albums)} credit “{r.line}”.{' '}
           {split ? 'After the split, each credits:' : 'Afterwards, they credit one artist:'}
@@ -206,7 +236,7 @@ export function ArtistLineActions({
               ? `You kept “${joined.line}” as one artist. You can undo that from Library health.`
               : `Legato reads “${joined.line}” as one artist. If it's several, split it.`}
           </p>
-          <Button variant="secondary" size={size} onClick={() => setPhase({ kind: 'edit', line: joined.line, names: joined.names })}>
+          <Button ref={splitRef} variant="secondary" size={size} onClick={() => edit(joined.line, joined.names)}>
             Split into…
           </Button>
         </div>
@@ -216,6 +246,13 @@ export function ArtistLineActions({
           <p className="text-small text-[var(--color-ink-2)]">Legato split “{line}” into separate artists.</p>
           {/* A long line truncates in the pill; the sentence above has it whole. */}
           <Button
+            ref={(button) => {
+              if (!button) return
+              wholeRefs.current.set(line, button)
+              return () => {
+                if (wholeRefs.current.get(line) === button) wholeRefs.current.delete(line)
+              }
+            }}
             variant="secondary"
             size={size}
             className="max-w-full"
