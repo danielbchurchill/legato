@@ -84,10 +84,10 @@ async function settle() {
   })
 }
 
-async function mount(onOpenNode = vi.fn(), onChanged = vi.fn()) {
+async function mount(onOpenNode = vi.fn(), onChanged = vi.fn(), sheet = false) {
   act(() => {
     root = createRoot(container)
-    root.render(<ArtistLineActions artistId={50} onOpenNode={onOpenNode} onChanged={onChanged} />)
+    root.render(<ArtistLineActions artistId={50} sheet={sheet} onOpenNode={onOpenNode} onChanged={onChanged} />)
   })
   await settle()
   return { onOpenNode, onChanged }
@@ -104,6 +104,26 @@ function button(name: string): HTMLButtonElement {
 async function click(name: string) {
   await act(async () => button(name).click())
   await settle()
+}
+
+/** Return on a button by keyboard: it has focus, and the key clicks it. */
+async function press(name: string) {
+  const target = button(name)
+  act(() => target.focus())
+  await click(name)
+}
+
+async function key(input: HTMLInputElement, name: 'Enter' | 'Escape') {
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }))
+  })
+  await settle()
+}
+
+function heading(text: string): HTMLElement {
+  const found = [...container.querySelectorAll('h3')].find((h) => h.textContent === text)
+  if (!found) throw new Error(`no heading "${text}" in: ${container.textContent}`)
+  return found
 }
 
 function inputs(): HTMLInputElement[] {
@@ -210,6 +230,69 @@ describe('ArtistLineActions', () => {
     lines = { joined: null, splitFrom: [], splitByHand: [] }
     await mount()
     expect(container.textContent).toBe('')
+  })
+})
+
+// #616: each step takes the place of the control that has focus, so focus
+// moves to what replaced it, and back to what opened it on cancel.
+describe.each([
+  ['desktop', false],
+  ['phone sheet', true],
+])('ArtistLineActions keeps focus (%s)', (_, sheet) => {
+  it('moves to the first name as "Split into…" opens the editor, and back on cancel', async () => {
+    await mount(vi.fn(), vi.fn(), sheet)
+    await press('Split into…')
+    expect(document.activeElement).toBe(inputs()[0])
+    expect(inputs()[0]!.getAttribute('aria-label')).toBe('Artist 1')
+
+    await press('cancel')
+    expect(document.activeElement).toBe(button('Split into…'))
+  })
+
+  it('goes back to "Split into…" when Escape leaves the editor', async () => {
+    await mount(vi.fn(), vi.fn(), sheet)
+    await press('Split into…')
+    await key(inputs()[1]!, 'Escape')
+    expect(document.activeElement).toBe(button('Split into…'))
+  })
+
+  it('moves to the review\'s heading from "Review split" or Return in a name, and back to "Split into…" on cancel', async () => {
+    await mount(vi.fn(), vi.fn(), sheet)
+    await press('Split into…')
+    await press('Review split')
+    expect(document.activeElement).toBe(heading('review before splitting'))
+
+    await press('cancel')
+    expect(document.activeElement).toBe(button('Split into…'))
+
+    await press('Split into…')
+    act(() => inputs()[1]!.focus())
+    await key(inputs()[1]!, 'Enter')
+    expect(document.activeElement).toBe(heading('review before splitting'))
+  })
+
+  it('moves to the review\'s heading from "This is one artist", and back to that line\'s button on cancel', async () => {
+    lines = { joined: null, splitFrom: [{ line: 'Smith & Jones' }, { line: 'Hall & Oates' }], splitByHand: [] }
+    review = { ...review, line: 'Hall & Oates', kind: 'whole', artists: [{ name: 'Hall & Oates', existing: false, tracks: 1, albums: 1 }] }
+    await mount(vi.fn(), vi.fn(), sheet)
+    await press('This is one artist: Hall & Oates')
+    expect(document.activeElement).toBe(heading('review before joining'))
+
+    await press('cancel')
+    expect(document.activeElement).toBe(button('This is one artist: Hall & Oates'))
+  })
+
+  it('gives focus back to the button that asked when the server refuses', async () => {
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      const path = new URL(String(url)).pathname.replace('/api/v1', '')
+      if (path.startsWith('/hygiene/artist-lines/artist/')) return json(lines)
+      return json({ error: 'A split needs at least two different names.' }, 422)
+    })
+    await mount(vi.fn(), vi.fn(), sheet)
+    await press('Split into…')
+    await press('Review split')
+    expect(container.textContent).toContain('A split needs at least two different names.')
+    expect(document.activeElement).toBe(button('Review split'))
   })
 })
 
