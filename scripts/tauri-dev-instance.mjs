@@ -16,7 +16,7 @@
 // different Vite port than the last run from this checkout rebuilds the app
 // crate, and nothing else.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -111,7 +111,8 @@ console.log(`dev:instance: server on ${serverPort}, Vite on ${vitePort}, data di
 // (src-tauri/src/server_process.rs), out of this one's reach. The app stops
 // it, and when the app is killed outright, as the CLI does to rebuild it
 // after a Rust change, the server stops by itself (#373). So
-// scripts/check-dev-instance-stop.mjs checks every stop after a rebuild.
+// scripts/check-dev-instance-stop.mjs checks every stop after a rebuild,
+// and a stop below kills it too if it's still running 10 s later.
 const ownGroup = process.platform !== "win32";
 
 // The CLI's own entry point, run with this Node: no npx, and so no shell
@@ -142,16 +143,109 @@ function signalGroup(signal) {
   }
 }
 
+// Every running process, as pid, parent and command line.
+function processTable() {
+  try {
+    return execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
+      .split("\n")
+      .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+      .filter(Boolean)
+      .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
+  } catch {
+    return [];
+  }
+}
+function processesBelow(root) {
+  const rows = processTable();
+  const below = new Set([root]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const { pid, ppid } of rows) {
+      if (below.has(ppid) && !below.has(pid)) {
+        below.add(pid);
+        grew = true;
+      }
+    }
+  }
+  return rows.filter(({ pid }) => pid !== root && below.has(pid));
+}
+// Which of the noted processes still run: the same pid with the same command
+// line. A process keeps its command line when its parent dies and it's
+// handed to init, and a pid the system has given to another process since
+// doesn't match.
+function stillRunning(noted) {
+  const now = new Map(processTable().map(({ pid, command }) => [pid, command]));
+  return noted.filter(({ pid, command }) => now.get(pid) === command);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A stop has the CLI stop the app and Vite, and waits for the CLI to exit.
+// Nothing should outlive that, but what each process does with the signal is
+// up to it, and Vite, for one, handles SIGTERM and SIGINT itself, in ways
+// that have changed between releases. So a stop first notes everything under
+// the CLI, the app's server in its own process group included, and whatever
+// of it is still running STOP_GRACE_MS later is killed, whether or not the
+// CLI has exited (#373).
+const STOP_GRACE_MS = 10_000;
+let noted = [];
+let deadline;
+
+function stop(signal) {
+  if (deadline === undefined) {
+    noted = processesBelow(child.pid);
+    deadline = Date.now() + STOP_GRACE_MS;
+    setTimeout(() => killWhatsLeft(`${STOP_GRACE_MS / 1000} s after the stop`), STOP_GRACE_MS).unref();
+  }
+  signalGroup(signal);
+}
+
+const somethingLeft = () => signalGroup(0) || stillRunning(noted).length > 0;
+let said = false;
+function killWhatsLeft(when) {
+  const left = stillRunning(noted);
+  if (!signalGroup(0) && !left.length) return;
+  if (!said) console.error(`dev:instance: killing what's still running of the instance ${when}`);
+  said = true;
+  signalGroup("SIGKILL");
+  for (const { pid } of left) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
+}
+
 if (ownGroup) {
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => signalGroup(signal));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop(signal));
+
+  // npm runs this script through `sh -c`. On Linux that's dash, which stays
+  // between them as this script's parent, so the SIGTERM npm passes on
+  // reaches dash, which dies of it, and never this script. A parent that's
+  // gone, for that or any other reason, is taken as the stop it most likely
+  // was.
+  const parent = process.ppid;
+  const watchParent = setInterval(() => {
+    if (process.ppid === parent) return;
+    clearInterval(watchParent);
+    if (deadline === undefined) stop("SIGTERM");
+  }, 500);
+  watchParent.unref();
 }
 
 child.on("exit", async (code, signal) => {
   // The CLI can exit while the app is still stopping its server, or leave
   // Vite behind. Whatever's left of the instance is stopped and waited for,
-  // so the ports are free by the time this script returns.
-  if (ownGroup && signalGroup("SIGTERM")) {
-    for (let i = 0; i < 50 && signalGroup(0); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  // so the ports are free by the time this script returns, and killed if it
+  // hasn't stopped by the stop's deadline, or 5 s after an exit nobody asked
+  // for, as when the window closes.
+  if (ownGroup) {
+    signalGroup("SIGTERM");
+    const until = deadline ?? Date.now() + 5_000;
+    while (Date.now() < until && somethingLeft()) await sleep(250);
+    if (somethingLeft()) {
+      killWhatsLeft(deadline === undefined ? "5 s after the Tauri CLI exited" : `${STOP_GRACE_MS / 1000} s after the stop`);
+      for (let i = 0; i < 20 && somethingLeft(); i++) await sleep(100);
+    }
   }
   process.exit(code ?? (signal ? 1 : 0));
 });
