@@ -201,6 +201,12 @@ pub struct DesktopUpdate {
   /// Settings' switch, read by the worker on every wake. updater::start
   /// sets it from the file before the first check.
   switched_on: AtomicBool,
+  /// Whether the switch went off since the worker last looked (#497). Off
+  /// withdraws the update and deletes its download, so the next check has
+  /// to fetch it again, as at launch. The worker notices off by itself only
+  /// when it wakes while the switch is still off, and off then on inside
+  /// the hour comes and goes between two wakes; this keeps it until then.
+  went_off: AtomicBool,
   /// Wakes the worker when the switch goes back on, so the check doesn't
   /// wait out the rest of the hour. None while no worker runs.
   wake: Mutex<Option<Sender<()>>>,
@@ -208,7 +214,12 @@ pub struct DesktopUpdate {
 
 impl Default for DesktopUpdate {
   fn default() -> Self {
-    Self { ready: Mutex::new(None), switched_on: AtomicBool::new(true), wake: Mutex::new(None) }
+    Self {
+      ready: Mutex::new(None),
+      switched_on: AtomicBool::new(true),
+      went_off: AtomicBool::new(false),
+      wake: Mutex::new(None),
+    }
   }
 }
 
@@ -244,7 +255,25 @@ impl DesktopUpdate {
   }
 
   fn switched_on(&self) -> bool {
-    self.switched_on.load(Ordering::Relaxed)
+    self.switched_on.load(Ordering::SeqCst)
+  }
+
+  /// Settings moved the switch. The switch goes first and the mark after,
+  /// and look() reads them the other way round, so whatever order a flip
+  /// and a look interleave in, an off the worker didn't see as off is still
+  /// marked when it looks next.
+  fn switch(&self, on: bool) {
+    self.switched_on.store(on, Ordering::SeqCst);
+    if !on {
+      self.went_off.store(true, Ordering::SeqCst);
+    }
+  }
+
+  /// For the worker, once a pass: whether the switch is on, and whether it
+  /// went off since the last look. Taking the mark clears it.
+  fn look(&self) -> (bool, bool) {
+    let went_off = self.went_off.swap(false, Ordering::SeqCst);
+    (self.switched_on(), went_off)
   }
 }
 
@@ -268,7 +297,7 @@ pub fn start(app: &AppHandle) {
   let current = app.package_info().version.clone();
   let update = app.state::<DesktopUpdate>();
   match serving::settings_file(app) {
-    Ok(settings) => update.switched_on.store(ShellSettings::load(&settings).update_check, Ordering::Relaxed),
+    Ok(settings) => update.switched_on.store(ShellSettings::load(&settings).update_check, Ordering::SeqCst),
     Err(e) => log::error!("[updater] {e}"),
   }
   match plan(tauri::is_dev(), &current, update.switched_on(), env_var) {
@@ -302,7 +331,9 @@ pub fn start(app: &AppHandle) {
     loop {
       // Again each time: the switch may have moved since the last wake.
       // Nothing else plan() reads changes while the app runs.
-      let switched_on = app.state::<DesktopUpdate>().switched_on();
+      let (switched_on, went_off) = app.state::<DesktopUpdate>().look();
+      // Off and back on since the last pass: off deleted the download.
+      launching |= went_off;
       if let Ok(source @ (Plan::Release | Plan::Stub { .. })) = plan(tauri::is_dev(), &current, switched_on, env_var) {
         let previous = CheckState::load(&file);
         let now = unix_now();
@@ -411,11 +442,12 @@ pub fn update_check_settings(state: tauri::State<'_, DesktopUpdate>) -> UpdateCh
 
 /// Settings' switch. Off withdraws an update that's ready and deletes its
 /// download, so the pill goes and installing it can't fetch it again; on
-/// wakes the worker, which checks at once if a day has passed.
+/// wakes the worker, which checks at once if a day has passed, and fetches
+/// a newer release it already knew about again if off withdrew it.
 #[tauri::command]
 pub fn set_update_check(app: AppHandle, state: tauri::State<'_, DesktopUpdate>, enabled: bool) -> Result<(), String> {
   ShellSettings::change(&serving::settings_file(&app)?, |settings| settings.update_check = enabled)?;
-  state.switched_on.store(enabled, Ordering::Relaxed);
+  state.switch(enabled);
   if enabled {
     if let Ok(wake) = state.wake.lock() {
       if let Some(wake) = wake.as_ref() {
@@ -544,7 +576,7 @@ mod tests {
     assert_eq!(state.notice().map(|n| n.version), Some("0.3.0".into()));
 
     // Switching off: the switch first, then the update it had.
-    state.switched_on.store(false, Ordering::Relaxed);
+    state.switch(false);
     assert!(state.withdraw());
     assert_eq!(state.notice(), None);
     // A download that finishes afterwards is refused.
@@ -552,9 +584,41 @@ mod tests {
     assert_eq!(state.notice(), None);
     assert!(!state.withdraw(), "nothing left to withdraw");
 
-    state.switched_on.store(true, Ordering::Relaxed);
+    state.switch(true);
     assert!(state.set(link_ready("0.3.1")));
     assert_eq!(state.notice().map(|n| n.version), Some("0.3.1".into()));
+  }
+
+  #[test]
+  fn off_and_back_on_between_two_wakes_fetches_the_withdrawn_update_again() {
+    // #497: launch checked, found 0.3.0 and downloaded it. Then, inside
+    // the hour, off withdrew it and on woke the worker, which never saw
+    // the switch off.
+    let state = DesktopUpdate::default();
+    let found = CheckState { checked_at: NOW - 60, latest_version: Some("0.3.0".into()) };
+    assert_eq!(state.look(), (true, false), "the launch's own pass");
+    let mut launching = false;
+
+    state.switch(false);
+    state.switch(true);
+    let (on, went_off) = state.look();
+    assert!(on);
+    launching |= went_off;
+    assert!(found.is_due(NOW, &v("0.2.0"), launching), "fetched again, without waiting for the next launch");
+
+    // Seen once: the hourly wakes after that don't fetch it again.
+    assert_eq!(state.look(), (true, false));
+    assert!(!found.is_due(NOW + 3600, &v("0.2.0"), false));
+  }
+
+  #[test]
+  fn on_alone_fetches_nothing_already_in_hand() {
+    let state = DesktopUpdate::default();
+    let found = CheckState { checked_at: NOW - 60, latest_version: Some("0.3.0".into()) };
+    state.switch(true);
+    let (on, went_off) = state.look();
+    assert!(on && !went_off);
+    assert!(!found.is_due(NOW, &v("0.2.0"), went_off));
   }
 
   #[test]
