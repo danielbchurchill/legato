@@ -12,6 +12,7 @@ import { formatDuration, plural } from '../ui/format'
 import { ALT_KEY_LABEL, MOD_KEY_LABEL } from '../shell/keys'
 import { useShellLayout } from '../shell/layout'
 import { useGraph } from '../canvas/graphContext'
+import { CREDIT_ROLE_NOUNS } from '../library/types'
 import type { usePlayback } from '../playback/usePlayback'
 import { AddToPlaylistButton } from '../panels/AddToPlaylistButton'
 import { MusicMenu } from '../panels/MusicMenu'
@@ -50,9 +51,24 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'artist', label: 'artists' },
   { id: 'release', label: 'albums' },
   { id: 'recording', label: 'tracks' },
-  { id: 'credit', label: 'producers' },
+  { id: 'credit', label: 'people' },
   { id: 'playlist', label: 'playlists' },
 ]
+
+/* What each person did, from the lines the graph already holds, in the
+ * Words table's nouns and the people tab's order: "producer · mixer"
+ * (#603). It said "producer" for everyone the people chip found. */
+function rolesByPerson(edges: readonly { to_node: number; type: string }[]): Map<number, string> {
+  const held = new Map<number, Set<string>>()
+  for (const edge of edges) {
+    if (!Object.hasOwn(CREDIT_ROLE_NOUNS, edge.type)) continue
+    let types = held.get(edge.to_node)
+    if (!types) held.set(edge.to_node, (types = new Set()))
+    types.add(edge.type)
+  }
+  const order = Object.keys(CREDIT_ROLE_NOUNS)
+  return new Map([...held].map(([id, types]) => [id, order.filter((type) => types.has(type)).map((type) => CREDIT_ROLE_NOUNS[type]).join(' · ')]))
+}
 
 type SearchPaletteProps = {
   onClose: () => void
@@ -77,6 +93,7 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
   const [menuFor, setMenuFor] = useState<Item | null>(null)
   const { hits, pending, items, playlists } = useSearchResults(query)
   const relations = useSearchRelations()
+  const roles = useMemo(() => rolesByPerson(graph.edges), [graph.edges])
 
   const counts = useMemo(() => {
     const c: Record<Exclude<Filter, 'all'>, number> = { artist: 0, release: 0, recording: 0, credit: 0, playlist: 0 }
@@ -108,7 +125,7 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
       case 'artist':
         return `artist · ${plural(relations.releasesOf.get(item.id)?.length ?? 0, 'album')}`
       case 'credit':
-        return 'producer'
+        return roles.get(item.id) ?? 'person'
       case 'release': {
         const parts = [
           'album',

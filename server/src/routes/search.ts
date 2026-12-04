@@ -2,6 +2,7 @@ import type { Database } from "../sqlite.js";
 import type { FastifyInstance } from "fastify";
 import { libraryRevision } from "../libraryRevision.js";
 import { playTotal } from "../playCounts.js";
+import { CREDIT_ROLE_EDGES } from "../creditRoles.js";
 
 /* What the search palette and the phone's search ask while someone types
  * (#463). FTS5 finds the titles; the order is decided here, so every client
@@ -9,8 +10,10 @@ import { playTotal } from "../playCounts.js";
  *
  *  1. An exact match first, whatever its kind: the whole title is the
  *     query, ignoring case, accents and outer spaces.
- *  2. Then by kind: artists, albums, tracks, then producers and engineers
- *     (credit nodes).
+ *  2. Then by kind: artists, albums, tracks, then people (credit nodes):
+ *     since #603 everyone credited with any role on a track with a file,
+ *     the people the phone's library lists (routes/library.ts), where it
+ *     found any credit node at all and counted only producers and engineers.
  *  3. Within a kind, the better text match: a title that starts with the
  *     query, then one holding every query word as a whole word, then the
  *     rest (words that only start with what was typed).
@@ -27,7 +30,7 @@ import { playTotal } from "../playCounts.js";
  * is from; it never starves a kind. The palette and the phone ask with
  * `perKind`, and get up to that many of each kind, exact matches included:
  * a one-letter query that matches thousands of artists still brings its
- * albums, tracks and producers, so each group and each filter has rows to
+ * albums, tracks and people, so each group and each filter has rows to
  * show. `limit` alone caps the whole answer instead, best first, for a
  * picker that wants a few rows whatever their kind (the personal
  * connection's target in NodeDetails.tsx). Either way the cap applies after
@@ -84,20 +87,24 @@ export function matchTier(title: string, query: string): Tier {
 
 type Candidate = SearchHit & { folded: string; plays: number; tracks: number };
 
+const ROLE_LIST = CREDIT_ROLE_EDGES.map((type) => `'${type}'`).join(", ");
+
 // How much music is under a node: the aggregate tables' counts for artists
-// and albums, the tracks credited for a producer or engineer. A track is one.
+// and albums, the tracks with a file a person is credited on in any role,
+// as the people tab counts them. A track is one.
 const TRACKS_SQL: Record<Exclude<SearchKind, "recording">, string> = {
   artist: "SELECT node_id AS id, track_count AS n FROM artists WHERE node_id IN (SELECT value FROM json_each(?))",
   release: "SELECT node_id AS id, track_count AS n FROM albums WHERE node_id IN (SELECT value FROM json_each(?))",
   credit: `SELECT e.to_node AS id, COUNT(DISTINCT e.from_node) AS n FROM edges e
-           WHERE e.to_node IN (SELECT value FROM json_each(?)) AND e.type IN ('produced_by', 'engineered_by')
+           WHERE e.to_node IN (SELECT value FROM json_each(?)) AND e.type IN (${ROLE_LIST})
+             AND EXISTS (SELECT 1 FROM files f WHERE f.recording_node_id = e.from_node)
            GROUP BY e.to_node`,
 };
 
 // The listening behind every node that has any: a track's own plays, and
-// for an artist, an album or a producer its tracks' plays, through the
-// edges the map draws (performed_by, appears_on, produced_by and
-// engineered_by, all from the recording). A track with two edges to one
+// for an artist, an album or a person its tracks' plays, through the
+// edges the map draws (performed_by, appears_on and every role a person is
+// credited with, #603, all from the recording). A track with two edges to one
 // node counts once. Read from the plays' side, so the cost follows the
 // listening history rather than the matches: counting each of the 5,000
 // albums a one-letter query matches on the 30,000-album fixture took 52 ms
@@ -109,7 +116,7 @@ const PLAYS_SQL = `
   SELECT to_node AS id, SUM(n) AS n FROM (
     SELECT e.to_node, played.n
     FROM played CROSS JOIN edges e ON e.from_node = played.r
-    WHERE e.type IN ('performed_by', 'appears_on', 'produced_by', 'engineered_by')
+    WHERE e.type IN ('performed_by', 'appears_on', ${ROLE_LIST})
     GROUP BY played.r, e.to_node
   ) GROUP BY to_node`;
 
@@ -178,7 +185,10 @@ export function search(db: Database, query: string, { perKind, total }: SearchLi
     .prepare(
       `SELECT n.id, n.type, n.title
        FROM nodes_fts f JOIN nodes n ON n.id = f.rowid
-       WHERE nodes_fts MATCH ? AND n.type IN ('artist', 'release', 'recording', 'credit')`,
+       WHERE nodes_fts MATCH ? AND n.type IN ('artist', 'release', 'recording', 'credit')
+         AND (n.type != 'credit' OR EXISTS (
+           SELECT 1 FROM edges e WHERE e.to_node = n.id AND e.type IN (${ROLE_LIST})
+              AND EXISTS (SELECT 1 FROM files f WHERE f.recording_node_id = e.from_node)))`,
     )
     .all(ftsQuery) as SearchHit[];
 

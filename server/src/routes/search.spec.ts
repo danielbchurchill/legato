@@ -55,6 +55,14 @@ function album(title: string, trackCount = 0): number {
   return id;
 }
 
+// A person credited with a role on a track with a file. Since #603 search
+// finds only these people, the ones the phone's people tab lists.
+function person(title: string, role = "produced_by"): number {
+  const id = node("credit", title);
+  edge(track("Credited Track"), id, role);
+  return id;
+}
+
 // As the palette and the phone ask: up to 40 of each kind.
 const perKind = (n: number) => ({ perKind: n, total: Infinity });
 // As the connection picker asks: a few rows, whatever their kind.
@@ -83,7 +91,7 @@ describe("search ranking (#463)", () => {
   it("puts an exact match first, whatever its kind", () => {
     artist("Danny Brown");
     album("Danny");
-    node("credit", "Danny Tomczak");
+    person("Danny Tomczak");
     track("Danny Boy");
     expect(titles("Danny")[0]).toBe("Danny");
 
@@ -106,7 +114,7 @@ describe("search ranking (#463)", () => {
 
   it("an exact producer still comes before artists that only start with the query", () => {
     artist("Madlib Invazion");
-    node("credit", "Madlib");
+    person("Madlib");
     expect(titles("madlib")).toEqual(["Madlib", "Madlib Invazion"]);
   });
 
@@ -154,8 +162,9 @@ describe("search ranking (#463)", () => {
   it("reads listening and credits again once the library changes", () => {
     const busy = node("credit", "Rick Busy");
     const idle = node("credit", "Rick Idle");
-    const tracks = [track("I", { producer: busy }), track("J", { producer: busy })];
+    const tracks = [track("I", { producer: busy }), track("J", { producer: busy }), track("L", { producer: busy })];
     track("K", { producer: idle });
+    track("M", { producer: idle });
     expect(titles("rick")).toEqual(["Rick Busy", "Rick Idle"]);
     // A merge or recompute takes edges away without adding one: the next
     // revision shows it.
@@ -201,7 +210,7 @@ describe("search ranking (#463)", () => {
     for (let i = 0; i < 60; i++) artist(`Sam ${i}`, 60 - i);
     const records = Array.from({ length: 50 }, (_, i) => album(`Sam's Album ${i}`));
     for (let i = 0; i < 50; i++) track(`Sam Song ${i}`, { album: records[i] });
-    for (let i = 0; i < 5; i++) node("credit", `Sam Producer ${i}`);
+    for (let i = 0; i < 5; i++) person(`Sam Producer ${i}`);
 
     const hits = search(db, "sam", perKind(40));
     // The kind order decides the groups' order and the top result...
@@ -228,6 +237,29 @@ describe("search ranking (#463)", () => {
     ]);
   });
 
+  // Issue #603: the people chip finds the people the phone's people tab
+  // lists, everyone credited with any role on a track with a file.
+  it("finds a person credited only as a mixer, counting their tracks and plays as a producer's", () => {
+    const mixer = person("Rick Mixer", "mixed_by");
+    edge(track("Second"), mixer, "mixed_by");
+    person("Rick Producer");
+    expect(titles("rick")).toEqual(["Rick Mixer", "Rick Producer"]);
+    const played = track("Played Twice");
+    edge(played, node("credit", "Rick Player"), "performed_credit");
+    play(played, 2);
+    expect(titles("rick")).toEqual(["Rick Player", "Rick Mixer", "Rick Producer"]);
+  });
+
+  it("leaves out a credit node nothing credits with a role on a track with a file", () => {
+    person("Rick Credited", "mastered_by");
+    node("credit", "Rick Nobody");
+    edge(track("Not A Role"), node("credit", "Rick Featured"), "featured_artist");
+    const fileless = node("recording", "No File");
+    db.prepare("INSERT INTO recordings (node_id) VALUES (?)").run(fileless);
+    edge(fileless, node("credit", "Rick Fileless"), "produced_by");
+    expect(titles("rick")).toEqual(["Rick Credited"]);
+  });
+
   it("finds nothing for nothing, or for only punctuation", () => {
     artist("Danny Brown");
     expect(search(db, "", perKind(20))).toEqual([]);
@@ -240,7 +272,7 @@ describe("GET /search", () => {
   it("answers with the rows already in order, within the limit", async () => {
     const app = Fastify();
     await app.register(searchRoutes(db), { prefix: "/api/v1" });
-    node("credit", "Danny Tomczak");
+    person("Danny Tomczak");
     artist("Danny Brown");
     album("Danny");
     const res = await app.inject({ method: "GET", url: "/api/v1/search?q=Danny&limit=2" });
@@ -256,7 +288,7 @@ describe("GET /search", () => {
     for (let i = 0; i < 5; i++) artist(`Danny ${i}`);
     album("Danny's Album");
     track("Danny Boy");
-    node("credit", "Danny Tomczak");
+    person("Danny Tomczak");
     const shared = await app.inject({ method: "GET", url: "/api/v1/search?q=danny&perKind=2" });
     expect(kinds(shared.json())).toEqual(["artist", "artist", "release", "recording", "credit"]);
     // limit alone is the whole answer's cap, best first.

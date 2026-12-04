@@ -12,7 +12,7 @@ import type { MusicTarget } from '../panels/musicActions'
  * lays the results out, and what it says under a title, is its own.
  *
  * The server ranks (#463, routes/search.ts): an exact title first, then
- * artists, albums, tracks, then producers and engineers, each by how well
+ * artists, albums, tracks, then people (anyone credited with a role), each by how well
  * it matches and then by listening. The rows arrive in that order and keep
  * it; playlists, matched here by name, follow them.
  *
@@ -24,7 +24,7 @@ type Hit = { id: number; type: string; title: string }
 export type Playlist = { id: number; name: string; track_count: number }
 
 /* One row anything in a search can be: a graph node, or a playlist. A
- * credit is a producer or engineer. */
+ * credit is a person credited with a role on a track (#603). */
 export type Item = { key: string; kind: 'artist' | 'release' | 'recording' | 'credit' | 'playlist'; id: number; title: string }
 
 /* Each kind is its own group, and its own filter. */
@@ -36,7 +36,7 @@ const DEBOUNCE_MS = 120
 export const GROUP_LIMIT: Record<Item['kind'], number> = { artist: 3, release: 4, recording: 6, credit: 3, playlist: 3 }
 /** The most rows one kind shows under its filter. The server sends this many
  * of each kind (`perKind`), so a query that matches thousands of artists
- * still brings its albums, tracks and producers. */
+ * still brings its albums, tracks and people. */
 const FILTERED_LIMIT = 40
 
 /** The groups under the top result, on the desktop and the phone alike:
