@@ -88,6 +88,7 @@ describe("the trash routes", () => {
       { method: "POST" as const, url: "/api/v1/trash", payload: { nodeId: id } },
       { method: "GET" as const, url: "/api/v1/trash" },
       { method: "POST" as const, url: "/api/v1/trash/1/restore" },
+      { method: "POST" as const, url: "/api/v1/trash/1/forget" },
       { method: "DELETE" as const, url: "/api/v1/trash" },
     ]) {
       const res = await app.inject({ ...request, headers: as(other) });
@@ -99,6 +100,31 @@ describe("the trash routes", () => {
     // Nothing moved.
     expect(readdirSync(path.join(root, "Gamma/Third"))).toHaveLength(2);
     expect(album()).toBe(id);
+  });
+
+  // #615: a row that names a place outside the trash, as one from an old
+  // backup or edited by hand could.
+  it("report an item emptying refuses apart, mark it, and take it out of the list without touching the disk", async () => {
+    await app.inject({ method: "POST", url: "/api/v1/trash", headers: as(owner.token), payload: { nodeId: album() } });
+    const elsewhere = path.join(root, "not-the-trash");
+    mkdirSync(elsewhere);
+    db.prepare("UPDATE trash_moves SET trash_path = ?").run(elsewhere);
+    const itemId = (await app.inject({ method: "GET", url: "/api/v1/trash", headers: as(owner.token) })).json().items[0].id;
+
+    const emptied = await app.inject({ method: "DELETE", url: "/api/v1/trash", headers: as(owner.token) });
+    expect(emptied.json()).toEqual({ items: 0, fileCount: 0, bytes: 0, waiting: 0, refused: 1 });
+    const listed = (await app.inject({ method: "GET", url: "/api/v1/trash", headers: as(owner.token) })).json().items[0];
+    expect(listed.refused.reason).toBe("outside_trash");
+    expect(listed.refused.path).toBe(elsewhere);
+
+    const forgotten = await app.inject({ method: "POST", url: `/api/v1/trash/${itemId}/forget`, headers: as(owner.token) });
+    expect(forgotten.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/v1/trash", headers: as(owner.token) })).json().items).toEqual([]);
+    expect(existsSync(elsewhere)).toBe(true);
+    expect(readdirSync(path.join(root, TRASH_DIR, "Gamma/Third")).sort()).toEqual(["01 Third 1.flac", "02 Third 2.flac"]);
+
+    const again = await app.inject({ method: "POST", url: `/api/v1/trash/${itemId}/forget`, headers: as(owner.token) });
+    expect(again.statusCode).toBe(404);
   });
 
   it("refuse what isn't a track or an album", async () => {

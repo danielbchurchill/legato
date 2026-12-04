@@ -40,9 +40,19 @@ export type TrashItem = {
   fileCount: number
   bytes: number
   from: string[]
+  /** Why emptying leaves it on the disk, in the server's words, and the
+   * place on the disk that's about (#615): its row names a place that isn't
+   * safely inside the trash. Absent from a server older than #615. */
+  refused?: ItemRefusal | null
 }
 
+export type ItemRefusal = Refusal & { path: string }
+
 export type TrashList = { items: TrashItem[]; fileCount: number; bytes: number }
+
+/** DELETE /trash: what went, what waits for a drive, and what the server
+ * refused (absent from a server older than #615). */
+export type Emptied = { items: number; fileCount: number; bytes: number; waiting: number; refused?: number }
 
 export type Deleted = { item: TrashItem; deleted: { recordings: number[]; releases: number[]; files: number[] } }
 
@@ -79,8 +89,9 @@ export const fetchDeletePreview = (nodeId: number) => call<DeletePreview>(`/tras
 export const deleteToTrash = (nodeId: number) => call<Deleted>('/trash', json({ nodeId }))
 export const fetchTrash = () => call<TrashList>('/trash')
 export const restoreFromTrash = (id: number) => call<unknown>(`/trash/${id}/restore`, { method: 'POST' })
-export const emptyTrash = () =>
-  call<{ items: number; fileCount: number; bytes: number; waiting: number }>('/trash', { method: 'DELETE' })
+export const emptyTrash = () => call<Emptied>('/trash', { method: 'DELETE' })
+/** Takes an item emptying refuses out of the list; nothing on the disk changes (#615). */
+export const forgetTrashItem = (id: number) => call<unknown>(`/trash/${id}/forget`, { method: 'POST' })
 
 /* Which track or album the confirmation is open for. The row menu that
  * asks closes as it asks, so the question lives here, and one host per
@@ -174,7 +185,42 @@ export function trashTotal(list: TrashList): string {
   return `${plural(list.items.length, 'item')} · ${formatBytes(list.bytes)}`
 }
 
-/** The question "empty trash now" asks. */
+/** Items emptying will remove: every one but those the server refuses (#615). */
+export function removable(list: TrashList): TrashItem[] {
+  return list.items.filter((item) => !item.refused)
+}
+
+/** The question "empty trash now" asks. An item the server refuses isn't
+ * counted: it stays, and the sentence says so. */
 export function emptySentence(list: TrashList): string {
-  return `${filesAndSpace(list.fileCount, list.bytes)} will be removed from the disk for good. This can't be undone.`
+  const going = removable(list)
+  const fileCount = going.reduce((n, item) => n + item.fileCount, 0)
+  const bytes = going.reduce((n, item) => n + item.bytes, 0)
+  const staying = list.items.length - going.length
+  const stays =
+    staying === 0 ? '' : staying === 1 ? ' The item marked in the list stays where it is.' : ` The ${staying} items marked in the list stay where they are.`
+  return `${filesAndSpace(fileCount, bytes)} will be removed from the disk for good. This can't be undone.${stays}`
+}
+
+/** The toast after "empty trash now": what went, what waits for a drive
+ * that isn't connected, and what the server left on the disk because it
+ * isn't safely inside the trash (#615), which the list marks. */
+export function emptiedWords({ items, fileCount, bytes, waiting, refused = 0 }: Emptied): { title: string; description: string } {
+  const said: string[] = []
+  if (items > 0) said.push(`${filesAndSpace(fileCount, bytes)} removed for good.`)
+  if (waiting > 0) said.push(`${plural(waiting, 'item')} on a drive that isn't connected ${waiting === 1 ? 'waits' : 'wait'} for it.`)
+  if (refused > 0) {
+    said.push(
+      refused === 1
+        ? "1 item was left on the disk: it isn't safely inside the trash, so Legato won't remove it. It's marked in the list."
+        : `${refused} items were left on the disk: they aren't safely inside the trash, so Legato won't remove them. They're marked in the list.`,
+    )
+  }
+  if (said.length === 0) return { title: 'trash emptied', description: 'The trash was already empty.' }
+  return { title: items > 0 ? 'trash emptied' : 'nothing removed', description: said.join(' ') }
+}
+
+/** The question "take out of list" asks (#615). */
+export function forgetSentence(): string {
+  return 'Its files stay where they are: nothing on the disk is removed or moved. Legato forgets it, with the plays and favourites it was keeping for a restore.'
 }
