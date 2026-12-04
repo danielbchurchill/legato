@@ -1,23 +1,30 @@
 #!/usr/bin/env node
-// Checks that every way of stopping `npm run dev:instance` leaves nothing
-// listening on the instance's server or Vite port (#373):
+// Checks that every way of stopping `npm run dev:instance` stops all of it,
+// and leaves nothing listening on the instance's server or Vite port (#373):
 //
 //   node scripts/check-dev-instance-stop.mjs --server-port 8908 --vite-port 5188 --data-dir scratch.local/instance --rebuild
 //
 // For each stop it starts the instance the way a terminal would, as a job
 // in a process group of its own, waits until its server and Vite answer,
-// and then sends one of:
+// notes every process the instance is made of, and then sends one of:
 //
 //   npm     SIGTERM to the `npm run dev:instance` process alone
 //   script  SIGTERM to the node script under it (tauri-dev-instance.mjs)
 //   group   SIGTERM to the whole job's process group
 //   ctrl-c  SIGINT to the job's process group, which is what Ctrl-C does
 //
-// It passes once npm has exited and neither port answers. --stop picks the
-// stops (a comma-separated list; all four by default). --rebuild touches
-// src-tauri/src/lib.rs first and waits for `tauri dev` to rebuild and
-// restart the app, the way an edit does: the CLI kills the app outright to
-// do that, and the server the old app started used to keep the port.
+// It passes once npm has exited, neither port answers and none of the
+// processes it noted is still running. It waits up to STOP_WAIT_MS for
+// that, longer than the script gives a stop before it kills what's left.
+// --stop picks the stops (a comma-separated list; all four by default).
+// --rebuild touches src-tauri/src/lib.rs first and waits for `tauri dev` to
+// rebuild and restart the app, the way an edit does: the CLI kills the app
+// outright to do that, and the server the old app started used to keep the
+// port.
+//
+// Each stop starts an instance of its own. Whatever a failed stop leaves
+// running is listed, then stopped, so the next stop starts clean; if the
+// ports can't be freed, the check ends there.
 //
 // It opens the instance's window each time, and the first run from a fresh
 // checkout compiles the app. macOS and Linux only: Windows has no process
@@ -32,6 +39,7 @@ import { parseArgs } from "node:util";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const STOPS = ["npm", "script", "group", "ctrl-c"];
+const STOP_WAIT_MS = 20_000;
 const USAGE =
   "usage: node scripts/check-dev-instance-stop.mjs --server-port <port> --vite-port <port> --data-dir <dir>\n" +
   "         [--stop npm,script,group,ctrl-c] [--rebuild]";
@@ -90,27 +98,68 @@ async function until(what, timeoutMs, check) {
   throw new Error(`timed out after ${Math.round(timeoutMs / 1000)} s waiting for ${what}`);
 }
 
-// The node script, wherever it sits under npm: npm runs it through `sh -c`,
-// which may or may not exec it.
-function scriptPid(npmPid) {
-  const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
+function processTable() {
+  return execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,command="], { encoding: "utf8" })
     .split("\n")
-    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/))
     .filter(Boolean)
-    .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
-  const below = new Set([npmPid]);
+    .map(([, pid, ppid, pgid, command]) => ({ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), command }));
+}
+
+// Every process below `root`, each with how deep it is. The app's server is
+// in a process group of its own, and the CLI in another, so the job's group
+// alone doesn't name them all.
+function processesBelow(root, rows = processTable()) {
+  const depth = new Map([[root, 0]]);
   for (let grew = true; grew; ) {
     grew = false;
     for (const row of rows) {
-      if (below.has(row.ppid) && !below.has(row.pid)) {
-        below.add(row.pid);
+      if (depth.has(row.ppid) && !depth.has(row.pid)) {
+        depth.set(row.pid, depth.get(row.ppid) + 1);
         grew = true;
       }
     }
   }
-  const script = rows.find((row) => below.has(row.pid) && row.pid !== npmPid && row.command.includes("tauri-dev-instance.mjs"));
-  if (!script) throw new Error(`no tauri-dev-instance.mjs under npm (pid ${npmPid})`);
-  return script.pid;
+  return rows.filter((row) => row.pid !== root && depth.has(row.pid)).map((row) => ({ ...row, depth: depth.get(row.pid) }));
+}
+
+// Which of the noted processes still run: the same pid with the same command
+// line, which a process keeps when it's handed to init after its parent dies.
+// A zombie's command line isn't its own any more, and it holds no port.
+function stillRunning(noted) {
+  const now = new Map(processTable().map((row) => [row.pid, row]));
+  return noted.filter(({ pid, command }) => now.get(pid)?.command === command);
+}
+
+function describe(processes) {
+  return processes.map(({ pid, pgid, command }) => `    ${pid} (group ${pgid}) ${command.slice(0, 120)}`).join("\n");
+}
+
+// The node script, wherever it sits under npm. npm runs it through `sh -c`:
+// macOS's sh execs it, and Linux's dash stays as its parent, with the
+// script's name in its own command line. The script is the deepest match.
+function scriptPid(npmPid) {
+  const matches = processesBelow(npmPid).filter((row) => row.command.includes("tauri-dev-instance.mjs"));
+  if (!matches.length) throw new Error(`no tauri-dev-instance.mjs under npm (pid ${npmPid})`);
+  return matches.reduce((deepest, row) => (row.depth > deepest.depth ? row : deepest)).pid;
+}
+
+// Stops whatever the noted processes left running: SIGTERM, then SIGKILL,
+// to them and to their process groups, which also reaches anything they
+// started since they were noted. Never this check's own group.
+const ownGroup = processTable().find((row) => row.pid === process.pid)?.pgid;
+async function stopWhatsLeft(noted) {
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    const left = stillRunning(noted);
+    if (!left.length) return;
+    const groups = left.map(({ pgid }) => pgid).filter((pgid) => pgid > 1 && pgid !== ownGroup);
+    for (const target of new Set([...left.map(({ pid }) => pid), ...groups.map((pgid) => -pgid)])) {
+      try {
+        process.kill(target, signal);
+      } catch {}
+    }
+    for (let i = 0; i < 20 && stillRunning(noted).length; i++) await sleep(250);
+  }
 }
 
 async function check(stop) {
@@ -142,9 +191,17 @@ async function check(stop) {
   };
 
   const problems = [];
+  // Everything the instance is made of, npm included, noted again just
+  // before the stop.
+  let noted = [];
+  const note = () => {
+    const rows = processTable();
+    noted = [...rows.filter((row) => row.pid === job.pid), ...processesBelow(job.pid, rows)];
+  };
   try {
     await until("the instance's server and Vite", startTimeoutMs, async () => {
       await running("it to start");
+      note();
       return spawns() >= 1 && (await answers(serverPort)) && (await answers(vitePort));
     });
     console.log(`  ${stop}: running (npm pid ${job.pid})`);
@@ -166,37 +223,52 @@ async function check(stop) {
       console.log(`  ${stop}: rebuilt and restarted${problems.length ? `, but ${problems[0]}` : ""}`);
     }
 
+    note();
     const target = { npm: job.pid, script: scriptPid(job.pid), group: -job.pid, "ctrl-c": -job.pid }[stop];
     const signal = stop === "ctrl-c" ? "SIGINT" : "SIGTERM";
+    const sent = Date.now();
     process.kill(target, signal);
     const result = await Promise.race([exited, sleep(30_000).then(() => null)]);
     if (!result) throw new Error(`npm hadn't exited 30 s after the ${signal}`);
 
-    const left = [];
-    for (const [name, port] of [["server", serverPort], ["Vite", vitePort]]) {
-      // A listener that's on its way out can take a moment to close.
-      const deadline = Date.now() + 5_000;
-      while ((await answers(port)) && Date.now() < deadline) await sleep(250);
-      if (await answers(port)) left.push(`the ${name} port, ${port}`);
+    // The script gives a stop 10 s before it kills what's left of it.
+    const ports = [
+      ["server", serverPort],
+      ["Vite", vitePort],
+    ];
+    const listening = async () => {
+      const held = [];
+      for (const [name, port] of ports) if (await answers(port)) held.push(`the ${name} port, ${port}`);
+      return held;
+    };
+    let held = await listening();
+    let left = stillRunning(noted);
+    while ((held.length || left.length) && Date.now() - sent < STOP_WAIT_MS) {
+      await sleep(250);
+      held = await listening();
+      left = stillRunning(noted);
     }
-    if (left.length) problems.push(`something still listens on ${left.join(" and ")} after the ${signal}`);
-    if (problems.length) throw new Error(`${problems.join("; ")}; see ${logFile}`);
-    console.log(`  ${stop}: PASS (npm exited ${result.signal ?? result.code}, both ports free)`);
+    if (held.length) problems.push(`something still listens on ${held.join(" and ")} ${STOP_WAIT_MS / 1000} s after the ${signal}`);
+    if (left.length) problems.push(`${left.length} of the instance's processes still run ${STOP_WAIT_MS / 1000} s after the ${signal}:\n${describe(left)}`);
+    if (problems.length) throw new Error(`${problems.join(";\n    ")}\n    see ${logFile}`);
+    const seconds = ((Date.now() - sent) / 1000).toFixed(1);
+    console.log(`  ${stop}: PASS (npm exited ${result.signal ?? result.code}; all ${noted.length} processes gone and both ports free within ${seconds} s)`);
     return true;
   } catch (e) {
     console.log(`  ${stop}: FAIL: ${e.message}`);
-    // Whatever of the job is still running is stopped, so the next check
-    // starts clean. A server that outlived its app isn't in this group, and
-    // is reported above for whoever runs this to find.
-    if (!gone) {
-      try {
-        process.kill(-job.pid, "SIGTERM");
-      } catch {}
-      await Promise.race([exited, sleep(10_000)]);
-    }
     return false;
   } finally {
     log.end();
+    // Whatever of the instance is still running is stopped, so the next
+    // check starts clean.
+    if (!gone) note();
+    await stopWhatsLeft(noted);
+    await Promise.race([exited, sleep(5_000)]);
+    for (let i = 0; i < 40 && ((await answers(serverPort)) || (await answers(vitePort))); i++) await sleep(250);
+    if ((await answers(serverPort)) || (await answers(vitePort))) {
+      console.log(`check-dev-instance-stop: something still listens on ${serverPort} or ${vitePort} after the cleanup; stopping here`);
+      process.exit(1);
+    }
   }
 }
 
