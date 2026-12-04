@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import type { Database } from "../sqlite.js";
 import { openDb } from "../db.js";
+import { recompute } from "../recompute.js";
 import { deriveLocalEdges } from "./edges.js";
+import { deriveChangedLocalEdges } from "./localEdgesQueue.js";
 import { recordArtistCredit } from "./evidence.js";
 import { recordMusicBrainzArtist } from "./musicBrainzArtists.js";
 
@@ -140,5 +142,67 @@ describe("deriveLocalEdges — a guest the title names as X of Y or More X (#619
     deriveLocalEdges(db, fileId);
 
     expect(guests(recordingOf(fileId))).toEqual([URIE]);
+  });
+});
+
+// What makes the name inside the phrase known is another file arriving, and
+// nothing about the title's own file changes, so no trigger queues it. With
+// lookups off, no answer from MusicBrainz's search derives it again either:
+// #590's sweep after each pass (filesTheLibraryNowSplits) finds it.
+describe("a recompute's local edges — a phrase scanned before the album naming its guest (#619)", () => {
+  let rootId: number;
+
+  beforeEach(() => {
+    rootId = (db.prepare("INSERT INTO library_roots (path) VALUES ('/music') RETURNING id").get() as { id: number }).id;
+    db.prepare("INSERT INTO settings (key, value) VALUES ('enrichmentEnabled', 'false')").run();
+  });
+
+  function addFile(filePath: string, tags: Record<string, unknown>): { fileId: number; recording: number } {
+    const recording = (db.prepare("INSERT INTO nodes (type, title) VALUES ('recording', ?) RETURNING id").get(filePath) as { id: number }).id;
+    db.prepare("INSERT INTO recordings (node_id) VALUES (?)").run(recording);
+    const fileId = (
+      db
+        .prepare(
+          `INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size, match_source, tags_raw)
+           VALUES (?, ?, ?, datetime('now'), 0, 'mbid', ?) RETURNING id`,
+        )
+        .get(recording, rootId, filePath, JSON.stringify(tags)) as { id: number }
+    ).id;
+    return { fileId, recording };
+  }
+
+  it("links the name inside once the album that names it arrives", () => {
+    const me = addFile("/music/Headliner/First/1.flac", { artist: "Headliner", title: ME, album: "First" });
+    const snow = addFile("/music/Headliner/Second/1.flac", { artist: "Headliner", title: SNOW, album: "Second" });
+    recompute(db);
+    expect([guests(me.recording), guests(snow.recording)]).toEqual([[URIE], ["More Lana Del Rey"]]);
+
+    // A later scan reads their own albums, deriving each file as it goes.
+    for (const [filePath, artist] of [
+      ["/music/Brendon/Solo/1.flac", "Brendon Urie"],
+      ["/music/Lana/Born/1.flac", "Lana Del Rey"],
+    ] as const) {
+      deriveLocalEdges(db, addFile(filePath, { artist, album: filePath.split("/")[3] }).fileId);
+    }
+    expect([guests(me.recording), guests(snow.recording)]).toEqual([[URIE], ["More Lana Del Rey"]]);
+
+    expect(deriveChangedLocalEdges(db)).toEqual({ files: 4, everyFile: false });
+
+    expect([guests(me.recording), guests(snow.recording)]).toEqual([["Brendon Urie"], ["Lana Del Rey"]]);
+    expect(db.prepare("SELECT COUNT(*) AS jobs FROM enrich_jobs").get()).toEqual({ jobs: 0 });
+    // Found once: the next run has nothing to derive.
+    expect(deriveChangedLocalEdges(db)).toEqual({ files: 0, everyFile: false });
+  });
+
+  // A band named "X of Y" whose X is an artist passes the sweep's first
+  // test, and is read with its recording's own evidence, which keeps it.
+  it("derives no band with of in its name again, though the library knows a name inside it", () => {
+    addFile("/music/Daughter of Swords/Dawnbreaker/1.flac", { artist: "Daughter of Swords", album: "Dawnbreaker" });
+    addFile("/music/Somebody/Song/1.flac", { artist: "Somebody", title: "Song (feat. Daughter of Swords)", album: "Song" });
+    addFile("/music/Daughter/Youth/1.flac", { artist: "Daughter", album: "Youth" });
+    recompute(db);
+
+    addFile("/music/Other/1.flac", { artist: "Someone Else", album: "Other" });
+    expect(deriveChangedLocalEdges(db)).toEqual({ files: 1, everyFile: false });
   });
 });

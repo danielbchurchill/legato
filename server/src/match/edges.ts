@@ -1,6 +1,7 @@
 import type { Database } from "../sqlite.js";
 import {
   extraCreditedArtists,
+  guestPhraseMayNameInside,
   namesAtJoiners,
   splitArtistCredit,
   splitJoinedNames,
@@ -374,10 +375,13 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
 // recording whose performer line still credits one, or, from #591, whose
 // title's feature clause does. It reads every artist node's title, by an
 // index whose first column is the type: there's no index on what a title
-// contains, and the titles with a joiner are few.
+// contains, and the titles with a joiner are few. Issue #619: and the
+// artist nodes named "X of Y" or "More X", which a title's guest is
+// credited as until something knows X.
 const JOINED_LINES_SQL = `SELECT DISTINCT n.title, e.from_node AS recording FROM nodes n
     JOIN edges e ON e.to_node = n.id AND e.source = 'local' AND e.type IN ('performed_by', 'featured_artist')
-   WHERE n.type = 'artist' AND (instr(n.title, ',') > 0 OR instr(n.title, '&') > 0)`;
+   WHERE n.type = 'artist' AND (instr(n.title, ',') > 0 OR instr(n.title, '&') > 0
+     OR instr(lower(n.title), ' of ') > 0 OR lower(n.title) LIKE 'more %')`;
 
 /** Issue #590: the present files of every recording that still credits a
  *  line joined by "," or "&" as one artist, when its line, split again
@@ -407,7 +411,7 @@ export function filesTheLibraryNowSplits(db: Database): number[] {
   const recordings = new Set<number>();
   for (const { title, recording } of lines) {
     if (recordings.has(recording)) continue;
-    if (splitArtistCredit(title, withLibrary([], nodeExists)).length < 2) continue;
+    if (splitArtistCredit(title, withLibrary([], nodeExists)).length < 2 && !guestPhraseMayNameInside(title, nodeExists)) continue;
     const tags = parseTagsRaw((lastFile.get(recording) as { tags_raw: string | null } | undefined)?.tags_raw ?? null);
     if (!tags) continue;
     const evidence = performerEvidence(db, recording, tags);

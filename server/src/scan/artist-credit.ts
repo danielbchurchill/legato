@@ -518,6 +518,14 @@ export function titleHasGuestPhrase(title: string | null | undefined): boolean {
   return titleGuestNames(title, []).some((name) => namesInside(collapseSpaces(name)).length > 0);
 }
 
+/** Issue #619: whether a guest credited whole as "X of Y" or "More X"
+ *  might now be the name inside it, because that name is an artist at all.
+ *  The cheap first test of match/edges.ts's filesTheLibraryNowSplits, as
+ *  splitting with `isArtist` alone is for a joined line. */
+export function guestPhraseMayNameInside(name: string, isArtist: (name: string) => boolean): boolean {
+  return namesInside(collapseSpaces(name)).some(isArtist);
+}
+
 /** Issue #619: the names to ask MusicBrainz's artist search about next for
  *  the guests a title names as "X of Y" or "More X": the whole phrase
  *  first, and only if it isn't an artist, the names inside it. None for a
