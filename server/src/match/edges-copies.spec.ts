@@ -4,6 +4,7 @@ import { openDb } from "../db.js";
 import { deriveLocalEdges, deriveRecordingEdges, filesTheLibraryNowSplits } from "./edges.js";
 import { LOCAL_EDGE_RULES_HASH } from "./localEdgeRules.js";
 import { deriveChangedLocalEdges } from "./localEdgesQueue.js";
+import { recompute } from "../recompute.js";
 
 // Issue #618: a recording with several files (copies a collapse put on one
 // recording) takes its local edges from all of its present files together,
@@ -259,6 +260,57 @@ describe("a recompute's local edges when a copy comes or goes (#618)", () => {
 
     expect(deriveChangedLocalEdges(db)).toEqual({ files: 2, everyFile: true });
     expect(edgesOf(recording)).toEqual(["performed_by Pearl", "released_in 2009", "appears_on Pearl Live", "produced_by Ruby"]);
+  });
+});
+
+describe("albums that share a track (#618)", () => {
+  it("lists the track on both, each with the year its own copies carry, the track itself the earliest", () => {
+    const shared = newRecording();
+    addCopy(shared, "/music/Pearl - Shore/03 Tide.flac", {
+      title: "Tide",
+      artist: "Pearl",
+      album: "Shore",
+      trackNo: 3,
+      releaseDate: "1966",
+    });
+    addCopy(shared, "/music/Pearl - Best Of/07 Tide.flac", {
+      title: "Tide",
+      artist: "Pearl",
+      album: "Best Of",
+      trackNo: 7,
+      releaseDate: "1976",
+    });
+    addCopy(newRecording(), "/music/Pearl - Shore/01 Sand.flac", {
+      title: "Sand",
+      artist: "Pearl",
+      album: "Shore",
+      trackNo: 1,
+      releaseDate: "1966",
+    });
+    addCopy(newRecording(), "/music/Pearl - Best Of/01 Late.flac", {
+      title: "Late",
+      artist: "Pearl",
+      album: "Best Of",
+      trackNo: 1,
+      releaseDate: "1976",
+    });
+    recompute(db);
+
+    expect(linked(shared, "released_in")).toEqual(["1966"]);
+    const albums = db
+      .prepare(
+        `SELECT n.title, a.track_count AS tracks, a.year_min AS yearMin, a.year_max AS yearMax
+           FROM albums a JOIN nodes n ON n.id = a.node_id ORDER BY n.title`,
+      )
+      .all();
+    expect(albums).toEqual([
+      { title: "Best Of", tracks: 2, yearMin: 1976, yearMax: 1976 },
+      { title: "Shore", tracks: 2, yearMin: 1966, yearMax: 1966 },
+    ]);
+    // The track is filed under the album of its oldest copy.
+    expect(db.prepare("SELECT n.title FROM recordings r JOIN nodes n ON n.id = r.album_node_id WHERE r.node_id = ?").get(shared)).toEqual({
+      title: "Shore",
+    });
   });
 });
 
