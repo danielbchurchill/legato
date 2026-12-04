@@ -126,7 +126,7 @@ export function applyMemberRelations(
 // backup, which matters because most prunes run on a start with no
 // migration, where openDb takes none.
 
-type NodeReference = { table: string; column: string };
+export type NodeReference = { table: string; column: string };
 
 function quote(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
@@ -134,8 +134,9 @@ function quote(name: string): string {
 
 // Every column that holds a node id, read from the schema's own foreign
 // keys the way match/people.ts reads them, so a table a later migration adds
-// is covered without anyone remembering to list it here.
-function nodeReferences(db: Database): NodeReference[] {
+// is covered without anyone remembering to list it here. Issue #617:
+// entities/unusedPeople.ts reads them the same way.
+export function nodeReferences(db: Database): NodeReference[] {
   const tables = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
     .all() as { name: string }[];

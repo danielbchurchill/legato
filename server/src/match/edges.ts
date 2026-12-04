@@ -163,7 +163,9 @@ function stillUsed(db: Database, id: number): boolean {
 // one artist again, and the node its first name has, which took the whole
 // line's favourite, connections and map position when it split (above),
 // gives them back, if nothing else still credits it. The line's other
-// names are left as they are.
+// names are left as they are here. Issue #617: one that nothing credits
+// any more goes in the recompute after, unless it carries something of the
+// owner's (entities/unusedPeople.ts).
 function retireIntoKeptLines(db: Database, dropped: number[], after: Set<number>, evidence: ArtistEvidence): void {
   if (!evidence.byHand) return;
   for (const wholeId of after) {
