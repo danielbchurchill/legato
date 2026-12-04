@@ -196,10 +196,16 @@ function insertEdge(db: Database, fromNode: number, toNode: number, type: string
 // (scan/tags.ts), same as the original three; there was never an M7
 // dependency here, just an unexamined assumption.
 //
-// Re-derives from scratch on every call: deletes this recording's own
+// Re-derives from scratch on every call: deletes the recording's own
 // source='local' edges first, then reinserts. The WHERE clause is scoped to
 // source='local' specifically — never touches source='manual' rows, which
 // is the actual mechanism behind "manual edges survive re-scan" (M5).
+//
+// Issue #618: a recording's local edges come from every present file it
+// has, read together (deriveRecording below), not from the one file asked
+// for. Derived one file at a time, a track with two copies took its edges
+// from whichever was derived last, so a duplicate without a year tag took
+// the year away. Deriving any file of a recording derives the recording.
 //
 // Issue #281: one transaction per call. recompute() derives files on its own connection
 // (recompute.ts) while a scan, the watcher or the enrichment worker can be
@@ -217,40 +223,105 @@ function insertEdge(db: Database, fromNode: number, toNode: number, type: string
 // whose recomputeEntities decides every track's at once: refreshed one file
 // at a time, they cost a 30,000-album recompute about 24 s more.
 export function deriveLocalEdges(db: Database, fileId: number, albums?: AlbumFolders): void {
+  const file = db.prepare("SELECT recording_node_id AS recording FROM files WHERE id = ?").get(fileId) as
+    | { recording: number }
+    | undefined;
+  if (file) deriveRecordingLocalEdges(db, file.recording, albums);
+}
+
+/** Issue #618: derives one recording's local edges from all its present
+ *  files, in one transaction. */
+export function deriveRecordingLocalEdges(db: Database, recordingNodeId: number, albums?: AlbumFolders): void {
   db.transaction(() => {
-    deriveFileEdges(db, fileId, albums);
-    if (albums) return;
-    const file = db.prepare("SELECT recording_node_id AS recording FROM files WHERE id = ?").get(fileId) as
-      | { recording: number }
-      | undefined;
-    if (file) refreshTrackKeys(db, [file.recording]);
+    deriveRecording(db, recordingNodeId, albums);
+    if (!albums) refreshTrackKeys(db, [recordingNodeId]);
   })();
 }
 
-type FileRow = {
-  recording_node_id: number;
+type CopyRow = {
+  id: number;
   file_path: string;
   disc_no: number | null;
   track_no: number | null;
   tags_raw: string | null;
 };
 
-function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | undefined): void {
-  const file = db
-    .prepare("SELECT recording_node_id, file_path, disc_no, track_no, tags_raw FROM files WHERE id = ?")
-    .get(fileId) as FileRow | undefined;
-  if (!file) return;
+type Copy = CopyRow & { tags: LocalTags };
 
-  const tags = parseTagsRaw(file.tags_raw);
-  const recordingNodeId = file.recording_node_id;
+const COPY_COLUMNS = "id, file_path, disc_no, track_no, tags_raw";
+
+// Issue #618: the files a recording's local edges come from, in file id
+// order: its present files, or, for a recording with none, every file it
+// has, so a recording derived after its last file went (a merge override
+// on a missing file) is derived from what it had rather than left with
+// nothing. A file whose tags can't be read gives nothing, as it always
+// has.
+function copiesOf(db: Database, recordingNodeId: number): Copy[] {
+  let rows = db
+    .prepare(`SELECT ${COPY_COLUMNS} FROM files WHERE recording_node_id = ? AND missing_since IS NULL ORDER BY id`)
+    .all(recordingNodeId) as CopyRow[];
+  if (rows.length === 0) {
+    rows = db.prepare(`SELECT ${COPY_COLUMNS} FROM files WHERE recording_node_id = ? ORDER BY id`).all(recordingNodeId) as CopyRow[];
+  }
+  return rows.flatMap((row) => {
+    const tags = parseTagsRaw(row.tags_raw);
+    return tags ? [{ ...row, tags }] : [];
+  });
+}
+
+// Issue #618: the ARTISTS values of every copy are evidence about the
+// recording, not about the copy that carries them, so each copy's line is
+// split with all of them. A copy tagged "Smith & Jones" with ARTISTS
+// [Smith, Jones] and a copy tagged the same without them credit the same
+// two people.
+function pooledEvidenceTags(copies: readonly { tags: LocalTags }[]): { artists: string[]; featuredArtists: string[] } {
+  return {
+    artists: copies.flatMap(({ tags }) => tags.artists ?? []),
+    featuredArtists: copies.flatMap(({ tags }) => tags.featuredArtists ?? []),
+  };
+}
+
+// Issue #618: how a recording's copies combine, which only matters when
+// they disagree. A copy with nothing to say about something (no year, no
+// producer tag) never takes away what another copy says.
+//  - People (performers, featured artists, producers, engineers): everyone
+//    any copy credits. A credit on one copy is a credit on the recording,
+//    and the person it names is no less on the track for a duplicate that
+//    leaves them out. Copies are read in file id order, so the first
+//    performer of the oldest copy stays the track's artist (everything that
+//    needs one artist takes the first edge).
+//  - Album: every album a copy is in. The same recording in two album
+//    folders (an album and a compilation, say) is a track of both, and
+//    each album lists it. Filed under one, the other album was short of
+//    the tracks it shares, and adding the compilation took them off the
+//    album. The first edge, the oldest copy's album, is the one the map
+//    and the Tracks table file the track under.
+//  - Label: every label a copy names, since the track is on each copy's
+//    album.
+//  - Year: one, the earliest any copy carries. A recording came out once,
+//    and a reissue's or a compilation's date is later than that, the same
+//    reasoning that has the year read the original date first (M-7, below).
+//    The year's readers (the albums' year range, the map, articles) take a
+//    recording's one year.
+// Identical edges are written once.
+function deriveRecording(db: Database, recordingNodeId: number, albums: AlbumFolders | undefined): void {
+  const copies = copiesOf(db, recordingNodeId);
   const before = localPersonTargets(db, recordingNodeId);
 
   db.prepare("DELETE FROM edges WHERE from_node = ? AND source = 'local'").run(recordingNodeId);
 
-  if (!tags) {
+  if (copies.length === 0) {
     if (before.length > 0) markBoundMayHaveShrunk(db);
     return;
   }
+
+  const written = new Set<string>();
+  const edge = (toNode: number, type: string) => {
+    const key = `${type}\0${toNode}`;
+    if (written.has(key)) return;
+    written.add(key);
+    insertEdge(db, recordingNodeId, toNode, type);
+  };
 
   // One edge per artist the credit names, in credit order. A single ARTIST
   // tag routinely carries several artists ("JPEGMAFIA; Danny Brown"), and
@@ -265,18 +336,20 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // which the separators alone never do (match/evidence.ts). Issue #590:
   // that includes the library, when every name on the line is already an
   // artist from some other line, so such a line splits as it's scanned.
-  const performers = performerEvidence(db, recordingNodeId, tags);
-  const credit = splitArtistCredit(tags.artist, performers);
-  // The tag's MusicBrainz artist id is the first credited artist's, so it
-  // only says who a name is when the credit names one artist.
-  const performerMbid = credit.length === 1 ? tags.mbArtistId : null;
+  const performers = performerEvidence(db, recordingNodeId, pooledEvidenceTags(copies));
   // The artist nodes this recording credits as performer or guest, so a
   // guest its title names again isn't linked twice (#591).
   const performerNodes = new Set<number>();
-  for (const name of credit) {
-    const performer = findOrCreatePerson(db, "artist", name, performerMbid);
-    insertEdge(db, recordingNodeId, performer, "performed_by");
-    performerNodes.add(performer);
+  for (const { tags } of copies) {
+    const credit = splitArtistCredit(tags.artist, performers);
+    // The tag's MusicBrainz artist id is the first credited artist's, so it
+    // only says who a name is when the credit names one artist.
+    const performerMbid = credit.length === 1 ? tags.mbArtistId : null;
+    for (const name of credit) {
+      const performer = findOrCreatePerson(db, "artist", name, performerMbid);
+      edge(performer, "performed_by");
+      performerNodes.add(performer);
+    }
   }
   // M-7: derived from the same originaldate-first precedence releaseDate
   // itself uses (scan/tags.ts) — previously this read music-metadata's own
@@ -284,33 +357,34 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // originaldate the release_date column already preferred. A Mobile
   // Fidelity reissue's DATE tag disagreeing with the original recording
   // year is exactly the real case that produced wrong year nodes.
-  const year = extractYear(tags.releaseDate);
-  if (year != null) {
-    insertEdge(db, recordingNodeId, findOrCreateNode(db, "year", String(year)), "released_in");
+  const years = copies.map(({ tags }) => extractYear(tags.releaseDate)).filter((year): year is number => year != null);
+  if (years.length > 0) {
+    edge(findOrCreateNode(db, "year", String(Math.min(...years))), "released_in");
   }
   // Issue #465: the album is its title without a disc suffix, by the artist
   // its folder's files agree on, or a compilation in its folder
   // (match/albumIdentity.ts), not the ALBUM tag alone.
   // The same facts match/releases.ts's ALBUM_FILE_COLUMNS reads for its
   // folder's other files.
-  const album = albumIdentityOf(
-    db,
-    {
-      id: fileId,
-      path: file.file_path,
-      album: tags.album ?? null,
-      albumartist: tags.albumartist ?? null,
-      artist: tags.artist ?? null,
-      discNo: file.disc_no ?? tags.discNo ?? null,
-      trackNo: file.track_no ?? tags.trackNo ?? null,
-    },
-    albums,
-  );
-  if (album) {
-    insertEdge(db, recordingNodeId, findOrCreateRelease(db, album), "appears_on");
+  for (const copy of copies) {
+    const { tags } = copy;
+    const album = albumIdentityOf(
+      db,
+      {
+        id: copy.id,
+        path: copy.file_path,
+        album: tags.album ?? null,
+        albumartist: tags.albumartist ?? null,
+        artist: tags.artist ?? null,
+        discNo: copy.disc_no ?? tags.discNo ?? null,
+        trackNo: copy.track_no ?? tags.trackNo ?? null,
+      },
+      albums,
+    );
+    if (album) edge(findOrCreateRelease(db, album), "appears_on");
   }
-  if (tags.label) {
-    insertEdge(db, recordingNodeId, findOrCreateNode(db, "label", tags.label), "released_on");
+  for (const { tags } of copies) {
+    if (tags.label) edge(findOrCreateNode(db, "label", tags.label), "released_on");
   }
   // Producer/engineer are credit-role people, kept as 'credit' nodes rather
   // than 'artist' nodes — a studio engineer isn't a collection entity the
@@ -320,15 +394,17 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // split when MusicBrainz credits its people one by one. Only the evidence
   // splits these lines, not the separators: producer tags have never been
   // split on ";" or "feat.", and #273 didn't ask for that.
-  const credited = tags.producer || tags.engineer ? creditEvidence(db, recordingNodeId, performers) : [];
-  for (const line of tags.producer ?? []) {
-    for (const name of splitJoinedNames(line, credited)) {
-      insertEdge(db, recordingNodeId, findOrCreatePerson(db, "credit", name), "produced_by");
+  const credited = copies.some(({ tags }) => tags.producer || tags.engineer)
+    ? creditEvidence(db, recordingNodeId, performers)
+    : [];
+  for (const { tags } of copies) {
+    for (const line of tags.producer ?? []) {
+      for (const name of splitJoinedNames(line, credited)) edge(findOrCreatePerson(db, "credit", name), "produced_by");
     }
   }
-  for (const line of tags.engineer ?? []) {
-    for (const name of splitJoinedNames(line, credited)) {
-      insertEdge(db, recordingNodeId, findOrCreatePerson(db, "credit", name), "engineered_by");
+  for (const { tags } of copies) {
+    for (const line of tags.engineer ?? []) {
+      for (const name of splitJoinedNames(line, credited)) edge(findOrCreatePerson(db, "credit", name), "engineered_by");
     }
   }
   // Featured artists, unlike producers/engineers, are performers — they get
@@ -340,10 +416,12 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // existed: those tags_raw rows still list every ARTISTS value, ensemble
   // fragments included. On a fresh scan this is a no-op, scan/tags.ts
   // having already applied the same rule.
-  for (const name of extraCreditedArtists(tags.artist, tags.featuredArtists)) {
-    const guest = findOrCreatePerson(db, "artist", name);
-    insertEdge(db, recordingNodeId, guest, "featured_artist");
-    performerNodes.add(guest);
+  for (const { tags } of copies) {
+    for (const name of extraCreditedArtists(tags.artist, tags.featuredArtists)) {
+      const guest = findOrCreatePerson(db, "artist", name);
+      edge(guest, "featured_artist");
+      performerNodes.add(guest);
+    }
   }
   // Issue #591: and the guests the title names, "Song (feat. Danny Brown)",
   // the way plenty of taggers and most store downloads credit them. Each is
@@ -351,11 +429,13 @@ function deriveFileEdges(db: Database, fileId: number, albums: AlbumFolders | un
   // guest the artist tag or the ARTISTS tag already credits keeps the one
   // edge they gave. The title is only read: the recording keeps it as
   // tagged, and no file is written.
-  for (const name of titleFeaturedArtists(tags.title, performers)) {
-    const guest = findOrCreatePerson(db, "artist", name);
-    if (performerNodes.has(guest)) continue;
-    insertEdge(db, recordingNodeId, guest, "featured_artist");
-    performerNodes.add(guest);
+  for (const { tags } of copies) {
+    for (const name of titleFeaturedArtists(tags.title, performers)) {
+      const guest = findOrCreatePerson(db, "artist", name);
+      if (performerNodes.has(guest)) continue;
+      edge(guest, "featured_artist");
+      performerNodes.add(guest);
+    }
   }
 
   if (before.length === 0) return;
@@ -392,30 +472,34 @@ const JOINED_LINES_SQL = `SELECT DISTINCT n.title, e.from_node AS recording FROM
  *  after a whole joined line. Each is first tried against the names that
  *  are artist nodes at all, which costs one index lookup a name, and only
  *  a line that passes is split with its recording's own evidence. The
- *  check reads the file derived last, whose tags its recording's edges
- *  come from, so a file it picks always changes when it's derived, and a
- *  line is never picked twice. */
+ *  check reads every present file of the recording, as its edges come
+ *  from all of them (#618): a line any of them still credits whole stays,
+ *  so a file it picks always changes when it's derived, and a line is
+ *  never picked twice. */
 export function filesTheLibraryNowSplits(db: Database): number[] {
   const lines = db.prepare(JOINED_LINES_SQL).all() as { title: string; recording: number }[];
   if (lines.length === 0) return [];
 
   const nodeExists = (name: string) => findArtistByName(db, name) !== undefined;
-  const lastFile = db.prepare(
-    "SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL ORDER BY id DESC LIMIT 1",
-  );
+  const presentTags = db.prepare("SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL ORDER BY id");
 
   const recordings = new Set<number>();
   for (const { title, recording } of lines) {
     if (recordings.has(recording)) continue;
     if (splitArtistCredit(title, withLibrary([], nodeExists)).length < 2) continue;
-    const tags = parseTagsRaw((lastFile.get(recording) as { tags_raw: string | null } | undefined)?.tags_raw ?? null);
-    if (!tags) continue;
-    const evidence = performerEvidence(db, recording, tags);
-    const credited = [
-      ...splitArtistCredit(tags.artist, evidence),
-      ...extraCreditedArtists(tags.artist, tags.featuredArtists),
-      ...titleFeaturedArtists(tags.title, evidence),
-    ].map(artistNameKey);
+    const copies = (presentTags.all(recording) as { tags_raw: string | null }[]).flatMap((row) => {
+      const tags = parseTagsRaw(row.tags_raw);
+      return tags ? [{ tags }] : [];
+    });
+    if (copies.length === 0) continue;
+    const evidence = performerEvidence(db, recording, pooledEvidenceTags(copies));
+    const credited = copies
+      .flatMap(({ tags }) => [
+        ...splitArtistCredit(tags.artist, evidence),
+        ...extraCreditedArtists(tags.artist, tags.featuredArtists),
+        ...titleFeaturedArtists(tags.title, evidence),
+      ])
+      .map(artistNameKey);
     if (!credited.includes(artistNameKey(title))) recordings.add(recording);
   }
 
@@ -423,12 +507,11 @@ export function filesTheLibraryNowSplits(db: Database): number[] {
   return [...recordings].flatMap((recording) => (files.all(recording) as { id: number }[]).map((row) => row.id));
 }
 
-/** Re-derives every present file of one recording, for evidence that
+/** Re-derives one recording from its present files, for evidence that
  *  arrives after the scan: a MusicBrainz match, or a file's ARTISTS tag
- *  read again (enrich/artistCredit.ts). */
+ *  read again (enrich/artistCredit.ts). A recording with no present file
+ *  is left as it is. */
 export function deriveRecordingEdges(db: Database, recordingNodeId: number): void {
-  const files = db
-    .prepare("SELECT id FROM files WHERE recording_node_id = ? AND missing_since IS NULL ORDER BY id")
-    .all(recordingNodeId) as { id: number }[];
-  for (const { id } of files) deriveLocalEdges(db, id);
+  const present = db.prepare("SELECT 1 FROM files WHERE recording_node_id = ? AND missing_since IS NULL LIMIT 1").get(recordingNodeId);
+  if (present) deriveRecordingLocalEdges(db, recordingNodeId);
 }

@@ -1,7 +1,7 @@
 import type { Database } from "../sqlite.js";
 import { writeInChunks } from "../writeInChunks.js";
 import { albumFolder } from "./albumIdentity.js";
-import { deriveLocalEdges, filesTheLibraryNowSplits } from "./edges.js";
+import { deriveRecordingLocalEdges, filesTheLibraryNowSplits } from "./edges.js";
 import { LOCAL_EDGE_RULES_HASH } from "./localEdgeRules.js";
 import { ALBUM_FOLDER_SQL, AlbumFolders, albumFolderParams } from "./releases.js";
 
@@ -18,6 +18,12 @@ import { ALBUM_FOLDER_SQL, AlbumFolders, albumFolderParams } from "./releases.js
 // or "&" the library would now split (match/edges.ts's
 // filesTheLibraryNowSplits), which no trigger can queue: what changed is
 // another file, and nothing in it names the joined line.
+//
+// Issue #618: a recording's edges come from all its present files, so each
+// file asked for derives its recording, once however many of its files are
+// asked for, and its copies in other album folders count too. Migration
+// 0063's triggers queue a recording's other copies when one of its files
+// leaves it.
 
 type Pending = { id: number; path: string };
 
@@ -45,6 +51,18 @@ function filesInAlbumFolders(db: Database, folders: Set<string>): number[] {
   return [...ids].sort((a, b) => a - b);
 }
 
+// The recordings of the given files, each once, in the order of their first
+// file given.
+function recordingsOf(db: Database, fileIds: number[]): number[] {
+  const statement = db.prepare("SELECT recording_node_id AS recording FROM files WHERE id = ?");
+  const recordings = new Set<number>();
+  for (const id of fileIds) {
+    const row = statement.get(id) as { recording: number } | undefined;
+    if (row) recordings.add(row.recording);
+  }
+  return [...recordings];
+}
+
 export type DerivedLocalEdges = { files: number; everyFile: boolean };
 
 /** Derives the local edges of every file the queue asks for, or of every
@@ -59,12 +77,19 @@ export function deriveChangedLocalEdges(db: Database): DerivedLocalEdges {
   const files = everyFile
     ? (db.prepare("SELECT id FROM files WHERE missing_since IS NULL ORDER BY id").all() as { id: number }[]).map((r) => r.id)
     : filesInAlbumFolders(db, new Set(pending.map((p) => albumFolder(p.path))));
+  const recordings = everyFile
+    ? (
+        db
+          .prepare("SELECT recording_node_id AS id FROM files WHERE missing_since IS NULL GROUP BY recording_node_id ORDER BY MIN(id)")
+          .all() as { id: number }[]
+      ).map((r) => r.id)
+    : recordingsOf(db, files);
 
-  // Each file is its own transaction (match/edges.ts); a piece of them
+  // Each recording is its own transaction (match/edges.ts); a piece of them
   // commits together, rather than every statement on its own. Issue #465:
   // each album folder is read once for the whole pass.
   const albums = new AlbumFolders(db);
-  writeInChunks(db, files, (id) => deriveLocalEdges(db, id, albums));
+  writeInChunks(db, recordings, (recording) => deriveRecordingLocalEdges(db, recording, albums));
 
   // Issue #590: a line joined by "," or "&" splits once every name on it is
   // an artist the library knows from another line, and a file that arrived
@@ -74,7 +99,7 @@ export function deriveChangedLocalEdges(db: Database): DerivedLocalEdges {
   // libraryArtists counts only lines that name it without the library), so
   // one sweep after the pass is all it takes.
   const splits = filesTheLibraryNowSplits(db);
-  writeInChunks(db, splits, (id) => deriveLocalEdges(db, id, albums));
+  writeInChunks(db, recordingsOf(db, splits), (recording) => deriveRecordingLocalEdges(db, recording, albums));
 
   // Only once every file above has committed: a run that stops partway
   // leaves the queue, and the stored rules, for the next one to finish.

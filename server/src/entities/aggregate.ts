@@ -1,5 +1,6 @@
 import type { Database } from "../sqlite.js";
 import { writeInChunks } from "../writeInChunks.js";
+import { albumFolder } from "../match/albumIdentity.js";
 import { pickMode } from "./mode.js";
 import { findBridgeMembers, MEMBER_EDGES_SQL, type MemberEdge } from "./bridges.js";
 
@@ -50,6 +51,7 @@ export function computeAlbumAggregates(
   performedBy: EdgeRef[],
   recordingDurationMs: Map<number, number | null>,
   recordingYear: Map<number, number | null>,
+  copyYears: AlbumCopyYears = new Map(),
 ): AlbumAggregate[] {
   const recordingsByRelease = new Map<number, number[]>();
   for (const e of appearsOn) {
@@ -68,8 +70,11 @@ export function computeAlbumAggregates(
   for (const [releaseNodeId, recordingIds] of recordingsByRelease) {
     const totalDurationMs = recordingIds.reduce((sum, id) => sum + (recordingDurationMs.get(id) ?? 0), 0);
 
+    // Issue #618: a track with copies on more than one album counts the
+    // year its copies on this album carry (albumCopyYears below).
+    const ownYears = copyYears.get(releaseNodeId);
     const years = recordingIds
-      .map((id) => recordingYear.get(id))
+      .map((id) => (ownYears?.has(id) ? ownYears.get(id) : recordingYear.get(id)))
       .filter((y): y is number => y != null && !Number.isNaN(y));
 
     const artistCounts = new Map<number, number>();
@@ -137,6 +142,77 @@ export function computeArtistAggregates(appearsOn: EdgeRef[], performerEdges: Ed
     trackCount: tracks.size,
     albumCount: albumsByArtist.get(nodeId)?.size ?? 0,
   }));
+}
+
+/** Issue #618: album → track → the year that track's copies on that album
+ *  carry, or null when they carry none. Only for tracks with copies on
+ *  more than one album. */
+export type AlbumCopyYears = Map<number, Map<number, number | null>>;
+
+// Issue #618: a track's year (its released_in edge, match/edges.ts) is the
+// earliest any of its copies carries, the year it first came out, and a
+// track whose copies are in two album folders is on both albums. An album's
+// year is when that album came out, which is what its own files say: a 1976
+// compilation that shares a track with a 1966 album is still 1976, as it
+// was when each track was on one album. So for a track on several albums,
+// each album counts the year of the copies in its own album folders, the
+// folders its node is keyed by (match/releases.ts's folder keys). A copy
+// none of whose folders it is, as when another album holds the folder key,
+// leaves the album the track's year.
+//
+// Only recordings with more than one file are read, found from the index on
+// files.recording_node_id alone, so a library without copies reads no file.
+function albumCopyYears(db: Database, appearsOn: EdgeRef[]): AlbumCopyYears {
+  const shared = (
+    db.prepare("SELECT recording_node_id AS id FROM files GROUP BY recording_node_id HAVING COUNT(*) > 1").all() as { id: number }[]
+  ).map((r) => r.id);
+  const result: AlbumCopyYears = new Map();
+  if (shared.length === 0) return result;
+
+  const albumsOf = new Map<number, number[]>();
+  for (const e of appearsOn) albumsOf.set(e.fromNode, [...(albumsOf.get(e.fromNode) ?? []), e.toNode]);
+  const copiesOf = db.prepare(
+    `SELECT file_path AS path, CASE WHEN json_valid(tags_raw) THEN json_extract(tags_raw, '$.releaseDate') END AS date
+       FROM files WHERE recording_node_id = ? AND missing_since IS NULL`,
+  );
+  const folderKeys = db.prepare(`SELECT key FROM release_keys WHERE node_id = ? AND key LIKE '["folder",%'`);
+  const foldersOf = new Map<number, Set<string>>();
+  const albumFolders = (album: number) => {
+    let folders = foldersOf.get(album);
+    if (!folders) {
+      folders = new Set(
+        (folderKeys.all(album) as { key: string }[]).flatMap(({ key }) => {
+          try {
+            const folder = (JSON.parse(key) as unknown[])[2];
+            return typeof folder === "string" ? [folder] : [];
+          } catch {
+            return [];
+          }
+        }),
+      );
+      foldersOf.set(album, folders);
+    }
+    return folders;
+  };
+
+  for (const recording of shared) {
+    const albums = albumsOf.get(recording);
+    if (!albums || albums.length < 2) continue;
+    const copies = (copiesOf.all(recording) as { path: string; date: unknown }[]).map((copy) => ({
+      folder: albumFolder(copy.path),
+      year: typeof copy.date === "string" && /^\d{4}/.test(copy.date) ? Number(copy.date.slice(0, 4)) : null,
+    }));
+    for (const album of albums) {
+      const folders = albumFolders(album);
+      const own = copies.filter((copy) => folders.has(copy.folder));
+      if (own.length === 0) continue;
+      const years = own.map((copy) => copy.year).filter((year): year is number => year != null);
+      let byRecording = result.get(album);
+      if (!byRecording) result.set(album, (byRecording = new Map()));
+      byRecording.set(recording, years.length > 0 ? Math.min(...years) : null);
+    }
+  }
+  return result;
 }
 
 export type ArtistRelease = {
@@ -330,7 +406,7 @@ export function recomputeEntities(db: Database): void {
     .all() as { nodeId: number; year: number | null }[];
   const recordingYear = new Map(yearRows.map((r) => [r.nodeId, r.year]));
 
-  const albums = computeAlbumAggregates(appearsOn, performedBy, recordingDurationMs, recordingYear);
+  const albums = computeAlbumAggregates(appearsOn, performedBy, recordingDurationMs, recordingYear, albumCopyYears(db, appearsOn));
   const artists = computeArtistAggregates(appearsOn, performerEdges);
   // Issue #466: a member with no tracks who links two of these artists gets
   // a row with none, which places them on the map (entities/bridges.ts).
