@@ -41,7 +41,10 @@ const TRACKS: TrackRow[] = [
     dateAdded: '2026-10-01 00:00:00',
   },
 ]
-const CREDITS: CreditRow[] = [{ id: 300, name: 'Tom Wilson', roles: ['producer', 'engineer'], tracks: 23 }]
+const CREDITS: CreditRow[] = [
+  { id: 300, name: 'Tom Wilson', roles: ['producer', 'engineer'], tracks: 23 },
+  { id: 301, name: 'Ana Faderman', roles: ['mixer'], tracks: 1 },
+]
 
 const PAGES: Record<string, unknown[]> = {
   '/library/albums': ALBUMS,
@@ -208,7 +211,7 @@ describe('the phone library tab', () => {
     await choose(container, 'tracks')
     expect(sortLine(container)).toBe('1 track · title A–Z')
     await choose(container, 'people')
-    expect(sortLine(container)).toBe('1 person · name A–Z')
+    expect(sortLine(container)).toBe('2 people · name A–Z')
     expect(requests.some((url) => url.pathname.endsWith('/library/credits'))).toBe(true)
   })
 
@@ -231,6 +234,19 @@ describe('the phone library tab', () => {
     expect(person.textContent).toContain('23 tracks')
     await act(async () => person.click())
     expect(onOpenNode).toHaveBeenCalledWith(300)
+  })
+
+  // #603: everyone credited with a role, not only producers and engineers.
+  it('lists a person credited only as a mixer, saying so', async () => {
+    const { container, onOpenNode } = await render()
+    await choose(container, 'people')
+    const person = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="People"] button')].find((b) =>
+      b.textContent?.includes('Ana Faderman'),
+    )!
+    expect([...person.querySelectorAll('span span')].map((line) => line.textContent)).toEqual(['Ana Faderman', 'mixer'])
+    expect(person.textContent).toContain('1 track')
+    await act(async () => person.click())
+    expect(onOpenNode).toHaveBeenCalledWith(301)
   })
 
   it('has no layout to show without a music folder, and sends you to the map to add one', async () => {

@@ -102,10 +102,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(onApplied = vi.fn()) {
+function mount(onApplied = vi.fn(), sheet = false) {
   act(() => {
     root = createRoot(container)
-    root.render(<AlbumReleaseMatch albumId={12} onApplied={onApplied} />)
+    root.render(<AlbumReleaseMatch albumId={12} sheet={sheet} onApplied={onApplied} />)
   })
   return onApplied
 }
@@ -216,6 +216,69 @@ describe('AlbumReleaseMatch', () => {
     await act(async () => button('Match 2 tracks').click())
     await settle()
     expect(container.textContent).toContain('01.flac: EACCES')
+  })
+})
+
+// #616: the review takes the place of the field that has focus, so focus
+// moves to the review, and back to what opened it on cancel.
+describe.each([
+  ['desktop', false],
+  ['phone sheet', true],
+])('AlbumReleaseMatch keeps focus (%s)', (_, sheet) => {
+  const field = () => container.querySelector('input[aria-label="MusicBrainz release link or ID"]') as HTMLInputElement
+  const heading = () => [...container.querySelectorAll('h3')].find((h) => h.textContent === 'review before matching')
+
+  async function returnInField() {
+    type('https://musicbrainz.org/release/1d4ad9cb-5c11-4c3c-a3c8-8f4b3d4a8e81')
+    act(() => field().focus())
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    await settle()
+  }
+
+  async function press(name: string) {
+    const target = button(name)
+    act(() => target.focus())
+    await act(async () => target.click())
+    await settle()
+  }
+
+  it("moves to the review's heading on Return in the field, and back to the field on cancel", async () => {
+    mount(vi.fn(), sheet)
+    await returnInField()
+    expect(heading()).toBeTruthy()
+    expect(document.activeElement).toBe(heading())
+
+    await press('cancel')
+    expect(document.activeElement).toBe(field())
+  })
+
+  it('goes back to Look up on cancel when that was what asked', async () => {
+    mount(vi.fn(), sheet)
+    type('https://musicbrainz.org/release/1d4ad9cb-5c11-4c3c-a3c8-8f4b3d4a8e81')
+    await press('Look up')
+    expect(document.activeElement).toBe(heading())
+
+    await press('cancel')
+    expect(document.activeElement).toBe(button('Look up'))
+  })
+
+  it('goes back to the field once the match is applied', async () => {
+    mount(vi.fn(), sheet)
+    await returnInField()
+    await press('Match 2 tracks')
+    expect(container.textContent).toContain('Matched 2 tracks from The White Album.')
+    expect(document.activeElement).toBe(field())
+  })
+
+  it('stays with what asked when the link is refused', async () => {
+    reviewAnswer = { status: 422, body: { error: "That isn't a MusicBrainz release." } }
+    mount(vi.fn(), sheet)
+    type('https://example.com/')
+    await press('Look up')
+    expect(container.textContent).toContain("That isn't a MusicBrainz release.")
+    expect(document.activeElement).toBe(button('Look up'))
   })
 })
 

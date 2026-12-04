@@ -62,6 +62,7 @@ import m0059_matches_by_hand from "./0059_matches_by_hand.sql" with { type: "tex
 import m0060_artist_line_decisions from "./0060_artist_line_decisions.sql" with { type: "text" };
 import m0061_people_by_role from "./0061_people_by_role.sql" with { type: "text" };
 import m0062_musicbrainz_artist_names from "./0062_musicbrainz_artist_names.sql" with { type: "text" };
+import m0063_local_edges_copies from "./0063_local_edges_copies.sql" with { type: "text" };
 import m0065_tag_edit_line_decisions from "./0065_tag_edit_line_decisions.sql" with { type: "text" };
 
 export interface MigrationFile {
@@ -130,5 +131,6 @@ export const MIGRATIONS: MigrationFile[] = [
   { version: 60, file: "0060_artist_line_decisions.sql", sql: m0060_artist_line_decisions },
   { version: 61, file: "0061_people_by_role.sql", sql: m0061_people_by_role },
   { version: 62, file: "0062_musicbrainz_artist_names.sql", sql: m0062_musicbrainz_artist_names },
+  { version: 63, file: "0063_local_edges_copies.sql", sql: m0063_local_edges_copies },
   { version: 65, file: "0065_tag_edit_line_decisions.sql", sql: m0065_tag_edit_line_decisions },
 ];

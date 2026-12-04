@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useWsEvent } from '../hooks/useWs'
 import { AlertDialog } from '../ui/Dialog'
-import { plural } from '../ui/format'
 import { useToast } from '../ui/toastContext'
-import { emptySentence, emptyTrash, fetchTrash, filesAndSpace, restoreFromTrash, type Refusal, type TrashItem, type TrashList } from './trashApi'
+import {
+  emptiedWords,
+  emptySentence,
+  emptyTrash,
+  fetchTrash,
+  forgetSentence,
+  forgetTrashItem,
+  restoreFromTrash,
+  type Refusal,
+  type TrashItem,
+  type TrashList,
+} from './trashApi'
 
 /* What's in the trash (#593), for Settings on the desktop and the phone:
  * fetched once, and again whenever the server says the trash changed (a
@@ -34,12 +44,16 @@ function isTrashList(value: unknown): value is TrashList {
 
 /* Restore and empty, for both lists: what's being put back (so its button
  * can say so), and the emptying's question, asked in an AlertDialog. Each
- * says how it went in a toast. */
+ * says how it went in a toast. And for an item the server won't empty
+ * (#615), taking it out of the list, after a question that says its files
+ * stay where they are. */
 export function useTrashActions(list: TrashList | null) {
   const toast = useToast()
   const [restoring, setRestoring] = useState<ReadonlySet<number>>(new Set())
   const [asking, setAsking] = useState(false)
   const [emptying, setEmptying] = useState(false)
+  const [forgetting, setForgetting] = useState<TrashItem | null>(null)
+  const [forgetBusy, setForgetBusy] = useState(false)
 
   const restore = useCallback(
     (item: TrashItem) => {
@@ -67,30 +81,51 @@ export function useTrashActions(list: TrashList | null) {
         toast.show({ title: "couldn't empty the trash", description: result.refusal.error })
         return
       }
-      const { items, fileCount, bytes, waiting } = result.value
-      toast.show({
-        title: 'trash emptied',
-        description:
-          `${filesAndSpace(fileCount, bytes)} removed for good.` +
-          (waiting > 0 ? ` ${plural(waiting, 'item')} on a drive that isn't connected ${waiting === 1 ? 'waits' : 'wait'} for it.` : '') +
-          (items === 0 && waiting === 0 ? ' The trash was already empty.' : ''),
-      })
+      toast.show(emptiedWords(result.value))
     })
   }, [toast])
 
+  const forget = useCallback(() => {
+    const item = forgetting
+    if (!item) return
+    setForgetBusy(true)
+    void forgetTrashItem(item.id).then((result) => {
+      setForgetBusy(false)
+      setForgetting(null)
+      toast.show(
+        result.ok
+          ? { title: 'taken out of the list', description: `${item.title} · its files stay where they are` }
+          : { title: "couldn't take it out of the list", description: result.refusal.error },
+      )
+    })
+  }, [forgetting, toast])
+
   const dialog = (
-    <AlertDialog
-      open={asking && list != null}
-      onCancel={() => setAsking(false)}
-      onConfirm={empty}
-      title="Empty the trash?"
-      description={list ? emptySentence(list) : ''}
-      confirmLabel={emptying ? 'emptying…' : 'empty trash'}
-      destructive
-      busy={emptying}
-      className="w-[min(420px,calc(100vw-32px))]"
-    />
+    <>
+      <AlertDialog
+        open={asking && list != null}
+        onCancel={() => setAsking(false)}
+        onConfirm={empty}
+        title="Empty the trash?"
+        description={list ? emptySentence(list) : ''}
+        confirmLabel={emptying ? 'emptying…' : 'empty trash'}
+        destructive
+        busy={emptying}
+        className="w-[min(420px,calc(100vw-32px))]"
+      />
+      <AlertDialog
+        open={forgetting != null}
+        onCancel={() => setForgetting(null)}
+        onConfirm={forget}
+        title={forgetting ? `Take ${forgetting.title} out of the list?` : ''}
+        description={forgetSentence()}
+        confirmLabel={forgetBusy ? 'taking it out…' : 'take out of list'}
+        destructive
+        busy={forgetBusy}
+        className="w-[min(420px,calc(100vw-32px))]"
+      />
+    </>
   )
 
-  return { restoring, restore, askToEmpty: () => setAsking(true), dialog }
+  return { restoring, restore, askToEmpty: () => setAsking(true), askToForget: (item: TrashItem) => setForgetting(item), dialog }
 }

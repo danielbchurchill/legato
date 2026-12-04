@@ -272,6 +272,12 @@ describe("a recompute's local edges (#323)", () => {
     const tagged = db.prepare("INSERT INTO nodes (type, title) VALUES ('artist', ?) RETURNING id");
     tagged.get("Wilburys");
     const the = (tagged.get("The Wilburys") as { id: number }).id;
+    // As the membership crawl finds it: an artist no track credits, kept by
+    // its members (#617, entities/unusedPeople.ts).
+    db.prepare("INSERT INTO edges (from_node, to_node, type, source) VALUES (?, ?, 'member_of', 'musicbrainz')").run(
+      (tagged.get("George") as { id: number }).id,
+      the,
+    );
     const { recording } = addFile("/music/W/1.flac", { artist: "Wilburys", album: "Vol. 1", mbArtistId: "mb-wilburys" });
     recompute(db);
     expect(linked(recording, "performed_by")).toEqual(["Wilburys"]);

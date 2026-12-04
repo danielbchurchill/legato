@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode, type Ref } from 'react'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { SectionLabel } from '../ui/SectionLabel'
@@ -7,6 +7,7 @@ import { TextField } from '../ui/TextField'
 import { formatDuration, plural } from '../ui/format'
 import { API } from './useNodeDetail'
 import { appliedLine, trackNumber, type Applied, type ReleaseReview } from './releaseMatchWords'
+import { focusedElement, useFocusNext } from './useFocusNext'
 
 /* An album's MusicBrainz release, set by hand (#594), on its metadata tab,
  * on the desktop and in the phone's sheet. The owner pastes the release's
@@ -16,7 +17,11 @@ import { appliedLine, trackNumber, type Applied, type ReleaseReview } from './re
  * write revertable from Library health. The album keeps its names.
  *
  * The server does the pairing and words every reason a file wasn't placed
- * (server/src/enrich/manualMatch.ts, releasePairing.ts). */
+ * (server/src/enrich/manualMatch.ts, releasePairing.ts).
+ *
+ * The review takes the place of the field, so focus moves with it (#616):
+ * to the review's heading as it opens, and back to the field, or the Look up
+ * button if that's what asked, when it's cancelled or applied. */
 
 type Phase = { kind: 'enter' } | { kind: 'review'; review: ReleaseReview } | { kind: 'done'; applied: Applied; title: string }
 
@@ -44,34 +49,56 @@ export function AlbumReleaseMatch({ albumId, sheet = false, onApplied }: { album
   const [phase, setPhase] = useState<Phase>({ kind: 'enter' })
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const fieldRef = useRef<HTMLInputElement>(null)
+  const lookUpRef = useRef<HTMLButtonElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  // Return in the field, or the Look up button by keyboard.
+  const askedFromButton = useRef(false)
+  const focusNext = useFocusNext()
+  const opener = () => {
+    const button = lookUpRef.current
+    return askedFromButton.current && button && !button.disabled ? button : fieldRef.current
+  }
 
   const lookUp = async () => {
     const value = reference.trim()
     if (!value || busy) return
+    askedFromButton.current = document.activeElement === lookUpRef.current
     setBusy(true)
     setProblem(null)
     const result = await post<ReleaseReview>(`/hygiene/release-match/${albumId}`, { reference: value })
     setBusy(false)
-    if (result.ok) setPhase({ kind: 'review', review: result.value })
-    else setProblem(result.error)
+    if (result.ok) {
+      focusNext(() => headingRef.current)
+      setPhase({ kind: 'review', review: result.value })
+    } else {
+      // The button was disabled while it looked, which drops its focus.
+      focusNext(opener)
+      setProblem(result.error)
+    }
   }
 
   const apply = async (review: ReleaseReview) => {
     if (busy) return
+    const from = focusedElement()
     setBusy(true)
     setProblem(null)
     const result = await post<Applied>(`/hygiene/release-match/${albumId}/apply`, { token: review.token })
     setBusy(false)
     if (!result.ok) {
+      focusNext(() => from)
       setProblem(result.error)
       return
     }
+    // The note saying what it did is a status, read out where focus lands.
+    focusNext(() => fieldRef.current)
     setReference('')
     setPhase({ kind: 'done', applied: result.value, title: review.release.title ?? 'the release' })
     onApplied()
   }
 
   const cancel = () => {
+    focusNext(opener)
     setPhase({ kind: 'enter' })
     setProblem(null)
   }
@@ -83,6 +110,7 @@ export function AlbumReleaseMatch({ albumId, sheet = false, onApplied }: { album
         sheet={sheet}
         busy={busy}
         problem={problem}
+        headingRef={headingRef}
         onApply={() => void apply(phase.review)}
         onCancel={cancel}
       />
@@ -106,6 +134,7 @@ export function AlbumReleaseMatch({ albumId, sheet = false, onApplied }: { album
           size={sheet ? 'lg' : 'md'}
           className="flex-1"
           label="MusicBrainz release link or ID"
+          ref={fieldRef}
           placeholder="musicbrainz.org/release/…"
           value={reference}
           onChange={(value) => {
@@ -114,7 +143,7 @@ export function AlbumReleaseMatch({ albumId, sheet = false, onApplied }: { album
           }}
           onEnter={() => void lookUp()}
         />
-        <Button variant="secondary" size={sheet ? 'sheet' : 'md'} type="submit" disabled={!reference.trim() || busy}>
+        <Button ref={lookUpRef} variant="secondary" size={sheet ? 'sheet' : 'md'} type="submit" disabled={!reference.trim() || busy}>
           {busy ? 'Looking up…' : 'Look up'}
         </Button>
       </form>
@@ -153,6 +182,7 @@ function Review({
   sheet,
   busy,
   problem,
+  headingRef,
   onApply,
   onCancel,
 }: {
@@ -160,6 +190,7 @@ function Review({
   sheet: boolean
   busy: boolean
   problem: string | null
+  headingRef: Ref<HTMLHeadingElement>
   onApply: () => void
   onCancel: () => void
 }) {
@@ -169,7 +200,7 @@ function Review({
   const facts = [release.artist, release.date, discs > 1 ? `${discs} discs` : null, plural(release.tracks, 'track')].filter(Boolean)
   return (
     <section className="mt-[14px] flex flex-col gap-[12px]" aria-label="Review the release">
-      <SectionLabel>review before matching</SectionLabel>
+      <SectionLabel headingRef={headingRef}>review before matching</SectionLabel>
 
       <div className="flex flex-col gap-[2px] rounded-[var(--radius-card)] bg-[var(--color-wash)] p-[12px]">
         <span className="text-[length:var(--text-body)] leading-[20px] font-medium [overflow-wrap:anywhere] text-[var(--color-ink)]">

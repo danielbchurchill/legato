@@ -497,10 +497,10 @@ describe("GET /library/credits", () => {
     });
   });
 
-  it("leaves out artists, other kinds of credit, and tracks without a file", async () => {
+  it("leaves out artists, lines that credit no role, and tracks without a file", async () => {
     // A producer who also performs is the artist node (#273), listed under artists.
     edge(makeRecording("Track"), makeNode("artist", "Performer"), "produced_by");
-    edge(makeRecording("Track"), makeNode("credit", "Session Player"), "performed_credit");
+    edge(makeRecording("Track"), makeNode("credit", "Not A Role"), "featured_artist");
     const left = makeNode("recording", "Left Behind");
     db.prepare("INSERT INTO recordings (node_id) VALUES (?)").run(left);
     edge(left, makeNode("credit", "Orphaned"), "produced_by");
@@ -509,6 +509,43 @@ describe("GET /library/credits", () => {
     edge(missing, makeNode("credit", "Still Drawn"), "produced_by");
 
     expect(await names()).toEqual(["Still Drawn"]);
+  });
+
+  // Issue #603: everyone the map has a place for (CREDIT_ROLE_EDGES), not
+  // only producers and engineers.
+  it("lists a person credited only as a mixer, with what they did", async () => {
+    const mixer = makeNode("credit", "Ana Faderman");
+    for (let i = 0; i < 2; i++) edge(makeRecording("Track"), mixer, "mixed_by");
+
+    expect(await getCredits()).toEqual({ items: [{ id: mixer, name: "Ana Faderman", roles: ["mixer"], tracks: 2 }], total: 1 });
+  });
+
+  it("lists everyone credited with any role, each role once, in the map's order", async () => {
+    const roles = [
+      ["mastered_by", "Bob Ludwig", "mastering engineer"],
+      ["performed_credit", "Session Player", "player"],
+      ["arranged_by", "Arranger", "arranger"],
+      ["conducted_by", "Conductor", "conductor"],
+      ["remixed_by", "Remixer", "remixer"],
+      ["dj_mixed_by", "DJ", "DJ mixer"],
+    ] as const;
+    for (const [type, name] of roles) edge(makeRecording("Track"), makeNode("credit", name), type);
+    const many = makeNode("credit", "Does Everything");
+    const track = makeRecording("Track");
+    for (const type of ["performed_credit", "mixed_by", "produced_by", "engineered_by"]) edge(track, many, type);
+    edge(track, many, "performed_credit");
+
+    const listed = (await getCredits()).items as { name: string; roles: string[]; tracks: number }[];
+    expect(listed.map(({ name, roles }) => [name, roles])).toEqual([
+      ["Arranger", ["arranger"]],
+      ["Bob Ludwig", ["mastering engineer"]],
+      ["Conductor", ["conductor"]],
+      ["DJ", ["DJ mixer"]],
+      ["Does Everything", ["producer", "engineer", "mixer", "player"]],
+      ["Remixer", ["remixer"]],
+      ["Session Player", ["player"]],
+    ]);
+    expect(listed.find((person) => person.name === "Does Everything")!.tracks).toBe(1);
   });
 
   it("sorts by name without regard to case or accents, either way, and pages with the whole count", async () => {
@@ -529,7 +566,7 @@ describe("GET /library/credits", () => {
     const track = makeRecording("Track");
     for (let i = 0; i < 4; i++) edge(track, makeNode("credit", `Credit ${i}`), "produced_by");
     const prepare = spyOn(db, "prepare");
-    const reads = () => prepare.mock.calls.filter(([sql]) => sql.includes("MAX(e.type = 'produced_by')")).length;
+    const reads = () => prepare.mock.calls.filter(([sql]) => sql.includes("group_concat(DISTINCT e.type)")).length;
 
     for (let offset = 0; offset < 4; offset += 2) await getCredits(`?limit=2&offset=${offset}`);
     await getCredits("?dir=desc");

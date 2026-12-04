@@ -35,11 +35,40 @@ export type ArtistRow = {
   releases: number
 }
 
-/** A producer or engineer (GET /library/credits), on how many tracks. */
+/** What a person did on a track, in the Words table's nouns (the server's
+ * routes/library.ts, ROLE_NOUNS). */
+export type CreditRole =
+  | 'producer'
+  | 'engineer'
+  | 'mixer'
+  | 'mastering engineer'
+  | 'player'
+  | 'arranger'
+  | 'conductor'
+  | 'remixer'
+  | 'DJ mixer'
+
+/** Each line that credits a person with a role, and what it makes them, in
+ * the order a person's roles are listed: the server's own table, for the
+ * people the graph already holds (the search palette). */
+export const CREDIT_ROLE_NOUNS: Readonly<Record<string, CreditRole>> = {
+  produced_by: 'producer',
+  engineered_by: 'engineer',
+  mixed_by: 'mixer',
+  mastered_by: 'mastering engineer',
+  performed_credit: 'player',
+  arranged_by: 'arranger',
+  conducted_by: 'conductor',
+  remixed_by: 'remixer',
+  dj_mixed_by: 'DJ mixer',
+}
+
+/** Someone credited with a role (GET /library/credits): what they did, and
+ * on how many tracks. */
 export type CreditRow = {
   id: number
   name: string
-  roles: ('producer' | 'engineer')[]
+  roles: CreditRole[]
   tracks: number
 }
 
