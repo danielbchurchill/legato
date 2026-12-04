@@ -22,8 +22,9 @@ import { deriveRecordingEdges } from "./edges.js";
  * Nothing is written to the files: the decision lives in the database. A
  * rename of one of the artists afterwards is #464's, which rewrites each
  * line that names them, so "Willie Nelson & Somebody" renamed from
- * "Somebody" writes "Willie Nelson & Somebody Else" into the files, a line
- * this decision no longer keys, and the next derive decides it afresh. */
+ * "Somebody" writes "Willie Nelson & Somebody Else" into the files. The
+ * decision follows it there (#614, tagwrite/lineDecisions.ts), and comes
+ * back when the rename is reverted. */
 
 type TagLines = { artist?: string | null; title?: string | null };
 

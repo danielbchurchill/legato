@@ -1,0 +1,14 @@
+-- Issue #614: renaming an artist (#464) carries the owner's decisions
+-- about joined lines (0060's artist_line_decisions, #595) along with it. A
+-- split that named the artist keeps its names with the one renamed, and a
+-- line kept whole is kept whole under its new text. tagwrite/lineDecisions.ts
+-- moves them when the first of the edit's writes is approved, and puts them
+-- back as they were when the last one is reverted, as rename.ts does with
+-- the node's name.
+--
+-- line_decisions is what it moved, as a JSON array: each decision as it
+-- was (its whole row, id and date included, so it comes back unchanged), as
+-- it became, any decision it replaced at the new line, and whether the old
+-- one was taken away once no file carried its line. NULL when the edit
+-- moved none.
+ALTER TABLE tag_edits ADD COLUMN line_decisions TEXT;

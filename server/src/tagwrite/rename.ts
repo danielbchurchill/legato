@@ -4,6 +4,7 @@ import { artistMbidOf, artistsByKeyQuery, isSameSpelling } from "../match/artist
 import { mergeNodeInto } from "../match/people.js";
 import { albumIdentitiesWith, findOrCreateRelease, findRelease } from "../match/releases.js";
 import type { FieldDiff } from "./diff.js";
+import { moveLineDecisions, restoreLineDecisions, settleLineDecisions } from "./lineDecisions.js";
 
 /* Issue #464: what an edit does to an artist's or an album's node.
  *
@@ -34,7 +35,12 @@ import type { FieldDiff } from "./diff.js";
  *
  * The rename happens when the first of an edit's writes is approved, and is
  * undone when the last one is reverted. A merge isn't undone: the review
- * says so before it's approved. */
+ * says so before it's approved.
+ *
+ * Issue #614: an artist's rename carries the owner's decisions about joined
+ * lines that name them along with it (lineDecisions.ts), at the same moments,
+ * and puts them back on the last revert whether the node was renamed or
+ * merged: the files then carry the old lines again. */
 
 export type TagEditRow = {
   id: number;
@@ -43,6 +49,7 @@ export type TagEditRow = {
   new_title: string | null;
   claimed_keys: string | null;
   applied: "renamed" | "merged" | null;
+  line_decisions: string | null;
 };
 
 type NodeRow = { id: number; type: string; title: string };
@@ -173,17 +180,23 @@ function claimIdentities(db: Database, nodeId: number, identities: AlbumIdentity
 export function applyNodeEdit(db: Database, editId: number): number | null {
   const edit = db.prepare("SELECT * FROM tag_edits WHERE id = ?").get(editId) as TagEditRow | undefined;
   if (!edit) return null;
-  if (edit.applied) return edit.node_id;
+  if (edit.applied) {
+    // Another of its writes, approved one at a time from Library health.
+    settleLineDecisions(db, edit.id);
+    return edit.node_id;
+  }
   const node = nodeRow(db, edit.node_id);
   if (!node) return null;
 
   const identities = node.type === "release" ? identitiesAfter(db, editedFiles(db, edit.id)) : [];
   const target = mergeTarget(db, node, edit.new_title, identities);
+  const movesDecisions = node.type === "artist" && edit.old_title != null && edit.new_title != null;
   db.transaction(() => {
     if (target) {
       // Moves this edit's node_id along with everything else.
       mergeNodeInto(db, node.id, target.id);
       db.prepare("UPDATE tag_edits SET applied = 'merged' WHERE id = ?").run(edit.id);
+      if (movesDecisions) moveLineDecisions(db, edit.id, edit.old_title!, edit.new_title!);
       return;
     }
     const claimed = node.type === "release" ? claimIdentities(db, node.id, identities) : [];
@@ -194,8 +207,18 @@ export function applyNodeEdit(db: Database, editId: number): number | null {
     if (retitled || claimed.length > 0) {
       db.prepare("UPDATE tag_edits SET applied = 'renamed', claimed_keys = ? WHERE id = ?").run(JSON.stringify(claimed), edit.id);
     }
+    if (movesDecisions) moveLineDecisions(db, edit.id, edit.old_title!, edit.new_title!);
   })();
   return target?.id ?? node.id;
+}
+
+/** After one of an edit's written files is reverted: the node and the
+ *  decisions it moved go back once none of its files is written any more,
+ *  and until then each old decision is back while a file carries its line. */
+export function afterRevert(db: Database, editId: number): void {
+  const written = db.prepare("SELECT 1 FROM tag_writes WHERE edit_id = ? AND status = 'written' LIMIT 1").get(editId);
+  if (written) settleLineDecisions(db, editId);
+  else undoNodeEdit(db, editId);
 }
 
 /** Puts a renamed node back under its old name, once none of the edit's
@@ -205,24 +228,28 @@ export function applyNodeEdit(db: Database, editId: number): number | null {
  *  this one, which keeps its id and everything on it. */
 export function undoNodeEdit(db: Database, editId: number): void {
   const edit = db.prepare("SELECT * FROM tag_edits WHERE id = ?").get(editId) as TagEditRow | undefined;
-  if (!edit || edit.applied !== "renamed") return;
-  const node = nodeRow(db, edit.node_id);
-  if (!node) return;
+  if (!edit) return;
+  const node = edit.applied === "renamed" ? nodeRow(db, edit.node_id) : null;
 
   db.transaction(() => {
-    if (node.type === "artist" && edit.old_title != null) {
-      const { sql, params } = artistsByKeyQuery(edit.old_title);
-      for (const { id } of db.prepare(sql).all(...params) as { id: number }[]) {
-        const other = nodeRow(db, id)!;
-        if (other.id !== node.id && isSameSpelling(other.title, edit.old_title)) mergeNodeInto(db, other.id, node.id);
+    if (node) {
+      if (node.type === "artist" && edit.old_title != null) {
+        const { sql, params } = artistsByKeyQuery(edit.old_title);
+        for (const { id } of db.prepare(sql).all(...params) as { id: number }[]) {
+          const other = nodeRow(db, id)!;
+          if (other.id !== node.id && isSameSpelling(other.title, edit.old_title)) mergeNodeInto(db, other.id, node.id);
+        }
       }
+      const claimed = edit.claimed_keys ? (JSON.parse(edit.claimed_keys) as string[]) : [];
+      const forget = db.prepare("DELETE FROM release_keys WHERE key = ? AND node_id = ?");
+      for (const key of claimed) forget.run(key, node.id);
+      if (edit.old_title != null) {
+        db.prepare("UPDATE nodes SET title = ?, updated_at = datetime('now') WHERE id = ?").run(edit.old_title, node.id);
+      }
+      db.prepare("UPDATE tag_edits SET applied = NULL, claimed_keys = NULL WHERE id = ?").run(edit.id);
     }
-    const claimed = edit.claimed_keys ? (JSON.parse(edit.claimed_keys) as string[]) : [];
-    const forget = db.prepare("DELETE FROM release_keys WHERE key = ? AND node_id = ?");
-    for (const key of claimed) forget.run(key, node.id);
-    if (edit.old_title != null) {
-      db.prepare("UPDATE nodes SET title = ?, updated_at = datetime('now') WHERE id = ?").run(edit.old_title, node.id);
-    }
-    db.prepare("UPDATE tag_edits SET applied = NULL, claimed_keys = NULL WHERE id = ?").run(edit.id);
+    // After the node has its old name back, so the tracks derived again
+    // find it. A merged node stays merged, and its decisions still go back.
+    restoreLineDecisions(db, edit.id);
   })();
 }

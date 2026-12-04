@@ -6,7 +6,7 @@ import { revertTagWrite } from "../tagwrite/writer.js";
 import { writeTagWriteRow } from "../tagwrite/rows.js";
 import type { TagFields } from "../tagwrite/fields.js";
 import { filesForNode, planNodeEdit, validateChanges } from "../tagwrite/nodeEdit.js";
-import { applyNodeEdit, identitiesAfter, mergeTarget, undoNodeEdit, type TagEditRow } from "../tagwrite/rename.js";
+import { afterRevert, applyNodeEdit, identitiesAfter, mergeTarget, type TagEditRow } from "../tagwrite/rename.js";
 import { filesLinkedTo, refreshAfterWrite } from "../tagwrite/refresh.js";
 import { broadcast } from "../ws.js";
 
@@ -310,7 +310,8 @@ export function tagWritesRoutes(db: Database) {
     // not a magic "undo."
     //
     // Issue #464: read back like any other write. Reverting the last of a
-    // renamed node's files puts its old name back (rename.ts).
+    // renamed node's files puts its old name back (rename.ts). Issue #614:
+    // and the decisions about joined lines its rename moved.
     app.post<{ Params: { id: string } }>("/tag-writes/:id/revert", async (request, reply) => {
       const tagWrite = getWrite(request.params.id);
       if (!tagWrite) {
@@ -334,7 +335,7 @@ export function tagWritesRoutes(db: Database) {
           .get(tagWrite.id);
         const edit = getEdit(tagWrite.edit_id);
         await refreshAfterWrite(db, [file.id], [], () => {
-          if (edit && editWrites(edit.id, "written").length === 0) undoNodeEdit(db, edit.id);
+          if (edit) afterRevert(db, edit.id);
         });
         broadcast("tag-write:reverted", { tagWriteId: tagWrite.id, fileId: file.id });
         return updated;
