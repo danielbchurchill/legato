@@ -164,3 +164,31 @@ export function formatBytes(bytes: number): string {
 export function overrideKey(folder: number, source: string): string {
   return `${folder}\u0000${source}`
 }
+
+// The scanner's audio formats (server/src/scan/walk.ts), and the ones among
+// them tag write-back can't write yet (server/src/tagwrite/fields.ts,
+// unwritableReason), by the name a person knows them by. Opus arrives in an
+// .ogg; an .opus file isn't a track at all yet.
+const TRACK_EXTENSIONS = new Set(['flac', 'mp3', 'm4a', 'ogg', 'wav', 'ape'])
+const NO_TAG_WRITES: Record<string, string> = { ogg: 'Ogg', wav: 'WAV', ape: 'APE' }
+
+function extension(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot === -1 ? '' : name.slice(dot + 1).toLowerCase()
+}
+
+/** The tracks of a renamed album that would keep their old names (#602): its
+ * copies in a format Legato can't write tags to, which the library would
+ * file under the names they carry, apart from the rest. `of` is how many
+ * tracks the copy sends; files already on the server aren't sent, so they
+ * take no rename either way. Null when the album isn't renamed, or every
+ * track it sends can take the new names. Worked out from the plan's own file
+ * names, so it asks the server nothing. */
+export function keepingOldNames(album: PlannedAlbum): { tracks: number; of: number; formats: string[] } | null {
+  if (!album.retag) return null
+  const sent = album.files.filter((file) => !file.onServer && TRACK_EXTENSIONS.has(extension(file.path)))
+  const kept = sent.map((file) => NO_TAG_WRITES[extension(file.path)]).filter((format): format is string => format !== undefined)
+  if (kept.length === 0) return null
+  return { tracks: kept.length, of: sent.length, formats: [...new Set(kept)].sort() }
+}
