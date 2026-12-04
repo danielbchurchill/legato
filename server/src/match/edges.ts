@@ -2,10 +2,12 @@ import type { Database } from "../sqlite.js";
 import {
   extraCreditedArtists,
   guestPhraseMayNameInside,
+  isGuestPhrase,
   namesAtJoiners,
   splitArtistCredit,
   splitJoinedNames,
   titleFeaturedArtists,
+  titleGuestReadInside,
   withLibrary,
   type ArtistEvidence,
 } from "../scan/artist-credit.js";
@@ -124,6 +126,12 @@ function localPersonTargets(db: Database, recordingNodeId: number): number[] {
 // credits, so an artist dropped because a tag was edited is left alone, as
 // it always has been. The derived types recomputeCollaborationEdges
 // (entities/collaboration.ts) rebuilds from scratch don't count as use.
+//
+// Issue #619: and a guest a title credited whole as "X of Y" or "More X",
+// credited now as X, is retired into X the same way. Only when one of the
+// recording's own titles still names that phrase and X is among the people
+// it now credits: a band whose own name has "of" in it, dropped because a
+// tag was edited, is left alone too.
 function retireSplitLines(
   db: Database,
   recordingNodeId: number,
@@ -136,6 +144,17 @@ function retireSplitLines(
       | { title: string }
       | undefined;
     if (!node) continue;
+    if (isGuestPhrase(node.title)) {
+      const titles = db
+        .prepare("SELECT tags_raw FROM files WHERE recording_node_id = ? AND missing_since IS NULL")
+        .all(recordingNodeId) as { tags_raw: string | null }[];
+      const inside = titles.map((file) => titleGuestReadInside(parseTagsRaw(file.tags_raw)?.title, node.title, evidence)).find((name) => name);
+      const into = inside ? findArtistByName(db, inside) : undefined;
+      if (into !== undefined && after.has(into) && !stillUsed(db, id)) {
+        retireNodeInto(db, id, into);
+        continue;
+      }
+    }
     const parts = splitArtistCredit(node.title, evidence).map(
       (name) => (db.prepare(NODE_LOOKUP_SQL).get("artist", name) ?? db.prepare(NODE_LOOKUP_SQL).get("credit", name)) as
         | { id: number }

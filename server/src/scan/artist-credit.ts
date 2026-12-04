@@ -526,6 +526,25 @@ export function guestPhraseMayNameInside(name: string, isArtist: (name: string) 
   return namesInside(collapseSpaces(name)).some(isArtist);
 }
 
+/** Issue #619: whether a name reads as "X of Y" or "More X" at all. */
+export function isGuestPhrase(name: string): boolean {
+  return namesInside(collapseSpaces(name)).length > 0;
+}
+
+/** Issue #619: the name inside it that `title` now credits a guest it names
+ *  as `phrase` by, or null when the title doesn't name that phrase or still
+ *  credits it whole. For retiring the node the phrase was credited as
+ *  (match/edges.ts's retireSplitLines). */
+export function titleGuestReadInside(title: string | null | undefined, phrase: string, evidence: ArtistEvidence): string | null {
+  const key = normalizeName(phrase);
+  for (const name of titleGuestNames(title, evidence)) {
+    if (normalizeName(name) !== key) continue;
+    const guest = guestInside(name, evidence);
+    if (guest !== null && normalizeName(guest) !== key) return guest;
+  }
+  return null;
+}
+
 /** Issue #619: the names to ask MusicBrainz's artist search about next for
  *  the guests a title names as "X of Y" or "More X": the whole phrase
  *  first, and only if it isn't an artist, the names inside it. None for a

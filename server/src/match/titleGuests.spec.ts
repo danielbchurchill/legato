@@ -189,6 +189,7 @@ describe("a recompute's local edges — a phrase scanned before the album naming
     expect(deriveChangedLocalEdges(db)).toEqual({ files: 4, everyFile: false });
 
     expect([guests(me.recording), guests(snow.recording)]).toEqual([["Brendon Urie"], ["Lana Del Rey"]]);
+    expect(db.prepare("SELECT title FROM nodes WHERE title IN (?, ?)").all(URIE, "More Lana Del Rey")).toEqual([]);
     expect(db.prepare("SELECT COUNT(*) AS jobs FROM enrich_jobs").get()).toEqual({ jobs: 0 });
     // Found once: the next run has nothing to derive.
     expect(deriveChangedLocalEdges(db)).toEqual({ files: 0, everyFile: false });
@@ -204,5 +205,64 @@ describe("a recompute's local edges — a phrase scanned before the album naming
 
     addFile("/music/Other/1.flac", { artist: "Someone Else", album: "Other" });
     expect(deriveChangedLocalEdges(db)).toEqual({ files: 1, everyFile: false });
+  });
+});
+
+// The artist node the phrase was credited as is retired into the name
+// inside it, as a split line's is (match/edges.ts's retireSplitLines), once
+// nothing else credits it.
+describe("deriveLocalEdges — the node a guest phrase was credited as (#619)", () => {
+  function nodeOf(title: string): number | undefined {
+    return (db.prepare("SELECT id FROM nodes WHERE title = ?").get(title) as { id: number } | undefined)?.id;
+  }
+
+  it("folds it into the artist the title now credits, favourite and all", () => {
+    const me = insertFile({ artist: "Headliner", title: ME });
+    deriveLocalEdges(db, me);
+    const phrase = nodeOf(URIE)!;
+    db.prepare("INSERT INTO favourites (node_id) VALUES (?)").run(phrase);
+
+    derived({ artist: "Brendon Urie", title: "Solo Song" });
+    deriveLocalEdges(db, me);
+
+    expect(guests(recordingOf(me))).toEqual(["Brendon Urie"]);
+    expect(nodeOf(URIE)).toBeUndefined();
+    expect(db.prepare("SELECT node_id AS id FROM favourites").all()).toEqual([{ id: nodeOf("Brendon Urie")! }]);
+  });
+
+  it("keeps it while something else still credits it", () => {
+    // An artist line names the act as written: never read as a phrase.
+    const act = derived({ artist: URIE, title: "Another Song" });
+    const me = insertFile({ artist: "Headliner", title: ME });
+    deriveLocalEdges(db, me);
+    const phrase = nodeOf(URIE)!;
+    expect(guests(recordingOf(me))).toEqual([URIE]);
+    db.prepare("INSERT INTO favourites (node_id) VALUES (?)").run(phrase);
+
+    // The recording's own credit, once matched, names the artist behind it.
+    recordArtistCredit(db, recordingOf(me), [
+      { name: "Headliner", artist: "Headliner", joinphrase: " featuring " },
+      { name: URIE, artist: "Brendon Urie", joinphrase: "" },
+    ]);
+    deriveLocalEdges(db, me);
+
+    expect(guests(recordingOf(me))).toEqual(["Brendon Urie"]);
+    expect(nodeOf(URIE)).toBe(phrase);
+    expect(db.prepare("SELECT to_node AS id FROM edges WHERE from_node = ? AND type = 'performed_by'").all(act)).toEqual([{ id: phrase }]);
+    expect(db.prepare("SELECT node_id AS id FROM favourites").all()).toEqual([{ id: phrase }]);
+  });
+
+  it("leaves a band with of in its name alone when a tag edit drops it", () => {
+    derived({ artist: "Daughter", title: "Youth" });
+    const song = insertFile({ artist: "Daughter of Swords", title: "Gem" });
+    deriveLocalEdges(db, song);
+    const band = nodeOf("Daughter of Swords")!;
+    db.prepare("INSERT INTO favourites (node_id) VALUES (?)").run(band);
+
+    db.prepare("UPDATE files SET tags_raw = ? WHERE id = ?").run(JSON.stringify({ artist: "Daughter", title: "Gem" }), song);
+    deriveLocalEdges(db, song);
+
+    expect(nodeOf("Daughter of Swords")).toBe(band);
+    expect(db.prepare("SELECT node_id AS id FROM favourites").all()).toEqual([{ id: band }]);
   });
 });
