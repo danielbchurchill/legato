@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { resolveCoverForNode } from "../cover/extract.js";
 import { libraryRevision } from "../libraryRevision.js";
 import { playedAt } from "../playCounts.js";
+import { CREDIT_ROLE_EDGES } from "../creditRoles.js";
 
 // The library view's layouts (issue #126 — see DESIGN.md "The library"): a
 // paginated, sortable, searchable read model over the same albums, artists
@@ -188,11 +189,13 @@ function listArtists(
   return { items: all.slice(offset, offset + limit), total: all.length };
 }
 
-// The people the library credits (#389): every producer and engineer on a
-// track with a file, the credit nodes the map draws. The phone's library
-// lists them beside albums, artists and tracks. Someone who also performs
-// has the artist node instead (match/edges.ts, #273), and is listed under
-// artists, not here.
+// The people the library credits (#389): the credit nodes the map draws.
+// Issue #603: everyone credited with any role on a track with a file
+// (CREDIT_ROLE_EDGES), which the map has had a place for since #592, where
+// this listed only producers and engineers. The phone's library lists them
+// beside albums, artists and tracks. Someone who also performs has the
+// artist node instead (match/edges.ts, #273), and is listed under artists,
+// not here.
 //
 // Paged like the artists: the whole list read once, then sliced. A
 // recompute bumps the library's revision, but MusicBrainz credits arrive
@@ -200,27 +203,49 @@ function listArtists(
 // is also read again once a newer edge exists. Edge ids only grow
 // (AUTOINCREMENT). A job that only takes a credit away shows at the next
 // revision.
-export type CreditRole = "producer" | "engineer";
+//
+// What each role makes a person, as the screen says it (DESIGN.md's Words):
+// the nouns the map options' key names each line by
+// (src/panels/mapOptionSettings.ts). A row lists them in CREDIT_ROLE_EDGES'
+// order.
+const ROLE_NOUNS = {
+  produced_by: "producer",
+  engineered_by: "engineer",
+  mixed_by: "mixer",
+  mastered_by: "mastering engineer",
+  performed_credit: "player",
+  arranged_by: "arranger",
+  conducted_by: "conductor",
+  remixed_by: "remixer",
+  dj_mixed_by: "DJ mixer",
+} as const satisfies Record<(typeof CREDIT_ROLE_EDGES)[number], string>;
+
+export type CreditRole = (typeof ROLE_NOUNS)[keyof typeof ROLE_NOUNS];
 
 export type CreditRow = {
   id: number;
   name: string;
-  /** What they did on the library's tracks: producer, engineer, or both, in that order. */
+  /** What they did on the library's tracks, in CREDIT_ROLE_EDGES' order:
+   *  "producer", "engineer", "mixer", "mastering engineer", "player" and the rest. */
   roles: CreditRole[];
   tracks: number;
 };
 
 const LIBRARY_CREDITS = `
   SELECT c.id AS id, c.title AS name,
-         MAX(e.type = 'produced_by') AS produced,
-         MAX(e.type = 'engineered_by') AS engineered,
+         group_concat(DISTINCT e.type) AS types,
          COUNT(DISTINCT e.from_node) AS tracks
   FROM nodes c
   JOIN edges e ON e.to_node = c.id
   WHERE c.type = 'credit'
-    AND e.type IN ('produced_by', 'engineered_by')
+    AND e.type IN (${CREDIT_ROLE_EDGES.map((type) => `'${type}'`).join(", ")})
     AND EXISTS (SELECT 1 FROM files f WHERE f.recording_node_id = e.from_node)
   GROUP BY c.id`;
+
+function rolesOf(types: string): CreditRole[] {
+  const held = new Set(types.split(","));
+  return CREDIT_ROLE_EDGES.filter((type) => held.has(type)).map((type) => ROLE_NOUNS[type]);
+}
 
 const CREDIT_SORTS = {
   name: (a: CreditRow, b: CreditRow) => nameCollator.compare(a.name, b.name),
@@ -241,22 +266,11 @@ function libraryCredits(db: Database, sort: CreditSort, dir: "asc" | "desc"): Cr
   const newestEdge = (db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM edges").get() as { id: number }).id;
   let cache = creditCache.get(db);
   if (cache?.revision !== revision || cache.newestEdge !== newestEdge) {
-    const rows = db.prepare(LIBRARY_CREDITS).all() as {
-      id: number;
-      name: string;
-      produced: number;
-      engineered: number;
-      tracks: number;
-    }[];
+    const rows = db.prepare(LIBRARY_CREDITS).all() as { id: number; name: string; types: string; tracks: number }[];
     cache = {
       revision,
       newestEdge,
-      rows: rows.map(({ id, name, produced, engineered, tracks }) => ({
-        id,
-        name,
-        roles: [...(produced ? (["producer"] as const) : []), ...(engineered ? (["engineer"] as const) : [])],
-        tracks,
-      })),
+      rows: rows.map(({ id, name, types, tracks }) => ({ id, name, roles: rolesOf(types), tracks })),
       lists: new Map(),
     };
     creditCache.set(db, cache);
