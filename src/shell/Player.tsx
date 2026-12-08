@@ -43,9 +43,11 @@ import {
  * the free space. It replaces the 514×121 transport dock.
  *
  * Left to right: the cover, title over artist, the transport over its
- * scrubber, then the queue and volume buttons. The cover opens and closes
- * now playing as the queue button does (#449); the title opens the track's
- * article and the artist goes to the artist (#451). The bar picks up the
+ * scrubber, then the info and volume buttons. The cover, the title and info
+ * all open the details panel on the playing track, and close it again from
+ * there (Legato v4, #635; #449 made the cover a way in, #451 the title);
+ * the artist goes to the artist (#451). Up next is the playing track's
+ * first tab, so there's no queue button of its own. The bar picks up the
  * cover's colour as a wash from its left edge, so what's playing tints the
  * chrome that controls it. As the bar narrows, the parts give way in the
  * order layout.ts sets out, down to previous, play/pause and next (#293).
@@ -208,14 +210,13 @@ type PlayerProps = {
   queueBusy: boolean
   repeatMode: RepeatMode
   problem: PlaybackProblem | null
-  queueOpen: boolean
-  /** Opens and closes now playing: the queue button, and the cover (#449). */
-  onToggleQueue: () => void
-  /** Goes to a node, as now playing's artist link does: the artist line. */
+  /** The details panel is open on the playing track. */
+  detailsOpen: boolean
+  /** The cover, the title and info: the details panel on the playing
+   * track, or closed again from there (App's useDetailsPanel). */
+  onToggleDetails: () => void
+  /** Goes to a node: the artist line. */
   onFocusNode: (id: number) => void
-  /** Opens a node's article in the right panel: the title, for the playing
-   * track. */
-  onOpenDetails: (id: number) => void
   onResolveProblem: () => void
   onPause: () => void
   onResume: () => void
@@ -236,10 +237,9 @@ export function Player({
   queueBusy,
   repeatMode,
   problem,
-  queueOpen,
-  onToggleQueue,
+  detailsOpen,
+  onToggleDetails,
   onFocusNode,
-  onOpenDetails,
   onResolveProblem,
   onPause,
   onResume,
@@ -256,7 +256,9 @@ export function Player({
   const background = color
     ? `linear-gradient(90deg, ${withAlpha(color, 0.38)}, ${withAlpha(color, 0)} 42%), var(--color-surface)`
     : undefined
-  const nowPlayingLabel = queueOpen ? 'Hide now playing' : 'Show now playing'
+  // As the board names them: the cover says what it does, info what it is.
+  const coverLabel = "Show the playing track's details"
+  const detailsLabel = "The playing track's details"
   // The title and artist are links only while they're on screen: once the
   // title column gives way they stay for screen readers, and a link no one
   // can see shouldn't take the focus.
@@ -281,18 +283,18 @@ export function Player({
         background,
       }}
     >
-      {/* #449: the cover opens and closes now playing, as the queue button
-       * does, since it's what people reach for first. It keeps its look at
-       * rest. On hover the wash the bar's other controls take shows around
-       * it, 4px out, so its corners come to their 10px, and the art itself
-       * is never tinted. */}
+      {/* #449: the cover opens and closes the playing track's details, as
+       * info does, since it's what people reach for first. It keeps its look
+       * at rest. On hover the wash the bar's other controls take shows
+       * around it, 4px out, so its corners come to their 10px, and the art
+       * itself is never tinted. */}
       {parts.cover && (
-        <Tooltip label={nowPlayingLabel} placement="top">
+        <Tooltip label={coverLabel} placement="top">
           <button
             type="button"
-            aria-label={nowPlayingLabel}
-            aria-pressed={queueOpen}
-            onClick={onToggleQueue}
+            aria-label={coverLabel}
+            aria-pressed={detailsOpen}
+            onClick={onToggleDetails}
             className="shrink-0 rounded-[var(--radius-art)] hover:shadow-[0_0_0_4px_var(--color-wash)]"
             style={{ width: PLAYER_COVER_SIZE, height: PLAYER_COVER_SIZE }}
           >
@@ -310,13 +312,13 @@ export function Player({
         className={parts.titleWidth > 0 ? 'flex min-w-0 shrink-0 flex-col' : 'sr-only'}
         style={parts.titleWidth > 0 ? { width: parts.titleWidth } : undefined}
       >
-        {/* #451: the title opens the playing track's article, and the
-         * artist goes to the artist, as now playing's own line does. */}
+        {/* #451: the title opens the playing track's details, as the cover
+         * does, and the artist goes to the artist. */}
         {trackId != null ? (
           <button
             type="button"
             title={title}
-            onClick={() => onOpenDetails(trackId)}
+            onClick={onToggleDetails}
             className="max-w-full min-w-0 self-start text-left text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)] hover:underline"
           >
             <span className="block truncate">{title}</span>
@@ -445,11 +447,11 @@ export function Player({
         <div className="flex shrink-0 items-center" style={{ gap: PLAYER_QUEUE_VOLUME_GAP }}>
           <IconButton
             icon="info"
-            label={queueOpen ? 'Hide queue' : 'Show queue'}
+            label={detailsLabel}
             size={PLAYER_QUEUE_SIZE}
-            active={queueOpen}
-            aria-pressed={queueOpen}
-            onClick={onToggleQueue}
+            active={detailsOpen}
+            aria-pressed={detailsOpen}
+            onClick={onToggleDetails}
             tooltipPlacement="top"
           />
           {/* Volume opens a vertical slider; the glyph swaps to muted at zero

@@ -1,0 +1,209 @@
+import { useState, type DragEvent } from 'react'
+import { Button } from '../../ui/Button'
+import { CoverArt } from '../../ui/CoverArt'
+import { Icon } from '../../ui/Icon'
+import { Kbd } from '../../ui/Kbd'
+import { MOD_KEY_LABEL } from '../../shell/keys'
+import { formatClock, formatDuration, NO_VALUE } from '../../ui/format'
+import { useGraph } from '../../canvas/graphContext'
+import type { QueueEntry, usePlayback } from '../../playback/usePlayback'
+import { sourceLabel, usePlaylistName } from '../queueSource'
+import { Empty } from './Empty'
+
+/* The playing track's first tab (Legato v4, #635): what plays after it. A
+ * 36px line says where the queue came from, with how many tracks and how
+ * long at the right, then 44px rows: the position in a wash-2 badge, a 32px
+ * cover, the title over the artist, and the length, which hover and focus
+ * swap for the drag handle. The handle is also the keyboard's way to
+ * reorder: arrow keys move the track, Delete takes it out. A click on a row
+ * plays it. With nothing queued, Shuffle library.
+ *
+ * The badges are plain here; the queue as a route (W06) lights them. */
+
+type Playback = ReturnType<typeof usePlayback>
+
+export function UpNextTab({
+  playback,
+  albumTitle,
+  onShuffleLibrary,
+}: {
+  playback: Playback
+  /** The playing track's album, which an album's queue is named for. */
+  albumTitle: string | null
+  onShuffleLibrary: () => void
+}) {
+  const graph = useGraph()
+  const playlistNames = usePlaylistName(playback.queueSource)
+  const from = sourceLabel(playback.queueSource, albumTitle, playlistNames)
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const [dropAt, setDropAt] = useState<number | null>(null)
+
+  if (playback.upNext.length === 0) {
+    return (
+      <Empty
+        title="Nothing after this track"
+        body={
+          <>
+            Add tracks from anywhere with <Kbd>{MOD_KEY_LABEL}↵</Kbd>, or keep going.
+          </>
+        }
+      >
+        <Button variant="secondary" icon="arrow-swap" onClick={onShuffleLibrary}>
+          Shuffle library
+        </Button>
+      </Empty>
+    )
+  }
+
+  // There's no "jump to index" in the player, so a row click steps forward
+  // that many times; each step is serialized behind the last.
+  const jumpTo = async (index: number) => {
+    for (let i = 0; i <= index; i++) await playback.next()
+  }
+
+  const onDrop = (e: DragEvent, index: number) => {
+    e.preventDefault()
+    if (dragFrom != null && dragFrom !== index) void playback.moveUpNext(dragFrom, index)
+    setDragFrom(null)
+    setDropAt(null)
+  }
+
+  const total = playback.upNext.reduce((n, entry) => n + (entry.durationMs ?? 0), 0)
+
+  return (
+    <>
+      <div className="flex h-[36px] items-center justify-between gap-[8px] px-[8px]">
+        <span className="min-w-0 truncate text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]">
+          {from ? `playing from ${from}` : 'up next'}
+        </span>
+        <span className="flex shrink-0 items-center gap-[10px]">
+          <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
+            {playback.upNext.length} · {formatClock(total)}
+          </span>
+          <Button onClick={() => void playback.clearUpNext()} disabled={playback.queueBusy}>
+            clear
+          </Button>
+        </span>
+      </div>
+      <ol className="flex flex-col">
+        {playback.upNext.map((entry, i) => (
+          <UpNextRow
+            key={`${entry.recordingNodeId}-${i}`}
+            entry={entry}
+            index={i}
+            count={playback.upNext.length}
+            artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
+            busy={playback.queueBusy}
+            dropTarget={dropAt === i && dragFrom !== i}
+            onPlay={() => void jumpTo(i)}
+            onMove={(to) => void playback.moveUpNext(i, to)}
+            onRemove={() => void playback.removeUpNext(i)}
+            onDragStart={() => setDragFrom(i)}
+            onDragOver={(e) => {
+              e.preventDefault()
+              setDropAt(i)
+            }}
+            onDrop={(e) => onDrop(e, i)}
+            onDragEnd={() => {
+              setDragFrom(null)
+              setDropAt(null)
+            }}
+          />
+        ))}
+      </ol>
+    </>
+  )
+}
+
+type UpNextRowProps = {
+  entry: QueueEntry
+  index: number
+  count: number
+  artist: string | null
+  busy: boolean
+  dropTarget: boolean
+  onPlay: () => void
+  onMove: (to: number) => void
+  onRemove: () => void
+  onDragStart: () => void
+  onDragOver: (e: DragEvent) => void
+  onDrop: (e: DragEvent) => void
+  onDragEnd: () => void
+}
+
+function UpNextRow({
+  entry,
+  index,
+  count,
+  artist,
+  busy,
+  dropTarget,
+  onPlay,
+  onMove,
+  onRemove,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: UpNextRowProps) {
+  return (
+    <li
+      draggable={!busy}
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = 'move'
+        onDragStart()
+      }}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      className={`group relative flex min-h-[44px] items-center gap-[10px] rounded-[var(--radius-control)] px-[8px] transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)] ${
+        dropTarget ? 'shadow-[inset_0_2px_0_var(--color-accent)]' : ''
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        data-position
+        className="mono inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--color-wash-2)] px-[5px] text-[11px] leading-none text-[var(--color-ink-2)]"
+      >
+        {index + 1}
+      </span>
+      <CoverArt nodeId={entry.recordingNodeId} size="thumb" radius="sm" className="size-[32px]" />
+      <button
+        type="button"
+        onClick={onPlay}
+        disabled={busy}
+        aria-label={`Play ${entry.title}, ${index + 1} of ${count} up next`}
+        className="flex min-w-0 flex-1 flex-col text-left disabled:pointer-events-none"
+      >
+        <span title={entry.title} className="truncate text-[length:var(--text-body)] leading-[20px] text-[var(--color-ink)]">
+          {entry.title}
+        </span>
+        <span className="truncate text-small text-[var(--color-ink-2)]">{artist ?? NO_VALUE}</span>
+      </button>
+      <span className="mono shrink-0 text-[length:var(--text-mono)] text-[var(--color-ink-2)] group-focus-within:hidden group-hover:hidden">
+        {formatDuration(entry.durationMs)}
+      </span>
+      <button
+        type="button"
+        aria-label={`Reorder ${entry.title}`}
+        aria-description="Arrow keys move it, Delete removes it from the queue"
+        disabled={busy}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowUp' && index > 0) {
+            e.preventDefault()
+            onMove(index - 1)
+          } else if (e.key === 'ArrowDown' && index < count - 1) {
+            e.preventDefault()
+            onMove(index + 1)
+          } else if (e.key === 'Delete' || e.key === 'Backspace') {
+            e.preventDefault()
+            onRemove()
+          }
+        }}
+        className="hidden shrink-0 cursor-grab text-[var(--color-ink-2)] group-focus-within:inline-flex group-hover:inline-flex active:cursor-grabbing"
+      >
+        <Icon name="list" size={18} />
+      </button>
+    </li>
+  )
+}

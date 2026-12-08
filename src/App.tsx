@@ -21,7 +21,7 @@ import { IdlePlayer, Player } from './shell/Player'
 import { LeftPanel, RightPanel } from './shell/SidePanel'
 import { ShellLayoutContext, computeShellLayout, useWindowSize } from './shell/layout'
 import { useAfterPanelResize, usePanelWidths } from './shell/panelWidths'
-import { railOwner, type DetailsTab, type LeftView, type NowPlayingTab, type RailItem, type RightView } from './shell/panels'
+import { railOwner, type LeftView, type RailItem } from './shell/panels'
 import { MapOptions } from './panels/MapOptions'
 import { isSharedMapSetting, mapSwitchOn } from './panels/mapOptionSettings'
 import { CollectionsPanel } from './panels/CollectionsPanel'
@@ -31,8 +31,9 @@ import { HistoryPanel } from './panels/HistoryPanel'
 import { useMapDraws, useShownRoles } from './panels/mapShow'
 import { SettingsPanel } from './panels/SettingsPanel'
 import { AccountPanel } from './panels/AccountPanel'
-import { NowPlaying } from './panels/NowPlaying'
-import { NodeDetails } from './panels/NodeDetails'
+import { DetailsPanel } from './panels/details/DetailsPanel'
+import { DetailsPanelOpenContext } from './panels/details/detailsPanelContext'
+import { useDetailsPanel } from './panels/details/useDetailsPanel'
 import { performer, useNodeDetail } from './panels/useNodeDetail'
 import { SearchPalette } from './search/SearchPalette'
 import type { CommandContext } from './search/commands'
@@ -102,8 +103,7 @@ function shuffled<T>(items: T[]): T[] {
 }
 
 // A right-hand panel that fails to draw says so and leaves the rest of the
-// window running. Its boundary is keyed by the node it shows, so picking
-// another one clears the error by itself.
+// window running.
 const panelError = (error: Error, reset: () => void) => (
   <RenderError title="This panel couldn't be drawn." error={error} action={<Button onClick={reset}>try again</Button>} />
 )
@@ -220,9 +220,6 @@ function Workspace({
   const unreachable = useUnreachableInShell()
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null)
   const [leftView, setLeftView] = useState<LeftView | null>(null)
-  const [rightView, setRightView] = useState<RightView | null>(null)
-  const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>('next')
-  const [detailsTab, setDetailsTab] = useState<DetailsTab>('overview')
   const [searchOpen, setSearchOpen] = useState(false)
   // #467: another device's change to the map options shows here live.
   const { settings, loaded: settingsLoaded, updateSettings } = useSettings({ live: isSharedMapSetting })
@@ -271,14 +268,17 @@ function Workspace({
   const playerVisible = playback.currentTitle != null
   // #634: the widths the side panels were dragged to, on this device.
   const panelWidths = usePanelWidths()
+  // Legato v4 (#635): the right panel is the details of one node, the
+  // playing track or one it's pinned to (panels/details/useDetailsPanel.ts).
+  const details = useDetailsPanel(playback.status.currentRecordingNodeId, playerVisible)
   const layout = useMemo(
     () =>
       computeShellLayout(windowSize.width, windowSize.height, {
         leftOpen: leftView != null,
-        rightOpen: rightView != null,
+        rightOpen: details.open,
         panelWidths,
       }),
-    [windowSize.width, windowSize.height, leftView, rightView, panelWidths],
+    [windowSize.width, windowSize.height, leftView, details.open, panelWidths],
   )
 
   // #46 "rebuild map": the server reseeds every node; a full Canvas remount
@@ -348,26 +348,23 @@ function Workspace({
     )
   }, [graph.nodes, playback])
 
-  const openDetails = useCallback((id: number, tab: DetailsTab = 'overview') => {
-    setSelectedNodeId(id)
-    setDetailsTab(tab)
-    setRightView('details')
-  }, [])
+  const { openNode: openDetails, follow: followInDetails } = details
 
-  // Every "go to this" in the app — a search result, a connection chip, a
-  // worklist row — lands here. On the map that means select and fly, and
-  // the card does the rest; in the library there's no card to show, so the
-  // details panel opens instead.
+  // Every "go to this" in the app — a search result, a worklist row, the
+  // player's artist — lands here. On the map that means select and fly: the
+  // card shows the selection, or the details panel when it's open. In the
+  // library there's no card to show, so the details panel opens instead.
   const focusNode = useCallback(
     (id: number) => {
       if (viewMode === 'map') {
         setSelectedNodeId(id)
+        followInDetails(id)
         canvasRef.current?.flyToNode(id)
       } else {
         openDetails(id)
       }
     },
-    [viewMode, openDetails],
+    [viewMode, openDetails, followInDetails],
   )
 
   // #634: the camera holds still while a panel's edge is dragged. Once it's
@@ -377,16 +374,13 @@ function Workspace({
   })
 
   const toggleRail = (item: RailItem) => setLeftView((current) => (railOwner(current) === item ? null : { kind: item }))
-  const toggleQueue = () => {
-    setRightView((current) => (current === 'queue' ? null : 'queue'))
-    setNowPlayingTab('next')
-  }
 
+  // A selection on the map shows in the details panel while it's open. The
+  // panel is pinned, not a view of the selection, so clearing the selection
+  // leaves it where it is.
   const selectNode = (id: number | null) => {
     setSelectedNodeId(id)
-    // The details panel is a view of the selection; with nothing selected
-    // there's nothing behind it.
-    if (id == null) setRightView((current) => (current === 'details' ? null : current))
+    if (id != null) followInDetails(id)
   }
 
   // #468: "show on map" from Insights. One node is selected and flown to, as
@@ -401,15 +395,15 @@ function Workspace({
       if (viewMode !== 'map') void updateSettings({ viewMode: 'map' })
       if (ids.length === 1) {
         setSelectedNodeId(ids[0]!)
+        followInDetails(ids[0]!)
         canvasRef.current?.flyToNode(ids[0]!)
         return
       }
       setSelectedNodeId(null)
-      setRightView((current) => (current === 'details' ? null : current))
       if (viewMode === 'map') canvasRef.current?.focusNodes(ids)
       else pendingFocus.current = ids
     },
-    [viewMode, updateSettings],
+    [viewMode, updateSettings, followInDetails],
   )
   useEffect(() => {
     if (viewMode !== 'map' || pendingFocus.current == null) return
@@ -460,7 +454,7 @@ function Workspace({
   // their own Escape and stop it before it gets here.
   const escapeRef = useRef<() => void>(() => {})
   escapeRef.current = () => {
-    if (rightView != null) setRightView(null)
+    if (details.open) details.close()
     else if (selectedNodeId != null) setSelectedNodeId(null)
     else if (leftView != null) setLeftView(null)
   }
@@ -532,17 +526,12 @@ function Workspace({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [searchOpen, playback, mapPresets, shuffleLibrary, unreachable])
 
-  // The right panel's wash: the playing cover for now playing, the
-  // selected node's for details. Fades out down the panel so the content
-  // below the header sits on plain glass.
-  const rightNodeId = rightView === 'details' ? selectedNodeId : playingNodeId
-  const rightColor = useCoverColor(rightView != null ? rightNodeId : null)
+  // The details panel's wash: the shown node's cover colour at 22%, fading
+  // out down its top 260px so the tab below the header sits on plain glass.
+  // A node without art takes none.
+  const rightColor = useCoverColor(details.shownId)
   const rightWash =
-    rightColor == null
-      ? undefined
-      : rightView === 'details'
-        ? `linear-gradient(180deg, ${withAlpha(rightColor, 0.22)}, ${withAlpha(rightColor, 0)} 420px)`
-        : `linear-gradient(180deg, ${withAlpha(rightColor, 0.42)}, ${withAlpha(rightColor, 0.12)} 340px, ${withAlpha(rightColor, 0)} 520px)`
+    rightColor == null ? undefined : `linear-gradient(180deg, ${withAlpha(rightColor, 0.22)}, ${withAlpha(rightColor, 0)} 260px)`
 
   const owner = railOwner(leftView)
   const leftContent = (() => {
@@ -684,7 +673,8 @@ function Workspace({
             </div>
           )
         ) : viewMode === 'map' ? (
-          renderMap(true)
+          // #635: no card over the map while the details panel shows the node.
+          <DetailsPanelOpenContext.Provider value={details.open}>{renderMap(true)}</DetailsPanelOpenContext.Provider>
         ) : (
           <LibraryView
             selectedNodeId={selectedNodeId}
@@ -719,35 +709,21 @@ function Workspace({
           hidden={searchOpen}
         />
 
-        {rightView === 'queue' && (
-          <RightPanel label="Now playing" wash={rightWash} fill={nowPlayingTab === 'lyrics'}>
-            <ErrorBoundary key={playingNodeId} fallback={panelError}>
-              <NowPlaying
-                nodeId={playingNodeId}
-                tab={nowPlayingTab}
-                onTabChange={setNowPlayingTab}
+        {details.open && (
+          // The header holds still and the tab scrolls under it, so the
+          // panel itself never scrolls.
+          <RightPanel label="Details" wash={rightWash} fill>
+            {/* Not keyed by the node: moving between nodes keeps the panel,
+             * and its cover, where they are. A tab that fails is caught
+             * inside it, and clears itself on the next visit. */}
+            <ErrorBoundary fallback={panelError}>
+              <DetailsPanel
+                panel={details}
                 playback={playback}
-                onFocusNode={focusNode}
-                onOpenDetails={openDetails}
+                // From 440px wide once the panels resize (W01).
+                wide={false}
                 onShuffleLibrary={shuffleLibrary}
-                onShowOnMap={(id) => {
-                  if (viewMode !== 'map') void updateSettings({ viewMode: 'map' })
-                  setSelectedNodeId(id)
-                  canvasRef.current?.flyToNode(id)
-                }}
-              />
-            </ErrorBoundary>
-          </RightPanel>
-        )}
-        {rightView === 'details' && selectedNodeId != null && (
-          <RightPanel label="Details" wash={rightWash}>
-            <ErrorBoundary key={selectedNodeId} fallback={panelError}>
-              <NodeDetails
-                nodeId={selectedNodeId}
-                tab={detailsTab}
-                onTabChange={setDetailsTab}
-                playback={playback}
-                onFocusNode={focusNode}
+                onShowOnMap={(id) => showOnMap([id])}
               />
             </ErrorBoundary>
           </RightPanel>
@@ -768,7 +744,9 @@ function Workspace({
          * alone. Details showing what went close. */}
         <DeleteMusicHost
           onDeleted={({ recordings, releases }) => {
-            if (selectedNodeId != null && [...recordings, ...releases].includes(selectedNodeId)) selectNode(null)
+            const gone = [...recordings, ...releases]
+            if (selectedNodeId != null && gone.includes(selectedNodeId)) selectNode(null)
+            details.forget(gone)
           }}
         />
 
@@ -782,10 +760,9 @@ function Workspace({
             queueBusy={playback.queueBusy}
             repeatMode={repeatMode}
             problem={playback.problem}
-            queueOpen={rightView === 'queue'}
-            onToggleQueue={toggleQueue}
+            detailsOpen={details.onPlaying}
+            onToggleDetails={details.togglePlaying}
             onFocusNode={focusNode}
-            onOpenDetails={openDetails}
             onResolveProblem={() => void playback.resolveProblem()}
             onPause={playback.pause}
             onResume={playback.resume}
