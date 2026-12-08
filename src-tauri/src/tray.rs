@@ -11,8 +11,8 @@
 //!
 //! The icon is the mark alone on a transparent ground (#636), never the app
 //! icon's dark square. macOS gets a template image, which the menu bar tints
-//! itself. Windows and Linux draw the pixels as they are, so they get the
-//! white mark, which reads on the dark taskbars and panels most have.
+//! itself. Windows and Linux draw the pixels as they are, so they get a
+//! white mark for a dark taskbar or panel and a black one for a light one.
 
 use serde::Serialize;
 use tauri::image::Image;
@@ -61,6 +61,11 @@ pub fn install(app: &AppHandle) -> bool {
   match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(app))) {
     Ok(Ok(tray)) => {
       app.manage(tray);
+      #[cfg(windows)]
+      {
+        let app = app.clone();
+        taskbar::watch(move || show_art(&app));
+      }
       true
     }
     Ok(Err(e)) => {
@@ -168,10 +173,10 @@ impl Platform {
 }
 
 /// The colours of the bar the icon sits on, which needn't be the apps':
-/// Windows 10 starts with a dark taskbar and light apps. Nothing reads it
-/// yet, so only the tests make a Dark or a Light.
+/// Windows 10 starts with a dark taskbar and light apps. Only Windows can
+/// tell, so elsewhere only the tests make a Dark or a Light.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
+#[cfg_attr(not(windows), allow(dead_code))]
 enum Panel {
   Dark,
   Light,
@@ -207,9 +212,15 @@ fn art_for(platform: Platform, panel: Panel, scale_factor: f64) -> &'static Tray
   }
 }
 
+#[cfg(windows)]
+fn panel() -> Panel {
+  taskbar::panel()
+}
+
 /// No StatusNotifierItem host tells an item whether its panel is light or
 /// dark, so on Linux it's never known and the white mark shows. macOS tints
 /// the template itself.
+#[cfg(not(windows))]
 fn panel() -> Panel {
   Panel::Unknown
 }
@@ -228,6 +239,129 @@ fn scale_factor(app: &AppHandle) -> f64 {
     app.available_monitors().unwrap_or_default()
   };
   monitors.iter().map(|m| m.scale_factor()).reduce(f64::max).unwrap_or(2.0)
+}
+
+/// Puts up the picture for the taskbar as it is now, after a theme change.
+#[cfg(windows)]
+fn show_art(app: &AppHandle) {
+  let Some(tray) = app.try_state::<Tray>() else { return };
+  let art = art_for(Platform::current(), panel(), scale_factor(app));
+  if let Err(e) = tray.icon.set_icon(Some(art.image.clone())) {
+    log::warn!("[tray] couldn't change the icon to {}: {e}", art.path);
+  }
+}
+
+/// The taskbar's theme on Windows, read from the registry, since Tauri's
+/// window theme is the apps' (`AppsUseLightTheme`). Settings → Personalization
+/// → Colors → "Choose your default Windows mode" sets `SystemUsesLightTheme`,
+/// which the taskbar and the notification area follow. A Windows from before
+/// light taskbars has no such value, so its panel is unknown and gets the
+/// white mark its dark taskbar wants.
+#[cfg(windows)]
+mod taskbar {
+  use super::Panel;
+  use std::ffi::c_void;
+  use std::ptr::{null, null_mut};
+  use std::time::Duration;
+
+  /// HKEY_CURRENT_USER, sign-extended to a pointer's width as winreg.h does.
+  const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+  const KEY_QUERY_VALUE: u32 = 0x0001;
+  const KEY_NOTIFY: u32 = 0x0010;
+  const REG_NOTIFY_CHANGE_LAST_SET: u32 = 0x0004;
+  const RRF_RT_REG_DWORD: u32 = 0x0010;
+  const ERROR_SUCCESS: i32 = 0;
+
+  // Advapi32 is part of every Windows, and both the MSVC and the MinGW
+  // toolchains carry its import library.
+  #[link(name = "advapi32")]
+  extern "system" {
+    fn RegOpenKeyExW(key: isize, sub_key: *const u16, options: u32, access: u32, opened: *mut isize) -> i32;
+    fn RegGetValueW(
+      key: isize,
+      sub_key: *const u16,
+      value: *const u16,
+      flags: u32,
+      kind: *mut u32,
+      data: *mut c_void,
+      size: *mut u32,
+    ) -> i32;
+    fn RegNotifyChangeKeyValue(key: isize, watch_subtree: i32, filter: u32, event: isize, asynchronous: i32) -> i32;
+    fn RegCloseKey(key: isize) -> i32;
+  }
+
+  fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+  }
+
+  struct Personalize(isize);
+
+  impl Personalize {
+    fn open() -> Option<Self> {
+      let path = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+      let mut key = 0;
+      // SAFETY: path is NUL-terminated and outlives the call; key is written only on success.
+      let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_QUERY_VALUE | KEY_NOTIFY, &mut key) };
+      (status == ERROR_SUCCESS).then_some(Self(key))
+    }
+
+    fn panel(&self) -> Panel {
+      let name = wide("SystemUsesLightTheme");
+      let mut light: u32 = 0;
+      let mut size = std::mem::size_of::<u32>() as u32;
+      // SAFETY: the key is open, name is NUL-terminated, and data is a u32 with its size in size.
+      let status = unsafe {
+        RegGetValueW(self.0, null(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&mut light as *mut u32).cast(), &mut size)
+      };
+      match (status, light) {
+        (ERROR_SUCCESS, 0) => Panel::Dark,
+        (ERROR_SUCCESS, _) => Panel::Light,
+        _ => Panel::Unknown,
+      }
+    }
+
+    /// Blocks until a value under the key is set.
+    fn wait(&self) -> bool {
+      // SAFETY: the key is open with KEY_NOTIFY; with no event and not asynchronous, it returns on a change.
+      unsafe { RegNotifyChangeKeyValue(self.0, 0, REG_NOTIFY_CHANGE_LAST_SET, 0, 0) == ERROR_SUCCESS }
+    }
+  }
+
+  impl Drop for Personalize {
+    fn drop(&mut self) {
+      // SAFETY: opened by RegOpenKeyExW and closed only here.
+      unsafe { RegCloseKey(self.0) };
+    }
+  }
+
+  pub fn panel() -> Panel {
+    Personalize::open().map_or(Panel::Unknown, |key| key.panel())
+  }
+
+  /// Calls changed, on a thread of its own, each time the taskbar's theme
+  /// changes, for as long as the app runs.
+  pub fn watch(changed: impl Fn() + Send + 'static) {
+    let spawned = std::thread::Builder::new().name("tray-theme".into()).spawn(move || {
+      let Some(key) = Personalize::open() else {
+        log::info!("[tray] no Personalize key, so the icon won't follow the taskbar's theme");
+        return;
+      };
+      let mut was = key.panel();
+      while key.wait() {
+        // Settings writes the mode's values one after another.
+        std::thread::sleep(Duration::from_millis(100));
+        let now = key.panel();
+        if now != was {
+          was = now;
+          changed();
+        }
+      }
+      log::warn!("[tray] stopped following the taskbar's theme");
+    });
+    if let Err(e) = spawned {
+      log::warn!("[tray] couldn't follow the taskbar's theme: {e}");
+    }
+  }
 }
 
 /// Brings the labels and tooltip in line with the current serving state.
