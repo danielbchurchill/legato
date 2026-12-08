@@ -12,7 +12,7 @@ import { ACCOUNT_ITEM, RAIL_ITEMS, SETTINGS_ITEM, type RailItem } from './panels
 import { railButtonClass } from './railButton'
 
 /* The rail: a 56px glass column floating 12px in from the window's left edge,
- * full height. The logo, then the two library destinations, then — pushed to
+ * full height. The logo, then the library's destinations (RAIL_ITEMS), then — pushed to
  * the bottom — the connection indicator (#118), settings and the avatar,
  * which opens the Account panel (#470) and shows the user's picture, or
  * their initials when there isn't one.

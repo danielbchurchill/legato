@@ -17,14 +17,17 @@ export type LeftView =
   | { kind: 'import' }
   | { kind: 'health' }
   | { kind: 'worklist'; list: WorklistKind }
+  | { kind: 'history' }
   | { kind: 'insights' }
   | { kind: 'settings' }
   | { kind: 'account' }
 
-export type RailItem = 'collections' | 'health' | 'insights' | 'settings' | 'account'
+export type RailItem = 'collections' | 'history' | 'health' | 'insights' | 'settings' | 'account'
 
 export const RAIL_ITEMS: { id: RailItem; icon: IconName; label: string }[] = [
   { id: 'collections', icon: 'list', label: 'Collections' },
+  // #642: the sessions you've listened to, and what you play most.
+  { id: 'history', icon: 'history', label: 'History' },
   { id: 'health', icon: 'database', label: 'Library health' },
   // #468: how the library connects, under Library health.
   { id: 'insights', icon: 'lightbulb', label: 'Insights' },
@@ -47,6 +50,8 @@ export function railOwner(view: LeftView | null): RailItem | null {
     case 'playlist':
     case 'import':
       return 'collections'
+    case 'history':
+      return 'history'
     case 'health':
     case 'worklist':
       return 'health'
@@ -68,9 +73,7 @@ export type DetailsTab = 'overview' | 'tracks' | 'credits' | 'metadata'
  * above stay until the one details panel (W02) replaces them; v4's tab type
  * is DetailsTabV4 until then, because DetailsTab is still v2's.
  *
- * RailItem gains 'history' with History's own rail item (W09), not here:
- * App.tsx's labels and toggle cover every RailItem, so widening it before
- * there's a History panel to open wouldn't build. */
+ * RailItem gained 'history' with History's own rail item (#642). */
 
 /** What the one right panel shows: the playing track, following playback,
  * or a node it's pinned to while the music moves on. */

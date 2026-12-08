@@ -162,12 +162,21 @@ The palette's placeholder is "Search, or run a command". Commands are its last g
 
 ### History and play counts
 
-- **History is in the rail,** between Collections and Library health. Its panel lists sessions, newest first: a card naming the session ("Tonight") with its length and "replay", then its plays as 44px rows with the time, the track and its play count. "most played" ranks tracks over 30 days, a year, or all time.
-- **A track's details** lead with its plays, when it was last played and when it was added, then its three most recent plays. An album and an artist show the sum.
-- **Tracklists show plays** in the wide layout. A track never played shows nothing, not a zero.
-- Counts are `SUM(play_count)`, so an imported library's counts are included; only Legato's own plays have a time and appear in History.
+As built (#642). Legato has recorded plays since migration 0013; v4 gives them a place.
 
-v2's "what isn't built" list loses per-track play counts.
+- **History is in the rail,** between Collections and Library health, with the `history` glyph (`src/panels/HistoryPanel.tsx`). Under its header and close button, a `sm` segmented control: recent · most played.
+- **A session** is a run of plays where each starts less than 30 minutes after the one before it ended (`server/src/plays/history.ts`). Only Legato's own plays have a time, so an imported total from Music is never in one.
+- **recent:** the newest session is a `wash` card (`--radius-card`, 12px padding): its name in `text-heading` with a small secondary "replay" at its right, then mono `ink-2` "9 tracks · 36:00 · since 2:41 pm". "since" while a play now would still join it, "from" after; the summary wraps only between its parts. Its plays follow, newest first, as 44px rows: the time in a 34px mono `ink-3` column without the day period, a 32px cover, the title over the artist, the track's play count in mono `ink-3`. Older sessions are a lowercase label ("yesterday evening") with their summary at the right, then their rows. About 200 plays load at a time as the list scrolls, finished to a session's start.
+- **Names** come from the device's clock: "This morning" from 5, "This afternoon" from noon, "Tonight" from 5 pm and on past midnight, then "Yesterday morning", "afternoon" or "evening", then the date ("Wednesday, Dec 2", with the year when it isn't this one). Two sessions in one afternoon are both "this afternoon"; their summaries tell them apart. Times follow the device's locale.
+- **most played:** an `xs` control (30 days · a year · all time), then the 50 most played tracks: rank in mono `ink-3`, cover, title over artist, count in mono `ink-2`. Imported totals count only in all time.
+- **A row** plays its track the way a library row does (from its album); its title opens the track's details; right-click, Shift+F10 or the more button that replaces the count on hover opens a track row's menu. The playing track's rows sit on `wash-2` with the title in the accent.
+- **replay** queues the session in the order it was heard, a track heard twice queued twice, with the source `{ kind: 'session', sessionId }`. A session's id is its first play's start. `sourceLine` (`src/panels/queueSource.ts`) gives up next's whole line, "replaying tonight"; until the v4 up next reads it, the shipped line says "Playing from tonight's session".
+- **Empty:** "Nothing played yet", then "Tracks you play collect here, with how often." No illustration. A range of most played with nothing in it says "Nothing played in the last 30 days."
+- **Collections** lists "recently played" under its playlists, or under its empty state: the three newest plays and "history ›", which opens History.
+- **A node's plays** come with `GET /nodes/:id/summary`: `plays: { count, lastPlayedAt, recent? }` for a track, an album or an artist (a track's `recent` is its three newest plays of Legato's own), and `addedAt`, the library's date added, for a track and an album. `GET /nodes/:id/tracklist` entries carry `plays`. The details panel draws them (One details panel): a track's plays, last played and added tiles and its recent plays with "all history"; an album's or an artist's plays tile; the plays column from 440px, blank for a track never played.
+- **Counts are `SUM(play_count)`,** so an imported library's counts are in every one.
+- **Settings › playback** states the rule in one read-only row: "Count a play after", over mono "half the track or 4 minutes". The board reads "half the track"; the server's rule (`plays/scrobble.ts`, Last.fm's) counts a play at half the track or 4 minutes, whichever comes first, so a 20-minute track counts after 4, and the row says so. It stacks like Output, because the value on the label's line squeezed the label onto three.
+- `GET /plays/history?scope=session|today|week|all&before=&limit=` and `GET /plays/top?range=30d|year|all&limit=` serve all of it; `POST /plays` broadcasts `plays:recorded`, so History and its counts update as a track ends. "show its trail on the map" on the newest card belongs to the listening trail, and "Open History" to the commands in search.
 
 ### The phone layout
 
@@ -565,7 +574,6 @@ On Linux the shell asks D-Bus whether a panel has registered to show tray icons 
 ### What v2 asked for that isn't built
 
 - **Hover previews.** The handoff assumes an existing preview path; the player has none. The map & motion card keeps the hover setting that exists — focus on hover — under its real name, rather than a switch that does nothing.
-- **Per-track play counts** in the details panel's tracks tab ("played 31 times"), and plays for a record or artist. The data is per recording and would take a request per track. Records and artists show their size instead.
 - **A track name on a tag write.** `/tag-writes` returns a file id only, so the Tag writes worklist names each write by its id.
 - **Skip on an enrichment candidate** isn't remembered; the server has no dismissal for it, and the item returns next time.
 

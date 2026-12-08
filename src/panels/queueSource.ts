@@ -1,19 +1,52 @@
 import { useEffect, useState } from 'react'
 import { useReconnectEpoch } from '../connect/reconnect'
 import type { QueueSource } from '../playback/usePlayback'
+import { lowerName, sessionName } from './historyData'
 import { API } from './useNodeDetail'
 
 /* "Playing from …": where the queue came from, in words. The desktop's up
  * next says it, and so do the phone's up next and Now playing. */
 
-/** An album's title, a playlist's name, an artist's name or the shuffled
- * library, or null when the queue came from nowhere in particular. */
-export function sourceLabel(source: QueueSource | null, albumTitle: string | null, playlistNames: Map<number, string>): string | null {
+/** An album's title, a playlist's name, an artist's name, the shuffled
+ * library or a replayed session ("tonight's session", #642), or null when
+ * the queue came from nowhere in particular. Each reads after "Playing
+ * from". An older session is named by its date, in `locale`, the device's
+ * unless given. */
+export function sourceLabel(
+  source: QueueSource | null,
+  albumTitle: string | null,
+  playlistNames: Map<number, string>,
+  now: Date = new Date(),
+  locale?: string,
+): string | null {
   if (source == null) return null
   if (source.kind === 'library') return 'your library, shuffled'
   if (source.kind === 'artist') return source.name
   if (source.kind === 'playlist') return playlistNames.get(source.playlistId) ?? 'a playlist'
+  if (source.kind === 'session') {
+    const name = sessionName(source.sessionId, now, locale)
+    // "Wednesday, Dec 2" reads as a date; the rest as a time of day.
+    return /^(Tonight|This |Yesterday )/.test(name) ? `${lowerName(name)}'s session` : `the session on ${name}`
+  }
   return albumTitle
+}
+
+/** Up next's whole line, as v4 writes it: "playing from Highway 61
+ * Revisited", or "replaying tonight" for a session History replayed. Null
+ * when the queue came from nowhere in particular. */
+export function sourceLine(
+  source: QueueSource | null,
+  albumTitle: string | null,
+  playlistNames: Map<number, string>,
+  now: Date = new Date(),
+  locale?: string,
+): string | null {
+  if (source?.kind === 'session') {
+    const name = sessionName(source.sessionId, now, locale)
+    return /^(Tonight|This |Yesterday )/.test(name) ? `replaying ${lowerName(name)}` : `replaying ${name}`
+  }
+  const label = sourceLabel(source, albumTitle, playlistNames, now, locale)
+  return label == null ? null : `playing from ${label}`
 }
 
 /** The playlists' names, fetched once a queue comes from one. */

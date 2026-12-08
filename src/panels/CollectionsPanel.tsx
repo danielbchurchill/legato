@@ -24,6 +24,8 @@ import {
 } from './collectionsData'
 import { PlaylistPage } from './PlaylistPage'
 import { ImportPlaylist } from './ImportPlaylist'
+import { ChevronLink, TrackRow } from './HistoryPanel'
+import { useRecentPlays } from './historyData'
 
 /* Collections: everything the listener made — playlists and favourites —
  * in one panel, where they used to be two rail destinations. A playlist
@@ -71,6 +73,7 @@ export function CollectionsPanel({ view, onNavigate, onFocusNode, playback }: Co
 function CollectionsHome({ onNavigate, onFocusNode, playback }: Omit<CollectionsPanelProps, 'view'>) {
   const { playlists } = usePlaylists()
   const favourites = useFavourites()
+  const recent = useRecentPlays(3)
   const [filter, setFilter] = useState<Filter>('all')
   const [naming, setNaming] = useState(false)
   const [newName, setNewName] = useState('')
@@ -121,6 +124,29 @@ function CollectionsHome({ onNavigate, onFocusNode, playback }: Omit<Collections
   const loaded = playlists != null && favourites != null
   const empty = loaded && playlists.length === 0 && favourites.length === 0 && !naming
 
+  // #642: the last three plays, and the way to the rest, under the
+  // playlists, or under the empty state when there are none yet.
+  const recentlyPlayed = recent != null && recent.length > 0 && (
+    <section className="mt-[22px]">
+      <SectionLabel className="h-[24px]" action={<ChevronLink onClick={() => onNavigate({ kind: 'history' })}>history</ChevronLink>}>
+        recently played
+      </SectionLabel>
+      <ul className="-mx-[8px] mt-[6px] flex flex-col">
+        {recent.map((play) => (
+          <TrackRow
+            key={play.id}
+            id={play.recordingNodeId}
+            title={play.title}
+            artist={play.artistTitle}
+            count={play.playCount}
+            playback={playback}
+            onOpenNode={onFocusNode}
+          />
+        ))}
+      </ul>
+    </section>
+  )
+
   return (
     <div className="flex flex-col">
       <PanelHeader title="Collections" actions={addMenu} />
@@ -150,7 +176,10 @@ function CollectionsHome({ onNavigate, onFocusNode, playback }: Omit<Collections
       )}
 
       {empty ? (
-        <EmptyCollections onNew={startNew} onImport={() => onNavigate({ kind: 'import' })} />
+        <>
+          <EmptyCollections onNew={startNew} onImport={() => onNavigate({ kind: 'import' })} />
+          {recentlyPlayed}
+        </>
       ) : (
         <>
           <Tabs label="show" options={FILTERS} value={filter} onChange={setFilter} className="mt-[14px] self-start" />
@@ -177,6 +206,8 @@ function CollectionsHome({ onNavigate, onFocusNode, playback }: Omit<Collections
               )}
             </section>
           )}
+
+          {filter === 'all' && recentlyPlayed}
 
           {filter !== 'playlists' && favourites != null && (
             <section className="mt-[22px]">
