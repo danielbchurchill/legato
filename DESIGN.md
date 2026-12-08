@@ -54,19 +54,21 @@ Both side panels resize by their inner edge.
 
 ### One details panel
 
-The right panel is **Details**: one node, whichever one. v2 had it show either now playing or a node's details, so selecting anything hid what was playing, and the same track looked different depending on how you reached it.
+The right panel is **Details**: one node, whichever one. v2 had it show either now playing or a node's details, so selecting anything hid what was playing, and the same track looked different depending on how you reached it. As built (#635), in `src/panels/details/`: `useDetailsPanel.ts` holds what's open and on what, `useDetailsHistory.ts` its history, `DetailsPanel.tsx` draws it.
 
-- **The panel has a focus:** the playing track, or a node. On the playing track it follows playback. On a node it's pinned there while the music moves on.
-- **The player's cover, title and `info` button** open it on the playing track. Selecting a node with it open shows that node; with it closed, the node card opens as before and its "details" link opens the panel.
-- **The playing chip** is the way back: a 26px pill in the header with the equaliser and "playing", shown only while the panel is pinned elsewhere and something is playing.
+- **The panel has a focus:** the playing track, or a node. On the playing track it follows playback, keeping its tab as the track changes. On a node it's pinned there while the music moves on. With the focus on the playing track and nothing playing (the player itself gone, not a moment between tracks), there's nothing to show and it closes.
+- **The player's cover, title and `info` button** open it on the playing track, close it from there, and switch to the playing track from a node. `info` is lit while the panel is on the playing track; the cover is "Show the playing track's details". There's no queue button: up next is the playing track's first tab.
+- **Selecting a node with it open shows that node.** With it closed, the node card opens as before, and its "details" opens the panel. While the panel is open the map draws no card at all, since a selection shows in the panel. Clearing the selection leaves a pinned panel where it is.
+- **A link inside the panel** (a crumb, the byline, a track in a list, an album, a person) moves the panel there and joins its history. It doesn't move the map: "Show on the map" (`target`, at the right of the actions) selects the node and flies to it, as a search result does.
+- **The playing chip** is the way back: a 26px pill in the header with a hairline, the equaliser and "playing", shown only while the panel shows something else and something is playing. It's a visit like any other, so back returns to the node it left.
 - **Escape** closes the panel, then clears the selection, then closes the left panel, as before.
 
 **The header** is the same for every node with art, to the pixel:
 
-1. A 32px row: back and forward, then the node's ancestry as crumbs (an album's artist; a track's artist and album), then the playing chip and close. The node's own name isn't a crumb; the header says it. Only the nearest parent truncates.
-2. The hero: a 96px cover, and beside it a 24px kind line, the title in `text-title` on up to two lines, and the byline as links. A track's kind line ends in a stepper to the previous and next track on its album.
-3. A 32px action row. A node that isn't playing leads with a primary "play"; the playing track leads with a 32px accent play circle showing pause. Then favourite, add, more, and "Show on the map" at the far right.
-4. Underline tabs.
+1. A 32px row: back and forward (28px ghost buttons, 40% when there's nowhere to go), then the node's ancestry as crumbs (an album's artist; a track's artist and album, separated by a 12px `chevron-right` in `ink-3`), then the playing chip and close (`panel-right-contract`, its tooltip saying Esc). The node's own name isn't a crumb; the header says it. Only the nearest parent truncates. An album has no edge to its artist, so its crumb and byline find the artist's node by the name the map's graph gives the album.
+2. The hero, 8px down: a 96px cover at `--radius-art` (round for an artist; no slot for a person), and beside it, centred on it, a 24px kind line ("album · 1965", "track 9 of 9 · 1965", or the equaliser and "playing · track 2 of 9"), the title in `text-title` on up to two lines, and the byline in `text-secondary` `ink-2`, each name a link, the album giving way first. A track's kind line ends in a stepper, two 24px ghost buttons, to the previous and next track on its album; it keeps the tab.
+3. A 32px action row, 12px down. A node that isn't playing leads with a primary "play"; a track adds a secondary "play next", an album or an artist a secondary "shuffle". The playing track leads with a 32px accent play circle that pauses. Then favourite, add to playlist (a track or an album), more, and "Show on the map" at the far right. More is the shared row menu (`MusicMenu`), so anything another brief adds there shows here, then "edit tags" (it opens the details tab's editor) and "change cover"; delete is in it for the owner. An artist's more is "edit tags" alone; a person has none yet.
+4. Underline tabs, 12px down. A new visit opens on the node's first tab.
 
 | Node | Tabs |
 |---|---|
@@ -74,19 +76,30 @@ The right panel is **Details**: one node, whichever one. v2 had it show either n
 | Another track | lyrics · credits · details |
 | An album | tracks · credits · details |
 | An artist | albums · tracks · credits · details |
-| A person | tracks · works with · details |
+| A person | tracks · details (W04 adds works with, and a header of its own) |
 
-"overview" and "metadata" are retired: their stats and the tag editor are **details**, and the connection chips became **credits**. The queue toggle in the player is gone, because up next is the playing track's first tab.
+"overview" and "metadata" are retired on the desktop: their stats and the tag editor are **details**, and the people in the connection chips are **credits**. The phone's sheet still shows v2's four tabs, as it did, until its own pass (W11); so `DetailsTab` in `src/shell/panels.ts` is still the phone's type, and the panel's is `DetailsTabV4` until then.
+
+- **up next:** a 36px line, "playing from Highway 61 Revisited" with the count and the length in mono and "clear" at the right, then 44px rows: the position in a plain `wash-2` badge, a 32px cover, the title over the artist, the length. Reorder, remove and shuffle library work as before.
+- **lyrics:** the hover-only scrollbar and the end fades (Lyrics, below), 17/26 lines 10px apart, 20/30 in the wide panel. Sung lines are `ink-2`, the sung one ink 500, the rest `ink-3`. Another track's lyrics don't follow anything: every line is ink, to read. The phone keeps v2's colours until W11.
+- **tracks:** a 36px line with the mono summary ("9 tracks · 51:33 · FLAC", the format read from the first track's file), then 42px rows: the number, or the equaliser on the playing track, the title, the length. The playing row is on `wash-2` with its title in the accent. A row's title is a link to the track; its number plays the list from there (a play glyph under the pointer or the focus), as a double click does. Hover swaps the length for add and more, and a right-click or Shift+F10 opens the row's menu. An artist's albums are 48px rows with a 36px cover; their tracks are a list like an album's.
+- **credits:** role groups under lowercase labels, 48px rows 8px in: the name over the role, the count in mono `ink-3`, a 28px picture only when there is one. Then the connections you made.
+- **details:** three stat tiles (18/24 500 over `text-small`), then rows with an 84px label column in `text-secondary` `ink-2` and the value in mono, truncated: a track's format, the tags the header doesn't already say (an empty optional one isn't listed), the MusicBrainz ID with its copy button, and the file. Then a track's three most recent plays, "edit tags" (secondary, `pencil`), which turns the rows into the editor and its review as the metadata tab did, and an album's "change cover". Matching an album by hand (#594) and splitting an artist's line (#595) follow, then what's written about it.
+
+The panel takes the shown node's cover colour at 22% down its top 260px. A node without art takes none. The header holds still and the tab's body scrolls under it.
+
+**From 440px the panel is wide:** a 120px cover, 20/30 lyrics, and a plays column before the length in tracklists. `DetailsPanel` takes `wide` as a prop.
 
 ### A track and its album
 
 Moving between a track and its album used to replace the whole panel. Now it's one place.
 
-- **The cover doesn't move.** An album and its tracks share an image and a slot, so going between them leaves it exactly where it was, the same element.
-- **Words change in place,** crossfading over `--motion-fast`. Nothing slides. The tabs keep their row; the underline travels on its spring.
+- **The cover doesn't move.** A track's cover is asked for by its album's node, the same URL, so between an album and its tracks it's the same image element in the same slot: it doesn't re-render, move or flash.
+- **Nothing is torn down to go somewhere.** Until the next node has everything its header shows (its summary, credits, a record's tracklist, a track's album), the last one stays up, whole. A node seen this session draws at once from what was last drawn of it and catches up quietly.
+- **Words change in place,** fading in over `--motion-fast` (the hero's lines, the crumbs, and the tab's body), through the Web Animations API so no keyframes are added. Nothing slides. The tabs keep their row; the underline travels on its spring.
 - **The breadcrumb gains a crumb** going in and loses it coming out.
-- **Back and forward** walk the panel's own history, up to 50 visits, and restore each visit's tab and scroll. Back from a track lands on the album's tracklist where you left it.
-- Under reduced motion everything swaps at once.
+- **Back and forward** walk the panel's own history, up to 50 visits, and restore each visit's tab and scroll. Back from a track lands on the album's tracklist where you left it. The history lasts the session, through closing and opening the panel; deleting a node takes its visits out.
+- Under reduced motion, the system's or the app's own, everything swaps at once.
 
 One thing moves per interaction, and here it's the words.
 
