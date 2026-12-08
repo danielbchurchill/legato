@@ -24,7 +24,7 @@ import { MapToolbar } from './MapChrome'
 import { FirstScanCard, MapNotice } from './MapStates'
 import { averageColors, hashCoverUrl, sampleCoverColor } from '../ui/coverColor'
 import { ErrorBoundary, RenderError } from '../ui/ErrorBoundary'
-import { useShellLayout, type ShellLayout, INSET, CAPSULE_HEIGHT } from '../shell/layout'
+import { useShellLayout, type ShellLayout, INSET, CAPSULE_HEIGHT, underPanel } from '../shell/layout'
 import { choosePhoneLabels, phoneLabelSize, placeGreedily, type LabelBox } from './labelDensity'
 import { TapGuard, isStylusTouch, isTouchEvent, pinchCameraState, type CameraState, type Point as ScreenPoint } from './touchGestures'
 import { pickMouseTarget, pickTapTarget, type TapCandidate } from './tapPick'
@@ -704,6 +704,10 @@ export type CanvasHandle = {
    * sheet is at. On a phone the node's label then draws first. Snaps under
    * reduced motion. */
   centreNodeAbove: (nodeId: number, options: { bottomInset: number; topInset?: number }) => void
+  /** #634: flies to the node as flyToNode does, but only if it, or the card
+   * beside it, is under a side panel (layout.ts underPanel); otherwise the
+   * camera stays where it is. A panel resized over the selection. */
+  revealNode: (nodeId: number) => void
   /** #468: lights a set of nodes and only the edges between them, and
    * frames them in the map the shell leaves showing, selecting nothing: an
    * Insights card's bridge, family or path, shown whole. Nodes the map
@@ -938,7 +942,19 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     [visibleArea],
   )
 
-  useImperativeHandle(ref, () => ({ flyToNode: flyTo, centreNodeAbove, focusNodes }), [flyTo, centreNodeAbove, focusNodes])
+  const revealNode = useCallback(
+    (nodeId: number) => {
+      const graph = graphRef.current
+      const renderer = rendererRef.current
+      const key = nodeKey(nodeId)
+      if (!graph || !renderer || !graph.hasNode(key)) return
+      const attrs = graph.getNodeAttributes(key)
+      if (underPanel(renderer.graphToViewport({ x: attrs.x as number, y: attrs.y as number }), layoutRef.current)) flyTo(nodeId)
+    },
+    [flyTo],
+  )
+
+  useImperativeHandle(ref, () => ({ flyToNode: flyTo, centreNodeAbove, focusNodes, revealNode }), [flyTo, centreNodeAbove, focusNodes, revealNode])
 
   // Held in refs so effects below don't list them as dependencies — a parent
   // re-render must never tear down the renderer or reset the camera.
