@@ -15,7 +15,12 @@ import { useCoverVersion, withCoverVersion } from './coverVersion'
  *
  * The endpoint 404s for a node with no art, which is a normal state rather
  * than an error, so the fallback is a quiet wash instead of a broken image
- * icon or an apology. */
+ * icon or an apology.
+ *
+ * A person is the exception (Legato v4, #633): nobody gets an empty circle,
+ * so `absent="none"` draws nothing at all until the picture has loaded, and
+ * nothing after a 404. The <img> loads inside a hidden box meanwhile, so
+ * there's one request either way. */
 
 export type CoverRadius = 'none' | 'sm' | 'art' | 'hero' | 'round'
 
@@ -38,9 +43,12 @@ type CoverArtProps = {
   /** The inset art edge. Off inside a Mosaic, which draws one edge around
    * all four cells. */
   edge?: boolean
+  /** What shows without art: v2's quiet wash (the default), or, for a
+   * person, nothing, and nothing until the picture is there either. */
+  absent?: 'wash' | 'none'
 }
 
-export function CoverArt({ nodeId, size, className = '', alt = '', style, radius = 'art', edge = true }: CoverArtProps) {
+export function CoverArt({ nodeId, size, className = '', alt = '', style, radius = 'art', edge = true, absent = 'wash' }: CoverArtProps) {
   const [failed, setFailed] = useState(false)
   const [loaded, setLoaded] = useState(false)
 
@@ -80,6 +88,7 @@ export function CoverArt({ nodeId, size, className = '', alt = '', style, radius
   )
 
   if (src == null || failed) {
+    if (absent === 'none') return null
     // The no-art fallback doesn't fade (MO-10) — it isn't loading, it's the
     // answer.
     return (
@@ -89,8 +98,12 @@ export function CoverArt({ nodeId, size, className = '', alt = '', style, radius
     )
   }
 
+  // Under absent="none", a box that takes no room until there's a picture
+  // to show: the same tree, so the <img> loading in it is the one shown.
+  const pending = absent === 'none' && !loaded
+
   return (
-    <div className={frame} style={style}>
+    <div className={pending ? 'hidden' : frame} style={pending ? undefined : style}>
       <img
         // Keyed on src so React unmounts the previous <img> outright instead
         // of mutating its src in place. Reusing one DOM node meant a stray
@@ -112,6 +125,9 @@ export function CoverArt({ nodeId, size, className = '', alt = '', style, radius
         onError={() => {
           if (loaded) return
           setFailed(true)
+          // Without art is the answer a person usually gets, not a failure
+          // worth looking into.
+          if (absent === 'none') return
           // The <img> error event carries no reason, which is why the
           // intermittent "art sometimes doesn't show" bug has been so hard to
           // pin down — a 404 (genuinely no art), a 500, a truncated body and a
@@ -136,7 +152,7 @@ export function CoverArt({ nodeId, size, className = '', alt = '', style, radius
         // press crossfade this isn't carrying state, just easing content in.
         className={`absolute inset-0 size-full object-cover transition-opacity duration-[var(--motion-fast)] ease-[var(--ease-out)] motion-reduce:duration-0 ${loaded ? 'opacity-100' : 'opacity-0'}`}
       />
-      {edgeOverlay}
+      {!pending && edgeOverlay}
     </div>
   )
 }
