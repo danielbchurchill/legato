@@ -98,6 +98,8 @@ describe("the phone's map options sheet (#467)", () => {
     expect(container.querySelector('h2')?.textContent).toBe('Map options')
     act(() => button('Done').click())
     expect(onDone).toHaveBeenCalledOnce()
+    // Narrower than 44px as drawn, so it takes taps across 44 (#643).
+    expect(button('Done').className).toContain('touch-target')
   })
 
   it("picks a layout from the desktop's presets, in the phone's 40px segmented control", () => {

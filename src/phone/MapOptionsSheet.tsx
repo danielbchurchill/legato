@@ -39,7 +39,9 @@ export function MapOptionsHeader({ onDone }: { onDone: () => void }) {
         <h2 className="text-title text-[var(--color-ink)]">Map options</h2>
         <span className="truncate text-secondary text-[var(--color-ink-2)]">saved for this library</span>
       </div>
-      <button type="button" onClick={onDone} className="h-[44px] shrink-0 text-heading text-[var(--color-accent)]">
+      {/* Done is narrower than a finger; touch-target takes taps across
+       * 44px without moving a pixel of it (#643). */}
+      <button type="button" onClick={onDone} className="touch-target h-[44px] shrink-0 text-heading text-[var(--color-accent)]">
         Done
       </button>
     </div>
