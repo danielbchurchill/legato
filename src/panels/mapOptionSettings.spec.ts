@@ -124,6 +124,20 @@ describe('the map options (#467)', () => {
     for (const type of ROLE_OF.keys()) expect(rowed.has(type), type).toBe(true)
   })
 
+  // Legato v4 (#633): "Keep lines clear" is the library's, like the other
+  // switches, so both layouts list it, Restore defaults turns it back on,
+  // and another device's change reaches this one live.
+  it('lists Keep lines clear after Colour lines by type, on by default and shared like the rest', () => {
+    const keys = MAP_SWITCHES.map((s) => s.key)
+    expect(keys).toEqual(['showArtistLabels', 'showCreditLabels', 'colourEdgesByType', 'keepLinesClear', 'nodePositionsLocked'])
+    expect(MAP_SWITCHES.find((s) => s.key === 'keepLinesClear')?.label).toBe('Keep lines clear')
+    expect(mapSwitchOn({}, 'keepLinesClear')).toBe(true)
+    expect(mapSwitchOn({ keepLinesClear: 'false' }, 'keepLinesClear')).toBe(false)
+    expect(mapOptionDefaults().keepLinesClear).toBe('true')
+    expect({ keepLinesClear: 'false', ...mapOptionDefaults() }.keepLinesClear).toBe('true')
+    expect(isSharedMapSetting('keepLinesClear')).toBe(true)
+  })
+
   it("shares the map's settings live, and nothing else", () => {
     for (const key of Object.keys(mapOptionDefaults())) expect(isSharedMapSetting(key)).toBe(true)
     expect(isSharedMapSetting(nodeSizeSettingKey('credit'))).toBe(true)

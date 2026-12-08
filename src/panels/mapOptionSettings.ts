@@ -32,6 +32,11 @@ export const MAP_SWITCHES = [
   // On by default: without it every line is the same faint grey until
   // something is selected, and a first map doesn't show what joins what.
   { key: 'colourEdgesByType', label: 'Colour lines by type', defaultOn: true },
+  // Legato v4 (#633): a line never passes through a dot or a label it
+  // doesn't connect (DESIGN.md, "Lines keep clear"). Off turns the three
+  // steps that keep it so off. The map reads it from W05 on; until then it
+  // only round-trips.
+  { key: 'keepLinesClear', label: 'Keep lines clear', defaultOn: true },
   { key: 'nodePositionsLocked', label: 'Lock layout', defaultOn: false },
 ] as const
 
