@@ -253,6 +253,22 @@ describe('the playing track', () => {
     expect(kindLine(container)).toBe('playing · track 3 of 3')
   })
 
+  it('heads up next with where the queue came from', async () => {
+    const playback = fakePlayback(4, 'Highway Blues')
+    Object.assign(playback, {
+      queueSource: { kind: 'release', nodeId: 2 },
+      upNext: [{ recordingNodeId: 5, title: 'Desolation Lane', durationMs: 180_000 }],
+    })
+    const { container, rerender } = await mount(playback, (s) => s.togglePlaying())
+    expect(container.textContent).toContain('playing from Dylan Moss Live')
+    // A session replayed from History (#642), started a minute ago.
+    const startedAt = new Date(Date.now() - 60_000).toISOString()
+    await rerender(
+      Object.assign(fakePlayback(4, 'Highway Blues'), { queueSource: { kind: 'session', sessionId: startedAt }, upNext: playback.upNext }),
+    )
+    expect(container.textContent).toMatch(/replaying (tonight|this morning|this afternoon)/)
+  })
+
   it("keeps the tab it's on as the track changes", async () => {
     const { container, rerender } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
     await click([...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === 'credits'))

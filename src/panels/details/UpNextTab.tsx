@@ -7,11 +7,12 @@ import { MOD_KEY_LABEL } from '../../shell/keys'
 import { formatClock, formatDuration, NO_VALUE } from '../../ui/format'
 import { useGraph } from '../../canvas/graphContext'
 import type { QueueEntry, usePlayback } from '../../playback/usePlayback'
-import { sourceLabel, usePlaylistName } from '../queueSource'
+import { sourceLine, usePlaylistName } from '../queueSource'
 import { Empty } from './Empty'
 
 /* The playing track's first tab (Legato v4, #635): what plays after it. A
- * 36px line says where the queue came from, with how many tracks and how
+ * 36px line says where the queue came from ("playing from …", or
+ * "replaying tonight" for a session from History), with how many tracks and how
  * long at the right, then 44px rows: the position in a wash-2 badge, a 32px
  * cover, the title over the artist, and the length, which hover and focus
  * swap for the drag handle. The handle is also the keyboard's way to
@@ -34,7 +35,8 @@ export function UpNextTab({
 }) {
   const graph = useGraph()
   const playlistNames = usePlaylistName(playback.queueSource)
-  const from = sourceLabel(playback.queueSource, albumTitle, playlistNames)
+  // "playing from Highway 61 Revisited", or "replaying tonight" (#642).
+  const line = sourceLine(playback.queueSource, albumTitle, playlistNames)
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
 
@@ -74,7 +76,7 @@ export function UpNextTab({
     <>
       <div className="flex h-[36px] items-center justify-between gap-[8px] px-[8px]">
         <span className="min-w-0 truncate text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]">
-          {from ? `playing from ${from}` : 'up next'}
+          {line ?? 'up next'}
         </span>
         <span className="flex shrink-0 items-center gap-[10px]">
           <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
