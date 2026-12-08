@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GROUP_LIMIT, GROUP_ORDER, groupResults, type Item } from './searchData'
+import { GROUP_LIMIT, GROUP_ORDER, groupResults, paletteGroups, type Item } from './searchData'
 
 const item = (kind: Item['kind'], id: number): Item => ({
   key: `${kind === 'playlist' ? 'p' : 'n'}${id}`,
@@ -66,5 +66,28 @@ describe('search results, for the palette and the phone alike', () => {
 
   it('finds nothing in nothing', () => {
     expect(groupResults([], 'all', ['artist'])).toEqual({ visible: [], top: null, groups: [{ type: 'artist', rows: [] }] })
+  })
+})
+
+// Legato v4 (#641): the desktop palette has no filter chips, so a long
+// group says how many there are and opens in place.
+describe("the palette's groups", () => {
+  const tracks: Item[] = Array.from({ length: 9 }, (_, i) => ({ key: `n${i + 1}`, kind: 'recording', id: i + 1, title: `Track ${i + 1}` }))
+
+  it('cuts each group at its limit and says how many came back, the top result apart', () => {
+    const [recording] = paletteGroups(tracks, tracks[0]!, new Set(), ['recording'])
+    expect(recording!.rows).toHaveLength(GROUP_LIMIT.recording)
+    expect(recording!.total).toBe(8)
+    expect(recording!.rows).not.toContain(tracks[0])
+  })
+
+  it('shows every match of an expanded kind', () => {
+    const [recording] = paletteGroups(tracks, tracks[0]!, new Set(['recording']), ['recording'])
+    expect(recording!.rows.map((r) => r.id)).toEqual([2, 3, 4, 5, 6, 7, 8, 9])
+  })
+
+  it('says nothing more for a group under its limit', () => {
+    const [artist] = paletteGroups(tracks, null, new Set(), ['artist'])
+    expect(artist).toEqual({ type: 'artist', rows: [], total: 0 })
   })
 })

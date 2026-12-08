@@ -50,6 +50,10 @@ const nodes = [
   node(5, 'credit', 'Dylan Faders'),
   node(6, 'credit', 'Dylan Desk'),
   node(7, 'artist', 'Dylan Quinn'),
+  node(8, 'artist', 'Dylan Rhodes'),
+  node(9, 'artist', 'Dylan Sands'),
+  node(10, 'artist', 'Dylan Tate'),
+  node(11, 'artist', 'Dylan Vale'),
 ]
 const edges = [
   edge(1, 3, 1, 'performed_by'),
@@ -108,6 +112,7 @@ afterEach(() => {
 
 function fakePlayback(): Playback {
   return {
+    status: { currentRecordingNodeId: null, playing: false },
     playNode: vi.fn(async () => undefined),
     playAlbum: vi.fn(async () => undefined),
     playPlaylist: vi.fn(async () => undefined),
@@ -196,7 +201,7 @@ describe('playing an artist from the search palette', () => {
   it("plays the artist's tracks as a queue named for them (#357)", async () => {
     const playback = fakePlayback()
     const { container, onClose } = await search('dyl', playback)
-    const play = [...container.querySelectorAll('button')].find((b) => b.textContent === 'play')!
+    const play = container.querySelector<HTMLButtonElement>('button[aria-label="Play Dylan Moss"]')!
     act(() => play.click())
     expect(playback.playTracks).toHaveBeenCalledWith(
       [expect.objectContaining({ id: 3, title: "Dylan's Dream" }), expect.objectContaining({ id: 4, title: 'Highway Blues' })],
@@ -216,23 +221,21 @@ describe('playing an artist from the search palette', () => {
   })
 })
 
-// #603: the chip says people, as the Words table does, and each person
-// found says what they did, mixers included.
+// #603: the group says people, as the Words table does, and each person
+// found says what they did, mixers included. Legato v4 (#641) has no filter
+// chips: a group is opened in place.
 describe('people in the search palette', () => {
-  it('names the chip people, and says what each person did', async () => {
+  it('labels the group people, and says what each person did', async () => {
     searchHits = [
       { id: 5, type: 'credit', title: 'Dylan Faders' },
       { id: 6, type: 'credit', title: 'Dylan Desk' },
     ]
     const { container } = await search('dyl', fakePlayback())
-    const chips = [...container.querySelectorAll('button')].map((b) => b.textContent ?? '')
-    expect(chips).toContain('people2')
-    expect(chips.some((text) => text.startsWith('producers'))).toBe(false)
-
-    act(() => [...container.querySelectorAll('button')].find((b) => b.textContent === 'people2')!.click())
-    expect(container.textContent).toContain('Dylan Fadersmixer')
-    expect(container.textContent).toContain('Dylan Deskproducer · engineer')
+    expect([...container.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['people', 'commands'])
     expect(container.textContent).not.toContain('producers')
+    // Dylan Faders tops it; Dylan Desk is under "people".
+    expect(document.getElementById('search-n5')!.textContent).toContain('Dylan Fadersmixer')
+    expect(document.getElementById('search-n6')!.textContent).toContain('Dylan Deskproducer · engineer')
   })
 
   // Legato v4 (#641): who they mostly worked with, and their tracks.
@@ -388,7 +391,9 @@ describe('commands in the search palette', () => {
     ]
     playlistList = [{ id: 9, name: 'Dylan on Sundays', track_count: 4 }]
     const { container } = await search('dyl', fakePlayback())
-    expect(labels(container)).toEqual(['top result', 'artists', 'albums', 'tracks', 'people', 'playlists', 'commands'])
+    expect(labels(container)).toEqual(['artists', 'albums', 'tracks', 'people', 'playlists', 'commands'])
+    // The top result is a row of its own, labelled in it rather than over it.
+    expect(document.getElementById('search-n1')!.textContent).toBe('Dylan Mossartist · 1 album · 2 trackstop result')
     expect(commandRows(container).map((row) => row.textContent)).toEqual(['Play outward from Dylan Moss'])
   })
 
@@ -481,5 +486,86 @@ describe('commands in the search palette', () => {
   it('names the new placeholder', async () => {
     const { input } = await search('', fakePlayback())
     expect(input.placeholder).toBe('Search, or run a command')
+  })
+})
+
+// Legato v4 (#641): the palette's frame, as DeskSearch draws it.
+describe("the search palette's frame", () => {
+  const key = (target: Element, init: KeyboardEventInit) =>
+    act(() => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+    })
+  const active = (input: HTMLInputElement) => document.getElementById(input.getAttribute('aria-activedescendant') ?? '')
+  const ARTISTS = [1, 7, 8, 9, 10, 11].map((id) => ({ id, type: 'artist', title: nodes.find((n) => n.id === id)!.title }))
+
+  it('has no filter chips, one listbox, and a footer of three keys', async () => {
+    const { container } = await search('dyl', fakePlayback())
+    expect([...container.querySelectorAll('button')].some((b) => b.textContent === 'all')).toBe(false)
+    expect(container.querySelectorAll('[role="listbox"]')).toHaveLength(1)
+    const footer = container.querySelector('[role="dialog"]')!.lastElementChild!
+    expect(footer.textContent).toBe('↵open⇧↵play>commands only')
+  })
+
+  it('cuts a long group at its limit, and opens the rest in place from "all"', async () => {
+    searchHits = ARTISTS
+    const { container, input } = await search('dyl', fakePlayback())
+    const group = () => [...container.querySelectorAll('[id^="search-n"]')].map((row) => row.id)
+    // Dylan Moss tops it; three more are under "artists".
+    expect(group()).toEqual(['search-n1', 'search-n7', 'search-n8', 'search-n9'])
+    const all = document.getElementById('search-all-artist')!
+    expect(all.textContent).toBe('all artists5')
+    for (let i = 0; i < 4; i++) key(input, { key: 'ArrowDown' })
+    expect(active(input)).toBe(all)
+    expect(container.querySelector('[role="dialog"]')!.lastElementChild!.textContent).toContain('↵show all')
+    key(input, { key: 'Enter' })
+    expect(group()).toEqual(['search-n1', 'search-n7', 'search-n8', 'search-n9', 'search-n10', 'search-n11'])
+    expect(document.getElementById('search-all-artist')).toBeNull()
+    // The cursor goes on to the first row it opened.
+    expect(active(input)?.id).toBe('search-n10')
+  })
+
+  it('cuts it again for a new query', async () => {
+    searchHits = ARTISTS
+    const { container, input } = await search('dyl', fakePlayback())
+    act(() => document.getElementById('search-all-artist')!.click())
+    expect(container.querySelectorAll('[id^="search-n"]')).toHaveLength(6)
+    type(input, 'dyla')
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    })
+    expect(container.querySelectorAll('[id^="search-n"]')).toHaveLength(4)
+  })
+
+  it("plays the top result from its circle, and keeps the cursor row's menus", async () => {
+    searchHits = [
+      { id: 2, type: 'release', title: 'Dylan Moss Live' },
+      { id: 3, type: 'recording', title: "Dylan's Dream" },
+    ]
+    const playback = fakePlayback()
+    const { container, input } = await search('dyl', playback)
+    const top = document.getElementById('search-n2')!.parentElement!
+    // The cursor starts on it, so its "more" is there; an album has no +.
+    expect(top.querySelector('button[aria-label="More"]')).not.toBeNull()
+    act(() => top.querySelector<HTMLButtonElement>('button[aria-label="Play Dylan Moss Live"]')!.click())
+    expect(playback.playAlbum).toHaveBeenCalledWith(2)
+    // The track's row takes them when the cursor moves to it.
+    key(input, { key: 'ArrowDown' })
+    const track = document.getElementById('search-n3')!.parentElement!
+    expect(track.querySelector('button[aria-label="More"]')).not.toBeNull()
+    expect(container.querySelector('#search-n2')!.parentElement!.querySelector('button[aria-label="More"]')).toBeNull()
+  })
+
+  it('draws the playing track in the accent with the equaliser where its duration goes', async () => {
+    searchHits = [
+      { id: 1, type: 'artist', title: 'Dylan Moss' },
+      { id: 3, type: 'recording', title: "Dylan's Dream" },
+      { id: 4, type: 'recording', title: 'Highway Blues' },
+    ]
+    const playback = { ...fakePlayback(), status: { currentRecordingNodeId: 4, playing: true } } as unknown as Playback
+    await search('dyl', playback)
+    const playing = document.getElementById('search-n4')!
+    expect(playing.querySelector('[title="Highway Blues"]')!.className).toContain('--color-accent')
+    expect(playing.querySelector('[aria-hidden="true"] > span[class*="animate-"]')).not.toBeNull()
+    expect(document.getElementById('search-n3')!.querySelector('[class*="animate-"]')).toBeNull()
   })
 })

@@ -133,6 +133,26 @@ export function groupResults(
   return { visible, top, groups }
 }
 
+/** A group in the desktop palette (#641): the rows it shows, and how many
+ * of its kind came back, so a group cut at its limit can offer the rest. */
+export type PaletteGroup = Group & { total: number }
+
+/** The desktop palette's groups, under its top result: each kind in the
+ * given order, up to its limit, or every match that came back (up to
+ * FILTERED_LIMIT) once it's expanded. The palette has no filter chips, so a
+ * long group is opened in place. */
+export function paletteGroups(
+  items: readonly Item[],
+  top: Item | null,
+  expanded: ReadonlySet<Item['kind']>,
+  order: readonly Item['kind'][] = GROUP_ORDER,
+): PaletteGroup[] {
+  return order.map((type) => {
+    const all = items.filter((item) => item !== top && item.kind === type).slice(0, FILTERED_LIMIT)
+    return { type, rows: expanded.has(type) ? all : all.slice(0, GROUP_LIMIT[type]), total: all.length }
+  })
+}
+
 const NO_YEARS = new Map<number, string | null>()
 
 /* A record's year, from its summary — fetched once per record, cached for
