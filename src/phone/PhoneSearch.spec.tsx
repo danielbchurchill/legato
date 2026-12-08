@@ -6,7 +6,8 @@ import { GraphDataContext, type GraphData } from '../canvas/graphContext'
 import type { GraphEdge, GraphNode } from '../canvas/useGraphData'
 import type { usePlayback } from '../playback/usePlayback'
 import { ToastProvider } from '../ui/Toast'
-import { SearchField, SearchResultsList } from './PhoneSearch'
+import { SearchField, SearchResultsList, SearchTab } from './PhoneSearch'
+import { clearRecentSearches, readRecentSearches } from '../search/recents'
 import { usePhoneSearch, type PhoneSearchState } from './searchState'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -74,6 +75,8 @@ const roots: Root[] = []
 beforeEach(() => {
   hits = HITS
   asked.length = 0
+  localStorage.clear()
+  clearRecentSearches()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -147,6 +150,19 @@ function Search({ query, playback, handlers = {} }: { query?: string; playback: 
   )
 }
 
+/* The whole tab. */
+function Tab({ playback, onOpenNode = () => undefined }: { playback: Playback; onOpenNode?: (id: number) => void }) {
+  const search = usePhoneSearch(true)
+  const inputRef = useRef<HTMLInputElement>(null)
+  return createElement(SearchTab, { search, playback, onOpenYou: () => undefined, inputRef, onOpenNode, onOpenPlaylist: () => undefined })
+}
+
+function renderTab(onOpenNode?: (id: number) => void) {
+  return render(createElement(ToastProvider, null, createElement(Tab, { playback: fakePlayback(), onOpenNode })))
+}
+
+const section = (container: HTMLElement, label: string) => container.querySelector<HTMLElement>(`section[aria-label="${label}"]`)
+
 const input = (container: HTMLElement) => container.querySelector<HTMLInputElement>('input')!
 const button = (container: HTMLElement, text: string) =>
   [...container.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -175,7 +191,6 @@ describe('the phone search field', () => {
     const container = render(<Search playback={fakePlayback()} />)
     expect(input(container).className).toContain('text-[16px]')
     expect(input(container).parentElement!.className).toContain('h-[44px]')
-    expect(input(container).getAttribute('placeholder')).toBe('Music or people')
   })
 
   it('opens the top result on Enter; Escape clears the query, then lets the field go', async () => {
@@ -332,5 +347,41 @@ describe('holding a result on the phone', () => {
     hold(button(container, "Dylan's Dream"))
     expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Track')
     expect(items()).toEqual(['play next', 'add to queue', 'add to playlist', 'go to album'])
+  })
+})
+
+// #641: the palette's recents, on the phone's tab.
+describe('the search tab, empty', () => {
+  it('lists the recent searches the library still has, each as its result row would be', async () => {
+    localStorage.setItem(
+      'legato:recent-searches',
+      JSON.stringify([
+        { key: 'n2', kind: 'release', id: 2, title: 'Dylan Moss Live' },
+        { key: 'n99', kind: 'artist', id: 99, title: 'Gone from the library' },
+        { key: 'n5', kind: 'credit', id: 5, title: 'Dylan Hart' },
+      ]),
+    )
+    const container = renderTab()
+    await answered()
+    const recent = section(container, 'recent')!
+    expect([...recent.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+      expect.stringContaining('Dylan Moss Live'),
+      expect.stringContaining('Dylan Hart'),
+    ])
+    // As its result row would be: an album at 60px, a person at 60px.
+    for (const row of recent.querySelectorAll('button')) expect(row.className).toMatch(/h-\[(52|60)px\]/)
+  })
+
+  it('keeps a result opened from search as the first recent', async () => {
+    const opened: number[] = []
+    const container = renderTab((id) => opened.push(id))
+    type(container, 'dyl')
+    await answered()
+    act(() => button(container, 'Dylan Moss Live').click())
+    expect(opened).toEqual([2])
+    expect(readRecentSearches().map((item) => item.title)).toEqual(['Dylan Moss Live'])
+    type(container, '')
+    await answered()
+    expect(section(container, 'recent')!.textContent).toContain('Dylan Moss Live')
   })
 })

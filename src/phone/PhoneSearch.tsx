@@ -5,6 +5,7 @@ import { PlayCircle } from '../ui/PlayCircle'
 import { SectionLabel } from '../ui/SectionLabel'
 import { formatDuration, plural } from '../ui/format'
 import { useGraph, type GraphData } from '../canvas/graphContext'
+import { addRecentSearch, useRecentSearches } from '../search/recents'
 import { playItem, useReleaseYears, useSearchRelations, type Group, type Item, type SearchRelations } from '../search/searchData'
 import type { usePlayback } from '../playback/usePlayback'
 import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
@@ -22,9 +23,11 @@ import type { PhoneSearchState } from './searchState'
  * The field takes the focus in the tap that selects the tab (PhoneShell),
  * so iOS raises the keyboard. A result pushes its details on this tab, so
  * back comes back to the results with the query still there. Enter opens
- * the top result. The handoff's "recent" and "commands" sections, with
- * empty search, wait for the per-device recents and the command registry
- * (#641). */
+ * the top result.
+ *
+ * An empty query lists the recent searches (#641, search/recents.ts, the
+ * store the palette keeps), as their result rows would be. The handoff's
+ * "commands" section follows with the command registry. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -48,12 +51,20 @@ type SearchTabProps = {
 
 /** The search tab's root. */
 export function SearchTab({ search, playback, onOpenYou, inputRef, onOpenNode, onOpenPlaylist }: SearchTabProps) {
-  const open = (item: Item) => (item.kind === 'playlist' ? onOpenPlaylist(item.id) : onOpenNode(item.id))
+  const { top } = search
+  const open = (item: Item) => {
+    addRecentSearch(item)
+    if (item.kind === 'playlist') onOpenPlaylist(item.id)
+    else onOpenNode(item.id)
+  }
+  const submit = () => {
+    if (top) open(top)
+  }
   return (
     <>
       <TabHeader title="Search" onOpenYou={onOpenYou} />
       <div className="shrink-0 px-[16px] pt-[8px] pb-[4px]">
-        <SearchField search={search} inputRef={inputRef} onSubmit={() => search.top && open(search.top)} />
+        <SearchField search={search} inputRef={inputRef} onSubmit={submit} />
       </div>
       <PageScroller>
         <SearchResultsList search={search} playback={playback} onOpenNode={onOpenNode} onOpenPlaylist={onOpenPlaylist} />
@@ -125,13 +136,25 @@ type SearchResultsProps = {
   onOpenPlaylist: (id: number) => void
 }
 
-/* The results, under the field. */
+/* What's under the field: the recent searches for an empty query, and
+ * otherwise the results. */
 export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist }: SearchResultsProps) {
   const graph = useGraph()
   const relations = useSearchRelations()
   const { query, results, top, groups } = search
   const people = usePeopleFacts(graph, relations)
-  const shown = [...(top ? [top] : []), ...groups.flatMap((g) => g.rows)]
+  const empty = !query.trim()
+  // The last results opened from search, on an empty query, while the
+  // library still has them, as the palette lists them.
+  const allRecents = useRecentSearches()
+  const recents = empty
+    ? allRecents.filter((item) =>
+        item.kind === 'playlist'
+          ? results.playlists.length === 0 || results.playlists.some((p) => p.id === item.id)
+          : graph.byId.has(item.id),
+      )
+    : []
+  const shown = empty ? recents : [...(top ? [top] : []), ...groups.flatMap((g) => g.rows)]
   const years = useReleaseYears(shown.filter((item) => item.kind === 'release').map((item) => item.id))
   // A held track or album opens its menu (TrackHoldMenu.tsx, #588); a tap
   // still opens it.
@@ -143,7 +166,11 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
         ? holdAlbumProps(item.id, item.title)
         : {}
 
-  const open = (item: Item) => (item.kind === 'playlist' ? onOpenPlaylist(item.id) : onOpenNode(item.id))
+  const open = (item: Item) => {
+    addRecentSearch(item)
+    if (item.kind === 'playlist') onOpenPlaylist(item.id)
+    else onOpenNode(item.id)
+  }
 
   const subtitle = (item: Item): string => {
     const node = graph.byId.get(item.id)
@@ -167,18 +194,40 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
     }
   }
 
-  if (!query.trim()) {
-    return <p className="px-[20px] pt-[12px] text-secondary text-[var(--color-ink-3)]">Artists, albums, tracks and people</p>
+  const row = (item: Item) => (
+    <ResultRow
+      key={item.key}
+      item={item}
+      subtitle={subtitle(item)}
+      trailing={
+        item.kind === 'recording'
+          ? formatDuration(graph.byId.get(item.id)?.canonical_duration_ms)
+          : item.kind === 'credit'
+            ? plural(people.credit(item.id).tracks, 'track')
+            : null
+      }
+      holdProps={holdProps(item)}
+      onOpen={() => open(item)}
+    />
+  )
+
+  if (empty) {
+    if (recents.length === 0) {
+      return <p className="px-[20px] pt-[12px] text-secondary text-[var(--color-ink-3)]">Artists, albums, tracks and people</p>
+    }
+    return (
+      <div ref={holdRef} className="flex flex-col px-[16px] pb-[20px] [-webkit-touch-callout:none]">
+        <section aria-label="recent" className="flex flex-col">
+          <GroupLabel first>recent</GroupLabel>
+          {recents.map(row)}
+        </section>
+        {menu}
+      </div>
+    )
   }
 
   if (results.hits != null && !results.pending && results.items.length === 0) {
-    return (
-      <div className="flex flex-col items-center gap-[8px] px-[24px] pt-[40px] pb-[40px] text-center">
-        <Icon name="search" size={28} className="text-[var(--color-ink-3)]" />
-        <span className="text-heading text-[var(--color-ink)]">No matches for “{query.trim()}”</span>
-        <span className="text-secondary text-[var(--color-ink-2)]">Try fewer words, or part of an artist or album name.</span>
-      </div>
-    )
+    return <Nothing title={`No matches for “${query.trim()}”`} body="Try fewer words, or part of an artist or album name." />
   }
 
   return (
@@ -203,7 +252,10 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
                 size={44}
                 label={`Play ${top.title}`}
                 disabled={playback.queueBusy}
-                onClick={() => playItem(top, playback, graph, relations)}
+                onClick={() => {
+                  addRecentSearch(top)
+                  playItem(top, playback, graph, relations)
+                }}
               />
             )}
           </div>
@@ -214,25 +266,21 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
         .map((group) => (
           <section key={group.type} aria-label={GROUP_LABEL[group.type]} className="flex flex-col">
             <GroupLabel>{GROUP_LABEL[group.type]}</GroupLabel>
-            {group.rows.map((item) => (
-              <ResultRow
-                key={item.key}
-                item={item}
-                subtitle={subtitle(item)}
-                trailing={
-                  item.kind === 'recording'
-                    ? formatDuration(graph.byId.get(item.id)?.canonical_duration_ms)
-                    : item.kind === 'credit'
-                      ? plural(people.credit(item.id).tracks, 'track')
-                      : null
-                }
-                holdProps={holdProps(item)}
-                onOpen={() => open(item)}
-              />
-            ))}
+            {group.rows.map(row)}
           </section>
         ))}
       {menu}
+    </div>
+  )
+}
+
+/* Nothing found, said in the middle of the page. */
+function Nothing({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="flex flex-col items-center gap-[8px] px-[24px] pt-[40px] pb-[40px] text-center">
+      <Icon name="search" size={28} className="text-[var(--color-ink-3)]" />
+      <span className="text-heading text-[var(--color-ink)]">{title}</span>
+      <span className="text-secondary text-[var(--color-ink-2)]">{body}</span>
     </div>
   )
 }
