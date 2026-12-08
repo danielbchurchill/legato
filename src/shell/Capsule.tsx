@@ -84,7 +84,7 @@ export function Capsule({ view, onViewChange, onOpenSearch, hidden }: CapsulePro
         <button
           type="button"
           onClick={onOpenSearch}
-          aria-label="Search artists, albums, tracks"
+          aria-label="Search, or run a command"
           aria-keyshortcuts="Meta+K Control+K"
           className="flex h-full min-w-0 flex-1 items-center text-left"
           style={{ gap: CAPSULE_SEARCH_GAP, paddingRight: CAPSULE_SEARCH_PADDING_RIGHT }}
@@ -92,7 +92,7 @@ export function Capsule({ view, onViewChange, onOpenSearch, hidden }: CapsulePro
           <Icon name="search" size={CAPSULE_SEARCH_ICON_SIZE} className="text-[var(--color-ink-2)]" />
           {parts.searchLabel && (
             <span className="min-w-0 flex-1 truncate text-[length:var(--text-body)] text-[var(--color-ink-3)]">
-              {parts.searchLabel === 'full' ? 'Search artists, albums, tracks' : 'Search'}
+              {parts.searchLabel === 'full' ? 'Search, or run a command' : 'Search'}
             </span>
           )}
           {parts.searchShortcut && <Kbd>{MOD_KEY_LABEL}K</Kbd>}

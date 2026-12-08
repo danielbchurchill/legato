@@ -289,7 +289,7 @@ The capsule is as wide as the free space less 48px, up to 520. Its parts give wa
 
 | Capsule under | What goes | Window under, both panels open |
 |---|---|---|
-| 511px | The placeholder shortens to "Search" | 1335px |
+| 490px | The placeholder shortens to "Search" | 1314px |
 | 364px | The keycap. ⌘K/Ctrl-K and `/` still open search | 1188px |
 | 303px | "Search". The magnifier stays | 1127px |
 | 247px | The switch's "map" and "library". Their icons stay, and each label moves into its tab's tooltip and stays for screen readers | 1071px |
