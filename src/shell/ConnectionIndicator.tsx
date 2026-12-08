@@ -42,6 +42,11 @@ function placeIcon(path: ServerPath, where: Whereabouts): IconName {
   return where === 'away' ? 'globe' : PATH_ICON[path]
 }
 
+/** That glyph, where something else names the path: the phone's You (#643). */
+export function PlaceIcon({ path, where, size, className }: { path: ServerPath; where: Whereabouts; size: number; className?: string }) {
+  return <Icon name={placeIcon(path, where)} size={size} className={className} />
+}
+
 type ConnectionIndicatorProps = {
   /** The desktop app started this page's server itself. */
   embedded: boolean
@@ -60,9 +65,6 @@ export function ConnectionIndicator({ embedded, currentFileId, streaming, onOpen
   const { where } = useAwayFromHome()
   const place = placeLabel(path, where)
   const label = `${place} · ${quality.label}`
-  // The address is data worth showing where it's the server's own. The
-  // desktop app's server and the relay's are implementation details.
-  const address = path === 'embedded' || path === 'relay' ? null : new URL(SERVER_ORIGIN).host
 
   return (
     <Popover
@@ -78,29 +80,51 @@ export function ConnectionIndicator({ embedded, currentFileId, streaming, onOpen
       )}
     >
       {(close) => (
-        <div className="flex flex-col gap-[6px] text-left">
-          <h2 className="text-heading text-[var(--color-ink)]">{place}</h2>
-          {/* What the server called itself when it last answered
-           * (useServerReady.ts writes it down). */}
-          <p className="text-secondary [text-wrap:pretty] text-[var(--color-ink-2)]">
-            {pathSentence(path, readLastSeen(SERVER_ORIGIN)?.name ?? null, where)}
-          </p>
-          {address && <p className="mono text-[var(--color-ink-3)]">{address}</p>}
-          <p className="text-secondary [text-wrap:pretty] text-[var(--color-ink-2)]">{quality.sentence}</p>
-          {neverUseRelay() && (
-            <p className="text-secondary [text-wrap:pretty] text-[var(--color-ink-3)]">This device never uses legato.fm's relay.</p>
-          )}
-          <Button
-            className="self-start pt-[4px]"
-            onClick={() => {
-              close()
-              onOpenSettings()
-            }}
-          >
-            settings
-          </Button>
-        </div>
+        <ConnectionDetails
+          path={path}
+          where={where}
+          sentence={quality.sentence}
+          onOpenSettings={() => {
+            close()
+            onOpenSettings()
+          }}
+        />
       )}
     </Popover>
+  )
+}
+
+type ConnectionDetailsProps = {
+  path: ServerPath
+  where: Whereabouts
+  /** Why the stream is at the quality it is (useStreamQuality). */
+  sentence: string
+  onOpenSettings: () => void
+}
+
+/** The explanation the indicator opens: why it's that path, what the
+ * quality is and why, and this device's "never use the relay". The phone's
+ * You page opens it from its connection row (#643). */
+export function ConnectionDetails({ path, where, sentence, onOpenSettings }: ConnectionDetailsProps) {
+  // The address is data worth showing where it's the server's own. The
+  // desktop app's server and the relay's are implementation details.
+  const address = path === 'embedded' || path === 'relay' ? null : new URL(SERVER_ORIGIN).host
+  return (
+    <div className="flex flex-col gap-[6px] text-left">
+      <h2 className="text-heading text-[var(--color-ink)]">{placeLabel(path, where)}</h2>
+      {/* What the server called itself when it last answered
+       * (useServerReady.ts writes it down). */}
+      <p className="text-secondary [text-wrap:pretty] text-[var(--color-ink-2)]">
+        {pathSentence(path, readLastSeen(SERVER_ORIGIN)?.name ?? null, where)}
+      </p>
+      {address && <p className="mono text-[var(--color-ink-3)]">{address}</p>}
+      <p className="text-secondary [text-wrap:pretty] text-[var(--color-ink-2)]">{sentence}</p>
+      {neverUseRelay() && (
+        <p className="text-secondary [text-wrap:pretty] text-[var(--color-ink-3)]">This device never uses legato.fm's relay.</p>
+      )}
+      <Button className="self-start pt-[4px]" onClick={onOpenSettings}>
+        settings
+      </Button>
+    </div>
   )
 }
