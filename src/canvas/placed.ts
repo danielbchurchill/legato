@@ -93,7 +93,13 @@ export function useIsPlaced(nodeId: number | null): boolean {
  * false when the server couldn't be told; the map holds them either way. */
 export async function placeNodes(drops: readonly { id: number; x: number; y: number }[]): Promise<boolean> {
   if (drops.length === 0) return true
-  if (setOverrides(drops.map((drop) => drop.id), true)) changed()
+  if (
+    setOverrides(
+      drops.map((drop) => drop.id),
+      true,
+    )
+  )
+    changed()
   try {
     const res = await fetch(`${API}/layout/settled`, {
       method: 'PUT',
@@ -171,7 +177,11 @@ export function usePlacementEvents(): void {
     if (payload != null && typeof payload === 'object' && 'ids' in payload) {
       const ids = (payload as { ids: unknown }).ids
       if (ids === null) applyReleased(null, idsRef.current)
-      else if (Array.isArray(ids)) applyReleased(ids.filter((id): id is number => Number.isInteger(id)), idsRef.current)
+      else if (Array.isArray(ids))
+        applyReleased(
+          ids.filter((id): id is number => Number.isInteger(id)),
+          idsRef.current,
+        )
       return
     }
     forgetPlacements()

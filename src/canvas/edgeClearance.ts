@@ -257,7 +257,12 @@ export function clearancePairs(
 }
 
 /** The same pairs, the slow way: every line against every node. */
-export function bruteForcePairs(nodes: SimNode[], links: readonly ClearanceLink[], options: ClearanceOptions, clearance = LINE_CLEARANCE): ClearancePair[] {
+export function bruteForcePairs(
+  nodes: SimNode[],
+  links: readonly ClearanceLink[],
+  options: ClearanceOptions,
+  clearance = LINE_CLEARANCE,
+): ClearancePair[] {
   const prepared = prepare(nodes, options)
   const pairs: ClearancePair[] = []
   links.forEach((link, l) => {

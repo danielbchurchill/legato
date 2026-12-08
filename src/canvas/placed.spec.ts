@@ -63,7 +63,9 @@ describe('placedIds', () => {
 
     await placeNodes([{ id: 2, x: 4, y: 5 }])
     expect([...placedIds(nodes)].sort()).toEqual([1, 2])
-    expect(requests).toEqual([{ url: expect.stringMatching(/\/layout\/settled$/), method: 'PUT', body: { positions: [{ id: 2, x: 4, y: 5, placed: true }] } }])
+    expect(requests).toEqual([
+      { url: expect.stringMatching(/\/layout\/settled$/), method: 'PUT', body: { positions: [{ id: 2, x: 4, y: 5, placed: true }] } },
+    ])
 
     await releasePlacement(1)
     expect([...placedIds(nodes)]).toEqual([2])

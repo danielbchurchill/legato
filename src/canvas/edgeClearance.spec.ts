@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { forceSimulation } from 'd3-force'
-import { LINE_CLEARANCE, bruteForcePairs, clearancePairs, forceEdgeClearance, type ClearanceLink, type ClearanceOptions } from './edgeClearance'
+import {
+  LINE_CLEARANCE,
+  bruteForcePairs,
+  clearancePairs,
+  forceEdgeClearance,
+  type ClearanceLink,
+  type ClearanceOptions,
+} from './edgeClearance'
 import type { SimNode } from './forceSimulation'
 
 // Lines keep clear, step 1 (#638): the layout moves unrelated nodes off
@@ -77,7 +84,10 @@ describe('forceEdgeClearance', () => {
   it('pushes harder early in a settle than late, as alpha cools', () => {
     const early = scene()
     const late = scene()
-    const force = (s: ReturnType<typeof scene>) => forceEdgeClearance().options(options({ t: 9, 9: 9 })).links(s.links)
+    const force = (s: ReturnType<typeof scene>) =>
+      forceEdgeClearance()
+        .options(options({ t: 9, 9: 9 }))
+        .links(s.links)
     const fe = force(early)
     fe.initialize(early.nodes)
     fe(1)
