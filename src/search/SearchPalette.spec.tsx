@@ -183,6 +183,17 @@ describe('people in the search palette', () => {
     expect(container.textContent).toContain('Dylan Deskproducer · engineer')
     expect(container.textContent).not.toContain('producers')
   })
+
+  // Legato v4 (#641): who they mostly worked with, and their tracks.
+  it('says who each person mostly worked with, and their tracks', async () => {
+    searchHits = [
+      { id: 1, type: 'artist', title: 'Dylan Moss' },
+      { id: 6, type: 'credit', title: 'Dylan Desk' },
+    ]
+    const { container } = await search('dyl', fakePlayback())
+    expect(document.getElementById('search-n6')!.textContent).toBe('Dylan Deskproducer · engineer · mostly with Dylan Moss2 tracks')
+    expect(container.textContent).toContain('artist · 1 album · 2 tracks')
+  })
 })
 
 // #588: a track's or an album's menu, from the palette's keyboard and

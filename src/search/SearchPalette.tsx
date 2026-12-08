@@ -12,7 +12,6 @@ import { formatDuration, plural } from '../ui/format'
 import { ALT_KEY_LABEL, MOD_KEY_LABEL } from '../shell/keys'
 import { useShellLayout } from '../shell/layout'
 import { useGraph } from '../canvas/graphContext'
-import { CREDIT_ROLE_NOUNS } from '../library/types'
 import type { usePlayback } from '../playback/usePlayback'
 import { AddToPlaylistButton } from '../panels/AddToPlaylistButton'
 import { MusicMenu } from '../panels/MusicMenu'
@@ -22,6 +21,7 @@ import {
   musicTarget,
   playItem,
   useReleaseYears,
+  useSearchPeople,
   useSearchRelations,
   useSearchResults,
   type Filter,
@@ -55,21 +55,6 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'playlist', label: 'playlists' },
 ]
 
-/* What each person did, from the lines the graph already holds, in the
- * Words table's nouns and the people tab's order: "producer · mixer"
- * (#603). It said "producer" for everyone the people chip found. */
-function rolesByPerson(edges: readonly { to_node: number; type: string }[]): Map<number, string> {
-  const held = new Map<number, Set<string>>()
-  for (const edge of edges) {
-    if (!Object.hasOwn(CREDIT_ROLE_NOUNS, edge.type)) continue
-    let types = held.get(edge.to_node)
-    if (!types) held.set(edge.to_node, (types = new Set()))
-    types.add(edge.type)
-  }
-  const order = Object.keys(CREDIT_ROLE_NOUNS)
-  return new Map([...held].map(([id, types]) => [id, order.filter((type) => types.has(type)).map((type) => CREDIT_ROLE_NOUNS[type]).join(' · ')]))
-}
-
 type SearchPaletteProps = {
   onClose: () => void
   onOpen: (id: number) => void
@@ -93,7 +78,7 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
   const [menuFor, setMenuFor] = useState<Item | null>(null)
   const { hits, pending, items, playlists } = useSearchResults(query)
   const relations = useSearchRelations()
-  const roles = useMemo(() => rolesByPerson(graph.edges), [graph.edges])
+  const people = useSearchPeople(relations)
 
   const counts = useMemo(() => {
     const c: Record<Exclude<Filter, 'all'>, number> = { artist: 0, release: 0, recording: 0, credit: 0, playlist: 0 }
@@ -123,9 +108,16 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
     const node = graph.byId.get(item.id)
     switch (item.kind) {
       case 'artist':
-        return `artist · ${plural(relations.releasesOf.get(item.id)?.length ?? 0, 'album')}`
-      case 'credit':
-        return roles.get(item.id) ?? 'person'
+        return [
+          'artist',
+          plural(relations.releasesOf.get(item.id)?.length ?? 0, 'album'),
+          plural(people.artistTracks(item.id), 'track'),
+        ].join(' · ')
+      case 'credit': {
+        // Legato v4 (#641): who they mostly worked with, after what they did.
+        const facts = people.person(item.id)
+        return [facts.roles, facts.mostlyWith ? `mostly with ${facts.mostlyWith}` : null].filter(Boolean).join(' · ')
+      }
       case 'release': {
         const parts = [
           'album',
@@ -275,7 +267,13 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback }: Sea
                           key={item.key}
                           item={item}
                           subtitle={subtitle(item)}
-                          duration={item.kind === 'recording' ? formatDuration(graph.byId.get(item.id)?.canonical_duration_ms) : null}
+                          trailing={
+                            item.kind === 'recording'
+                              ? formatDuration(graph.byId.get(item.id)?.canonical_duration_ms)
+                              : item.kind === 'credit'
+                                ? plural(people.person(item.id).tracks, 'track')
+                                : null
+                          }
                           selected={selected === item}
                           onOpen={() => open(item)}
                           onHover={() => setCursor(order.indexOf(item))}
@@ -464,7 +462,7 @@ function TopResult({
 function ResultRow({
   item,
   subtitle,
-  duration,
+  trailing,
   selected,
   onOpen,
   onHover,
@@ -476,7 +474,8 @@ function ResultRow({
 }: {
   item: Item
   subtitle: string
-  duration: string | null
+  /** In mono at the end: a track's duration, a person's track count. */
+  trailing: string | null
   selected: boolean
   onOpen: () => void
   onHover: () => void
@@ -494,8 +493,8 @@ function ResultRow({
   const menuable = musicTarget(item) != null
   const end = selected ? (
     <Kbd>↵</Kbd>
-  ) : duration ? (
-    <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{duration}</span>
+  ) : trailing ? (
+    <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{trailing}</span>
   ) : null
   return (
     <div
