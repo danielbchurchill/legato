@@ -32,6 +32,9 @@ type DetailsTabProps = {
   /** Opens a node: the one an edit merged this into (#464). */
   onOpenNode: (id: number) => void
   onChangeCover: () => void
+  /** "all history" beside a track's recent plays: History, in the left
+   * panel (#642). */
+  onOpenHistory?: () => void
 }
 
 const SAID_ABOVE: Record<string, EditableKey[]> = {
@@ -110,7 +113,7 @@ function statsFor({ node, summary, tracklist }: NodeDetailsData): [string, strin
   return []
 }
 
-export function DetailsTab({ data, editAsked, onEditStarted, onOpenNode, onChangeCover }: DetailsTabProps) {
+export function DetailsTab({ data, editAsked, onEditStarted, onOpenNode, onChangeCover, onOpenHistory }: DetailsTabProps) {
   const { node, summary, reload } = data
   // What the files' tags say now, and the release date, type and label as
   // GET /nodes/:id/metadata resolves them, as the metadata tab reads them.
@@ -187,7 +190,18 @@ export function DetailsTab({ data, editAsked, onEditStarted, onOpenNode, onChang
       <Rows rows={rows} />
       {recent.length > 0 && (
         <section aria-label="Recent plays">
-          <h3 className="px-[8px] pt-[12px] pb-[4px] text-label text-[var(--color-ink-2)]">recent plays</h3>
+          <div className="flex items-center justify-between gap-[12px] px-[8px] pt-[12px] pb-[4px]">
+            <h3 className="text-label text-[var(--color-ink-2)]">recent plays</h3>
+            {onOpenHistory && (
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="text-[13px] leading-[18px] font-medium whitespace-nowrap text-[var(--color-ink-2)] hover:text-[var(--color-ink)]"
+              >
+                all history
+              </button>
+            )}
+          </div>
           <ol className="flex flex-col px-[8px]">
             {recent.map((at) => (
               <li key={at} className="flex min-h-[30px] items-center justify-between gap-[12px]">

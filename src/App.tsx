@@ -724,6 +724,7 @@ function Workspace({
                 wide={layout.wide}
                 onShuffleLibrary={shuffleLibrary}
                 onShowOnMap={(id) => showOnMap([id])}
+                onOpenHistory={() => setLeftView({ kind: 'history' })}
               />
             </ErrorBoundary>
           </RightPanel>

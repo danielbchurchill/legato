@@ -51,14 +51,17 @@ vi.mock('./canvas/Canvas', async () => {
   }
 })
 
+vi.mock('./panels/HistoryPanel', () => ({ HistoryPanel: () => createElement('div', { 'data-history': '' }) }))
+
 vi.mock('./panels/details/DetailsPanel', () => ({
-  DetailsPanel: ({ panel, wide }: { panel: DetailsPanelState; wide: boolean }) => {
+  DetailsPanel: ({ panel, wide, onOpenHistory }: { panel: DetailsPanelState; wide: boolean; onOpenHistory?: () => void }) => {
     harness.panel = panel
     return createElement(
       'div',
       { 'data-details': '', 'data-shown': panel.shownId ?? '', 'data-focus': panel.focus?.kind ?? '', 'data-wide': String(wide) },
       createElement('button', { 'data-link': '', onClick: () => panel.history.visit({ kind: 'node', id: 8 }) }, 'a link'),
       createElement('button', { 'data-chip': '', onClick: () => panel.history.visit({ kind: 'playing' }) }, 'playing'),
+      createElement('button', { 'data-all-history': '', onClick: onOpenHistory }, 'all history'),
     )
   },
 }))
@@ -255,6 +258,14 @@ describe('what opens the details panel, through the app', () => {
     expect(shown()).toEqual({ focus: 'node', id: '8' })
     expect(harness.panel!.history.canBack).toBe(true)
     await press(container.querySelector<HTMLElement>('[data-chip]')!)
+    expect(shown()).toEqual({ focus: 'playing', id: '7' })
+  })
+
+  it("opens History in the left panel from a track's all history, keeping the details panel", async () => {
+    await mount()
+    await press(info())
+    await press(container.querySelector<HTMLElement>('[data-all-history]')!)
+    expect(container.querySelector('[role="complementary"][aria-label="History"] [data-history]')).not.toBeNull()
     expect(shown()).toEqual({ focus: 'playing', id: '7' })
   })
 

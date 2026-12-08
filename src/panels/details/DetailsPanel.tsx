@@ -128,9 +128,11 @@ type DetailsPanelProps = {
   wide: boolean
   onShuffleLibrary: () => void
   onShowOnMap: (id: number) => void
+  /** Opens History in the left panel: a track's "all history". */
+  onOpenHistory?: () => void
 }
 
-export function DetailsPanel({ panel, playback, wide, onShuffleLibrary, onShowOnMap }: DetailsPanelProps) {
+export function DetailsPanel({ panel, playback, wide, onShuffleLibrary, onShowOnMap, onOpenHistory }: DetailsPanelProps) {
   const { history } = panel
   const shown = useShown(history.current, panel.shownId, playback)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
@@ -154,6 +156,7 @@ export function DetailsPanel({ panel, playback, wide, onShuffleLibrary, onShowOn
       scrollerRef={scrollerRef}
       onShuffleLibrary={onShuffleLibrary}
       onShowOnMap={onShowOnMap}
+      onOpenHistory={onOpenHistory}
     />
   )
 }
@@ -178,6 +181,7 @@ function Panel({
   scrollerRef,
   onShuffleLibrary,
   onShowOnMap,
+  onOpenHistory,
 }: DetailsPanelProps & { shown: Shown; scrollerRef: { current: HTMLDivElement | null } }) {
   const { history } = panel
   const { albumTracks, visit } = shown
@@ -257,6 +261,7 @@ function Panel({
           onEditStarted={() => setEditAsked(false)}
           onOpenNode={open}
           onChangeCover={() => setCoverOpen(true)}
+          onOpenHistory={onOpenHistory}
         />
       )
       break

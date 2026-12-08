@@ -192,11 +192,14 @@ function fakePlayback(playing: number | null, title = ''): FakePlayback {
 
 const panel = { current: null as unknown as DetailsPanelState }
 const onShowOnMap = vi.fn()
+const onOpenHistory = vi.fn()
 
 function Harness({ playback, wide }: { playback: Playback; wide: boolean }) {
   const state = useDetailsPanel(playback.status.currentRecordingNodeId, playback.currentTitle != null)
   panel.current = state
-  return state.open ? createElement(DetailsPanel, { panel: state, playback, wide, onShuffleLibrary: () => undefined, onShowOnMap }) : null
+  return state.open
+    ? createElement(DetailsPanel, { panel: state, playback, wide, onShuffleLibrary: () => undefined, onShowOnMap, onOpenHistory })
+    : null
 }
 
 function frame(children: ReactNode) {
@@ -472,6 +475,47 @@ describe("what v2's details did, in the panel", () => {
     await click(button(container, 'Close the panel'))
     expect(panel.current.open).toBe(false)
     expect(container.querySelector('h2')).toBeNull()
+  })
+})
+
+describe("a track's details tab with play counts (#642)", () => {
+  it('leads with plays and when last played, lists the recent plays, and opens all history', async () => {
+    const recent = ['2026-12-07T21:42:00Z', '2026-12-02T19:15:00Z', '2026-11-28T11:03:00Z']
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const path = new URL(url, 'http://test').pathname
+        const id = Number(path.match(/\/nodes\/(\d+)/)?.[1])
+        const body = path.endsWith('/2/tracklist')
+          ? TRACKLIST
+          : path.endsWith('/credits')
+            ? { tracks: [3, 4, 5], people: [] }
+            : path.endsWith('/summary')
+              ? id === 4
+                ? { ...summaryFor(4), plays: { count: 31, lastPlayedAt: recent[0], recent }, addedAt: '2026-09-16T10:00:00Z' }
+                : summaryFor(id)
+              : null
+        return { ok: body != null, json: async () => body }
+      }),
+    )
+    onOpenHistory.mockClear()
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(4))
+    await click([...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === 'details'))
+    const tiles = [...container.querySelectorAll('dl.grid > div')].map((d) => d.textContent)
+    expect(tiles[0]).toBe('31plays')
+    expect(tiles[1]).toContain('last played')
+    expect(tiles[2]).toContain('added')
+    const section = container.querySelector('section[aria-label="Recent plays"]')!
+    expect(section.querySelectorAll('li')).toHaveLength(3)
+    await click(button(section, 'all history'))
+    expect(onOpenHistory).toHaveBeenCalledOnce()
+  })
+
+  it('shows no recent plays, and no link, from a server that counts none', async () => {
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(4))
+    await click([...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === 'details'))
+    expect(container.querySelector('section[aria-label="Recent plays"]')).toBeNull()
+    expect(button(container, 'all history')).toBeUndefined()
   })
 })
 
