@@ -6,7 +6,7 @@ import { Popover } from '../ui/Popover'
 import { useCoverColor, withAlpha } from '../ui/coverColor'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { PlaylistPicker } from '../panels/AddToPlaylistButton'
-import { Lyrics } from '../panels/NowPlaying'
+import { LYRICS_FADE, Lyrics } from '../panels/NowPlaying'
 import type { RepeatMode, usePlayback } from '../playback/usePlayback'
 import { useStreamQuality } from '../playback/useStreamQuality'
 import { dismissesOnRelease } from './nowPlayingGesture'
@@ -259,7 +259,9 @@ export function NowPlayingScreen({
             <div
               ref={lyricsScroller}
               data-selectable
-              className="size-full touch-pan-y overflow-y-auto overscroll-contain pb-[24px] [mask-image:linear-gradient(transparent,black_20px,black_calc(100%-32px),transparent)]"
+              // No scrollbar, as on the desktop at rest, and the desktop's
+              // fade at both ends (Legato v4, #633).
+              className={`scrollbar-none size-full touch-pan-y overflow-y-auto overscroll-contain pb-[24px] ${LYRICS_FADE}`}
             >
               <Lyrics nodeId={track.nodeId} positionMs={status.positionMs} scroller={lyricsScroller} />
             </div>

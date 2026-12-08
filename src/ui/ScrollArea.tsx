@@ -19,7 +19,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Pointer
  *
  * Vertical only: every scroller this wraps pins overflow-x hidden on
  * purpose (issue #86 — see InspectorPanel.tsx), so there is never a
- * horizontal bar to draw. */
+ * horizontal bar to draw.
+ *
+ * `reveal="hover"` (Legato v4, #633) is for content that scrolls on its own:
+ * synced lyrics move every line, so a thumb shown on scroll never went
+ * away. There the thumb shows only while a mouse or pen is over the area,
+ * while it's being dragged, or while the viewport has keyboard focus
+ * (:focus-visible), and a scroll alone never shows it. A touch never does:
+ * a finger has nothing to hover with, and the content is already moving
+ * under it. Its geometry and its fade are the same as ever. */
 
 const THUMB_INSET = 4
 const MIN_THUMB = 48
@@ -34,15 +42,33 @@ type ScrollAreaProps = {
   /** The element that actually scrolls, for a caller that needs it (a
    * virtualizer's scroll element, scroll-to-top on navigation). */
   viewportRef?: Ref<HTMLDivElement>
+  /** Classes for that element too, such as a mask fading the content at
+   * its ends. The thumb sits beside it, so it isn't masked. */
+  viewportClassName?: string
+  /** When the thumb shows: 'scroll', on a scroll and for two seconds after
+   * (the default); or 'hover', only under the pointer (see above). */
+  reveal?: 'scroll' | 'hover'
 }
 
-export function ScrollArea({ children, className = '', contentClassName = '', viewportRef }: ScrollAreaProps) {
+export function ScrollArea({
+  children,
+  className = '',
+  contentClassName = '',
+  viewportRef,
+  viewportClassName = '',
+  reveal = 'scroll',
+}: ScrollAreaProps) {
+  const hoverOnly = reveal === 'hover'
   const viewport = useRef<HTMLDivElement | null>(null)
   const content = useRef<HTMLDivElement>(null)
   const [metrics, setMetrics] = useState({ thumbTop: 0, thumbHeight: 0, scrollable: false })
   const [visible, setVisible] = useState(false)
   const [hovered, setHovered] = useState(false)
   const [dragging, setDragging] = useState(false)
+  // Under 'hover': a mouse or pen over the area, and keyboard focus on the
+  // viewport.
+  const [pointerOver, setPointerOver] = useState(false)
+  const [focusVisible, setFocusVisible] = useState(false)
   const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
   const drag = useRef({ startY: 0, startScroll: 0 })
 
@@ -70,11 +96,14 @@ export function ScrollArea({ children, className = '', contentClassName = '', vi
     setMetrics({ thumbTop, thumbHeight, scrollable })
   }, [])
 
-  const reveal = useCallback(() => {
+  // Shows the thumb for IDLE_MS, as a scroll does under 'scroll'. Under
+  // 'hover' nothing but the pointer, a drag or focus shows it.
+  const showBriefly = useCallback(() => {
+    if (hoverOnly) return
     setVisible(true)
     if (idle.current) clearTimeout(idle.current)
     idle.current = setTimeout(() => setVisible(false), IDLE_MS)
-  }, [])
+  }, [hoverOnly])
 
   useLayoutEffect(() => {
     measure()
@@ -112,7 +141,7 @@ export function ScrollArea({ children, className = '', contentClassName = '', vi
   const onThumbPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
     setDragging(false)
-    reveal()
+    showBriefly()
   }
 
   const onRailPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -124,17 +153,23 @@ export function ScrollArea({ children, className = '', contentClassName = '', vi
   }
 
   const active = hovered || dragging
-  const shown = metrics.scrollable && (visible || active)
+  const shown = metrics.scrollable && (hoverOnly ? pointerOver || dragging || focusVisible : visible || active)
 
   return (
-    <div className={`relative flex min-h-0 flex-col ${className}`}>
+    <div
+      className={`relative flex min-h-0 flex-col ${className}`}
+      onPointerEnter={hoverOnly ? (e) => setPointerOver(e.pointerType !== 'touch') : undefined}
+      onPointerLeave={hoverOnly ? () => setPointerOver(false) : undefined}
+    >
       <div
         ref={setViewport}
         onScroll={() => {
           measure()
-          reveal()
+          showBriefly()
         }}
-        className="scrollbar-none min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+        onFocus={hoverOnly ? (e) => e.target === e.currentTarget && setFocusVisible(isFocusVisible(e.currentTarget)) : undefined}
+        onBlur={hoverOnly ? (e) => e.target === e.currentTarget && setFocusVisible(false) : undefined}
+        className={`scrollbar-none min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${viewportClassName}`}
       >
         <div ref={content} className={contentClassName}>
           {children}
@@ -149,7 +184,7 @@ export function ScrollArea({ children, className = '', contentClassName = '', vi
           }}
           onPointerLeave={() => {
             setHovered(false)
-            reveal()
+            showBriefly()
           }}
           onPointerDown={onRailPointerDown}
           className="absolute top-0 right-0 bottom-0 w-[16px] transition-opacity duration-[var(--motion-base)] ease-[var(--ease-out)]"
@@ -169,4 +204,14 @@ export function ScrollArea({ children, className = '', contentClassName = '', vi
       )}
     </div>
   )
+}
+
+/** Whether focus came from the keyboard, as the browser decides it. An
+ * engine that can't answer the question has its answer taken as no. */
+function isFocusVisible(el: Element): boolean {
+  try {
+    return el.matches(':focus-visible')
+  } catch {
+    return false
+  }
 }

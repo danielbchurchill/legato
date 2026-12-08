@@ -90,7 +90,7 @@ One thing moves per interaction, and here it's the words.
 
 ### Lyrics
 
-The lyrics scroller shows no scrollbar unless the pointer is over the lyrics. `ScrollArea` takes `reveal="hover"` for this: a scroll alone never shows the thumb, which matters because synced lyrics scroll all the time and v2's bar never went away. Lines fade in over the top 28px and out over the bottom 56px. On a touch screen the bar never shows.
+The lyrics scroller shows no scrollbar unless the pointer is over the lyrics. `ScrollArea` takes `reveal="hover"` for this: a scroll alone never shows the thumb, which matters because synced lyrics scroll all the time and v2's bar never went away. The thumb shows while a mouse or pen is over the lyrics, while it's being dragged, and while the scroller has keyboard focus (`:focus-visible`), and fades on `--motion-base` as before; its size and place don't change. The scroller isn't made focusable for this: the app's press dim on anything with a `tabindex` would dim the lyrics under every click. Lines fade in over the top 28px and out over the bottom 56px (`LYRICS_FADE` in `NowPlaying.tsx`, a mask on the element that scrolls, so the thumb beside it isn't faded). The followed line still sits a third of the way down. On a touch screen the bar never shows, and the phone layout's lyrics, a native scroller, have no bar at all, with the same fade.
 
 ### People
 
