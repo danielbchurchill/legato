@@ -189,6 +189,8 @@ Safe areas, 44px targets, 16px fields and history entries are as v2 set them.
 
 The tray and menu-bar icon is the mark alone on a transparent ground, never the app icon's dark square. On macOS it's a template image, so the menu bar draws it white or black as it does every other glyph. State is said by the tooltip and the menu, not by recolouring the mark.
 
+Windows and Linux draw the icon as it is, so they get a white mark or a black one. Windows shows the black mark on a light taskbar and switches when the taskbar does: it reads `SystemUsesLightTheme`, the taskbar's setting, not the apps'. No Linux panel tells an icon whether it's light, so Linux always shows the white mark, which reads on the dark panels most desktops have. `scripts/make-tray-icons.mjs` makes the pictures in `src-tauri/icons/tray/` from `src/assets/brand/black-logo.png`. The menu bar draws every icon 18 points tall, so the template is an 18-point square rather than the handoff's 22, with the mark 16 points wide as the handoff asks. The mark has no single bowl, so its weight sits on the centre, not its bounding box (`src-tauri/src/tray.rs`).
+
 ### What v4 asked for that isn't built
 
 Nothing yet. Each worker lists here what it left out and why.
