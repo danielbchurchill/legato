@@ -498,6 +498,16 @@ function Workspace({
         return
       }
 
+      // #641: ⌘, (Ctrl+, off a Mac) opens Settings, as the command says.
+      // A focused button doesn't stop it; a field does.
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ',') {
+        const el = document.activeElement
+        if (el?.tagName !== 'BUTTON' && isTypingTarget(el)) return
+        e.preventDefault()
+        setLeftView({ kind: 'settings' })
+        return
+      }
+
       if (isTypingTarget(document.activeElement)) return
 
       if (e.code === 'Space') {

@@ -374,6 +374,26 @@ describe('App across an outage', () => {
     expect(searchOpen()).toBe(true)
   })
 
+  // #641: ⌘, opens Settings, as its command in search says, with a button
+  // focused too, but not while a field has the focus.
+  it('opens Settings with ⌘, or Ctrl+, but not from a field', async () => {
+    await mount()
+    const settingsOpen = () => container.querySelector('[role="complementary"][aria-label="Settings"]') != null
+    const field = document.createElement('input')
+    container.appendChild(field)
+    field.focus()
+    await press({ key: ',', metaKey: true })
+    expect(settingsOpen()).toBe(false)
+    field.remove()
+
+    const button = document.createElement('button')
+    container.appendChild(button)
+    button.focus()
+    await press({ key: ',', ctrlKey: true })
+    expect(settingsOpen()).toBe(true)
+    button.remove()
+  })
+
   // The coordinator's second review of #346: the state sits under the
   // player so buffered audio can still be paused, and 12e2345 had taken
   // Space away with everything else.
