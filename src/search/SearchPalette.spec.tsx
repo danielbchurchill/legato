@@ -427,11 +427,11 @@ describe('commands in the search palette', () => {
     const { container, input } = await search('open', fakePlayback())
     expect(commandRows(container)).toHaveLength(4)
     const more = document.getElementById('search-all-commands')!
-    expect(more.textContent).toBe('all commands5')
+    expect(more.textContent).toBe('all commands6')
     for (let i = 0; i < 4; i++) key(input, { key: 'ArrowDown' })
     expect(active(input)).toBe(more)
     key(input, { key: 'Enter' })
-    expect(commandRows(container)).toHaveLength(5)
+    expect(commandRows(container)).toHaveLength(6)
     expect(document.getElementById('search-all-commands')).toBeNull()
     // The cursor goes on to the first one it showed.
     expect(active(input)).toBe(commandRows(container)[4])
@@ -447,7 +447,7 @@ describe('commands in the search palette', () => {
     expect(commandRows(container).map((row) => row.textContent)).toContain('Go to the library')
     expect(commandRows(container).map((row) => row.textContent)).not.toContain('Go to the map')
     expect(commandRows(container).some((row) => row.textContent?.startsWith('Play outward'))).toBe(false)
-    expect(commandRows(container)).toHaveLength(11)
+    expect(commandRows(container)).toHaveLength(12)
     expect(container.textContent).toContain('commands only')
   })
 
@@ -467,6 +467,15 @@ describe('commands in the search palette', () => {
     expect(commandRows(container)).toHaveLength(4)
     // Lock layout leads until a command has run on this device.
     expect(commandRows(container)[0]?.textContent).toBe('Lock layoutoff')
+  })
+
+  it('opens History from its command', async () => {
+    searchHits = []
+    const { input, actions, onClose } = await search('history', fakePlayback())
+    expect(active(input)?.textContent).toBe('Open History')
+    key(input, { key: 'Enter' })
+    expect(actions.openLeft).toHaveBeenCalledWith('history')
+    expect(onClose).toHaveBeenCalled()
   })
 
   it('names the new placeholder', async () => {

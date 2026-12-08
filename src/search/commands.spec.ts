@@ -237,6 +237,7 @@ describe('running a command', () => {
   it.each([
     ['view.library', 'setViewMode', 'library'],
     ['open.collections', 'openLeft', 'collections'],
+    ['open.history', 'openLeft', 'history'],
     ['open.health', 'openLeft', 'health'],
     ['open.insights', 'openLeft', 'insights'],
     ['open.account', 'openLeft', 'account'],
@@ -281,7 +282,7 @@ describe('running a command', () => {
 describe('an empty query', () => {
   it('suggests four, the toggles first until something has run', () => {
     const rows = suggestedCommands(context(), { commands: CORE_COMMANDS, recency: new Map() })
-    expect(titles(rows)).toEqual(['Lock layout', 'Go to the library', 'Open Collections', 'Open Library health'])
+    expect(titles(rows)).toEqual(['Lock layout', 'Go to the library', 'Open Collections', 'Open History'])
   })
 
   it('suggests what ran most recently first', () => {
