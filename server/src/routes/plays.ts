@@ -1,6 +1,7 @@
 import type { Database } from "../sqlite.js";
 import type { FastifyInstance } from "fastify";
 import { shouldScrobble } from "../plays/scrobble.js";
+import { HISTORY_SCOPES, playHistory, TOP_RANGES, topTracks, type HistoryScope, type TopRange } from "../plays/history.js";
 
 type PlayBody = { fileId: number; startedAt: string; msPlayed: number };
 
@@ -31,6 +32,39 @@ export function playsRoutes(db: Database) {
       ).run(file.recording_node_id, fileId, startedAt, msPlayed);
 
       return { recorded: true };
+    });
+
+    // #642: History in the rail, the listening trail and the phone's History
+    // page. The shape is the one ORCHESTRATOR.md's contract between W09, W06
+    // and W11 names; plays/history.ts says what a session is.
+    app.get<{ Querystring: { scope?: string; before?: string; limit?: string } }>("/plays/history", async (request, reply) => {
+      const { scope = "all", before, limit } = request.query;
+      if (!(HISTORY_SCOPES as readonly string[]).includes(scope)) {
+        reply.code(400);
+        return { error: `scope is one of ${HISTORY_SCOPES.join(", ")}` };
+      }
+      const count = limit == null ? undefined : Number(limit);
+      if (count != null && !(count > 0)) {
+        reply.code(400);
+        return { error: "limit is a number above 0" };
+      }
+      return playHistory(db, { scope: scope as HistoryScope, before: before || null, limit: count });
+    });
+
+    // History's "most played": tracks by plays over 30 days, a year or all
+    // time, each with its last play.
+    app.get<{ Querystring: { range?: string; limit?: string } }>("/plays/top", async (request, reply) => {
+      const { range = "30d", limit } = request.query;
+      if (!(TOP_RANGES as readonly string[]).includes(range)) {
+        reply.code(400);
+        return { error: `range is one of ${TOP_RANGES.join(", ")}` };
+      }
+      const count = limit == null ? undefined : Number(limit);
+      if (count != null && !(count > 0)) {
+        reply.code(400);
+        return { error: "limit is a number above 0" };
+      }
+      return topTracks(db, range as TopRange, count);
     });
   };
 }
