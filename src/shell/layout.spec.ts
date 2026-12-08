@@ -19,6 +19,7 @@ import {
   panelOpen,
   playerContentWidth,
   playerParts,
+  underPanel,
   type ShellLayout,
 } from './layout'
 
@@ -544,5 +545,40 @@ describe('resizable panels', () => {
         expect(layout.playerCx + layout.playerWidth / 2, `${width}, ${right}`).toBeLessThanOrEqual(panelLeft - 32)
       }
     }
+  })
+})
+
+// #634: on release, the map flies to the selection only if a panel now
+// covers it or its card.
+describe('underPanel', () => {
+  const layout = computeShellLayout(1440, 900, { leftOpen: true, rightOpen: true, panelWidths: { left: 392, right: 360 } })
+  const freeRight = 1440 - layout.rightOccupancy
+
+  it('is false in the free space, with room for the card', () => {
+    expect(underPanel({ x: layout.leftOccupancy + 1, y: 400 }, layout)).toBe(false)
+    expect(underPanel({ x: freeRight - 358, y: 400 }, layout)).toBe(false)
+  })
+
+  it('is true under the left panel', () => {
+    expect(underPanel({ x: layout.leftOccupancy - 1, y: 400 }, layout)).toBe(true)
+    expect(underPanel({ x: 100, y: 400 }, layout)).toBe(true)
+  })
+
+  it('is true under the details panel, or with the card reaching under it', () => {
+    expect(underPanel({ x: freeRight + 1, y: 400 }, layout)).toBe(true)
+    // The card opens 18px right of the node and is 340 wide.
+    expect(underPanel({ x: freeRight - 357, y: 400 }, layout)).toBe(true)
+  })
+
+  it("is false off the screen, where it was the person's own pan that took it", () => {
+    expect(underPanel({ x: -10, y: 400 }, layout)).toBe(false)
+    expect(underPanel({ x: 1500, y: 400 }, layout)).toBe(false)
+    expect(underPanel({ x: 100, y: -5 }, layout)).toBe(false)
+    expect(underPanel({ x: 100, y: 950 }, layout)).toBe(false)
+  })
+
+  it('lets the card reach the window edge with no details panel open', () => {
+    const open = computeShellLayout(1440, 900, { leftOpen: true, rightOpen: false })
+    expect(underPanel({ x: 1300, y: 400 }, open)).toBe(false)
   })
 })

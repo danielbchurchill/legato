@@ -55,6 +55,7 @@ import {
   PLAYER_TRANSPORT_GAP,
   PLAYER_VOLUME_SIZE,
 } from './playerGeometry'
+import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from '../canvas/nodeCardGeometry'
 
 /* The shell's geometry, as arithmetic rather than CSS, because three things
  * outside CSS need the same answers: the map's camera (which has to keep
@@ -169,6 +170,18 @@ export function panelDragMax(side: PanelSide, layout: ShellLayout): number {
   const { default: fallback, max } = PANEL_LIMITS[side]
   const other = side === 'left' ? layout.rightOccupancy : layout.leftOccupancy
   return Math.min(max, Math.max(fallback, layout.width - other - PANEL_CHROME[side] - STAGE_MIN))
+}
+
+/** Whether a node drawn at `point` (viewport px) is under a side panel's
+ * glass: on the screen, but left of the free space, or right of it, or with
+ * the card that opens to its right reaching under the right panel. The map
+ * flies to it once when a resize leaves it there (#634). */
+export function underPanel(point: { x: number; y: number }, layout: ShellLayout): boolean {
+  if (point.x < 0 || point.x > layout.width || point.y < 0 || point.y > layout.height) return false
+  if (point.x < layout.leftOccupancy) return true
+  const right = layout.width - layout.rightOccupancy
+  if (point.x > right) return true
+  return layout.rightOccupancy > 0 && point.x + NODE_CARD_OFFSET.x + NODE_CARD_WIDTH_PX > right
 }
 
 /* The capsule's and the idle pill's text widths are Chromium's

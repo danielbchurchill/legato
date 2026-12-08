@@ -20,7 +20,7 @@ import { Capsule, type ViewMode } from './shell/Capsule'
 import { IdlePlayer, Player } from './shell/Player'
 import { LeftPanel, RightPanel } from './shell/SidePanel'
 import { ShellLayoutContext, computeShellLayout, useWindowSize } from './shell/layout'
-import { usePanelWidths } from './shell/panelWidths'
+import { useAfterPanelResize, usePanelWidths } from './shell/panelWidths'
 import { railOwner, type DetailsTab, type LeftView, type NowPlayingTab, type RailItem, type RightView } from './shell/panels'
 import { MapOptions } from './panels/MapOptions'
 import { isSharedMapSetting, mapSwitchOn } from './panels/mapOptionSettings'
@@ -366,6 +366,12 @@ function Workspace({
     },
     [viewMode, openDetails],
   )
+
+  // #634: the camera holds still while a panel's edge is dragged. Once it's
+  // let go, a selected node left under the glass is flown to, once.
+  useAfterPanelResize(() => {
+    if (viewMode === 'map' && selectedNodeId != null) canvasRef.current?.revealNode(selectedNodeId)
+  })
 
   const toggleRail = (item: RailItem) => setLeftView((current) => (railOwner(current) === item ? null : { kind: item }))
   const toggleQueue = () => {
