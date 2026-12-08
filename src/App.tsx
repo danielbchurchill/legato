@@ -720,8 +720,8 @@ function Workspace({
               <DetailsPanel
                 panel={details}
                 playback={playback}
-                // From 440px wide once the panels resize (W01).
-                wide={false}
+                // From 440px: a 120px cover, 20/30 lyrics, a plays column.
+                wide={layout.wide}
                 onShuffleLibrary={shuffleLibrary}
                 onShowOnMap={(id) => showOnMap([id])}
               />

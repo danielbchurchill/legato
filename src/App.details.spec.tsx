@@ -52,11 +52,11 @@ vi.mock('./canvas/Canvas', async () => {
 })
 
 vi.mock('./panels/details/DetailsPanel', () => ({
-  DetailsPanel: ({ panel }: { panel: DetailsPanelState }) => {
+  DetailsPanel: ({ panel, wide }: { panel: DetailsPanelState; wide: boolean }) => {
     harness.panel = panel
     return createElement(
       'div',
-      { 'data-details': '', 'data-shown': panel.shownId ?? '', 'data-focus': panel.focus?.kind ?? '' },
+      { 'data-details': '', 'data-shown': panel.shownId ?? '', 'data-focus': panel.focus?.kind ?? '', 'data-wide': String(wide) },
       createElement('button', { 'data-link': '', onClick: () => panel.history.visit({ kind: 'node', id: 8 }) }, 'a link'),
       createElement('button', { 'data-chip': '', onClick: () => panel.history.visit({ kind: 'playing' }) }, 'playing'),
     )
@@ -100,6 +100,7 @@ vi.mock('./playback/usePlayback', () => {
 })
 
 import App from './App'
+import { PANEL_WIDTHS_KEY, reloadPanelWidths } from './shell/panelWidths'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -283,6 +284,24 @@ describe('what opens the details panel, through the app', () => {
     expect(container.querySelector('[role="complementary"][aria-label="Account"]')).not.toBeNull()
     await escape()
     expect(container.querySelector('[role="complementary"][aria-label="Account"]')).toBeNull()
+  })
+
+  it('takes its wide layout from the width the panel is drawn at (#634)', async () => {
+    const width = window.innerWidth
+    try {
+      window.innerWidth = 1600
+      await mount()
+      await press(info())
+      expect(details()!.dataset.wide).toBe('false')
+      localStorage.setItem(PANEL_WIDTHS_KEY, JSON.stringify({ right: 480 }))
+      await act(async () => reloadPanelWidths())
+      await settle()
+      expect(details()!.dataset.wide).toBe('true')
+    } finally {
+      window.innerWidth = width
+      localStorage.removeItem(PANEL_WIDTHS_KEY)
+      reloadPanelWidths()
+    }
   })
 
   it('stays closed with nothing playing and nothing selected, and closes on the playing track when playback ends', async () => {
