@@ -65,6 +65,7 @@ import m0062_musicbrainz_artist_names from "./0062_musicbrainz_artist_names.sql"
 import m0063_local_edges_copies from "./0063_local_edges_copies.sql" with { type: "text" };
 import m0065_tag_edit_line_decisions from "./0065_tag_edit_line_decisions.sql" with { type: "text" };
 import m0066_plays_started_at from "./0066_plays_started_at.sql" with { type: "text" };
+import m0067_placed_positions from "./0067_placed_positions.sql" with { type: "text" };
 
 export interface MigrationFile {
   version: number;
@@ -135,4 +136,5 @@ export const MIGRATIONS: MigrationFile[] = [
   { version: 63, file: "0063_local_edges_copies.sql", sql: m0063_local_edges_copies },
   { version: 65, file: "0065_tag_edit_line_decisions.sql", sql: m0065_tag_edit_line_decisions },
   { version: 66, file: "0066_plays_started_at.sql", sql: m0066_plays_started_at },
+  { version: 67, file: "0067_placed_positions.sql", sql: m0067_placed_positions },
 ];

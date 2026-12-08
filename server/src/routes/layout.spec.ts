@@ -22,6 +22,7 @@ type NodeRow = {
   user_y: number | null;
   settled_x: number | null;
   settled_y: number | null;
+  placed: number;
 };
 
 function makeNode(type: string, title: string): number {
@@ -182,5 +183,54 @@ describe("what keeps or clears a saved layout (#274)", () => {
     for (const row of (await graphNodes()).values()) {
       expect(row).toMatchObject({ user_x: null, user_y: null, settled_x: null, settled_y: null });
     }
+  });
+
+  it("'rebuild map' releases every placed node too (#638)", async () => {
+    const { artist, recordings } = buildLibrary();
+    await saveSettled([
+      { id: artist, x: 1, y: 2, placed: true },
+      { id: recordings[0], x: 3, y: 4, placed: true },
+    ]);
+
+    await app.inject({ method: "POST", url: "/layout/rebuild" });
+
+    for (const row of (await graphNodes()).values()) expect(row.placed).toBe(0);
+  });
+});
+
+describe("placed nodes (#638)", () => {
+  it("GET /nodes says which nodes are placed: a drop is, and every other node isn't", async () => {
+    const { artist, release, recordings } = buildLibrary();
+    const res = await saveSettled([
+      { id: recordings[0], x: 10, y: 20, placed: true },
+      { id: artist, x: 1, y: 1 },
+    ]);
+    expect(res.json<unknown>()).toEqual({ saved: 2 });
+
+    const nodes = await graphNodes();
+    expect(nodes.get(recordings[0])).toMatchObject({ placed: 1, user_x: 10, user_y: 20, settled_x: 10, settled_y: 20 });
+    for (const id of [artist, release, recordings[1]]) expect(nodes.get(id)!.placed).toBe(0);
+  });
+
+  it("rejects a placed flag that isn't a boolean", async () => {
+    const { artist } = buildLibrary();
+    expect((await saveSettled([{ id: artist, x: 1, y: 2, placed: 1 }])).statusCode).toBe(400);
+    expect((await graphNodes()).get(artist)!.placed).toBe(0);
+  });
+
+  it("POST /layout/release lets the nodes named go, and POST /layout/tidy every one", async () => {
+    const { artist, release, recordings } = buildLibrary();
+    await saveSettled([artist, release, recordings[0]].map((id) => ({ id, x: 0, y: 0, placed: true })));
+
+    const one = await app.inject({ method: "POST", url: "/layout/release", payload: { ids: [recordings[0]] } });
+    expect(one.json<unknown>()).toEqual({ released: 1 });
+    expect((await graphNodes()).get(recordings[0])!.placed).toBe(0);
+    expect((await graphNodes()).get(artist)!.placed).toBe(1);
+
+    expect((await app.inject({ method: "POST", url: "/layout/release", payload: { ids: "all" } })).statusCode).toBe(400);
+
+    const tidy = await app.inject({ method: "POST", url: "/layout/tidy" });
+    expect(tidy.json<unknown>()).toEqual({ released: 2 });
+    for (const row of (await graphNodes()).values()) expect(row.placed).toBe(0);
   });
 });
