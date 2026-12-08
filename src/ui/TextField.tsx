@@ -9,7 +9,9 @@ import type { Ref } from 'react'
  * prose or mono. On a touch screen `md`'s text is 16px too (#411): under
  * that, iOS Safari zooms the page into a field it focuses and leaves it
  * zoomed. The desktop keeps 13 and 12. The input fills the well, so a tap
- * anywhere on it lands in the field. */
+ * anywhere on it lands in the field. `lg`'s well is the input's label, so a
+ * tap on its 1px border lands there too and the target is the whole 44px
+ * (#643); `md` stays as it was. */
 
 type TextFieldProps = {
   value: string
@@ -45,8 +47,9 @@ export function TextField({
   ref,
   size = 'md',
 }: TextFieldProps) {
+  const Well = size === 'lg' ? 'label' : 'div'
   return (
-    <div
+    <Well
       className={`focus-ring-well flex ${size === 'lg' ? 'h-[44px]' : 'h-[34px]'} min-w-0 items-center rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-sunken)] px-[10px] transition-[border-color] duration-[var(--motion-fast)] ${className}`}
     >
       <input
@@ -78,6 +81,6 @@ export function TextField({
               : 'mono text-[length:var(--text-mono)] pointer-coarse:text-[16px]'
         }`}
       />
-    </div>
+    </Well>
   )
 }
