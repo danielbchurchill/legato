@@ -5,6 +5,7 @@ import { openDb } from "../db.js";
 import { TestLibrary } from "../insights/testLibrary.js";
 import { nodesRoutes } from "../routes/nodes.js";
 import { playsRoutes } from "../routes/plays.js";
+import { subscribe } from "../ws.js";
 import { localDayStart, nodePlayStats, playHistory, SESSION_GAP_MS, topTracks } from "./history.js";
 
 const MINUTE = 60_000;
@@ -86,7 +87,8 @@ describe("sessions", () => {
     expect(session!.plays[0]).toEqual({
       id,
       recordingNodeId: album.tracks[0]!,
-      fileId: (db.prepare("SELECT id FROM files WHERE recording_node_id = ?").get(album.tracks[0]!) as { id: number }).id,
+      fileId: (db.prepare("SELECT id FROM files WHERE recording_node_id = ?").get(album.tracks[0]!) as { id: number })
+        .id,
       title: "Highway 61 Revisited 1",
       artistTitle: "Bob Dylan",
       releaseNodeId: album.id,
@@ -261,7 +263,10 @@ describe("a node's play stats", () => {
   });
 
   it("GET /nodes/:id/summary carries them, and a track's and an album's date added", async () => {
-    db.prepare("UPDATE nodes SET created_at = '2026-09-16 10:04:31' WHERE id IN (?, ?)").run(album.id, album.tracks[0]!);
+    db.prepare("UPDATE nodes SET created_at = '2026-09-16 10:04:31' WHERE id IN (?, ?)").run(
+      album.id,
+      album.tracks[0]!,
+    );
     const app = Fastify();
     await app.register(nodesRoutes(db));
     const track = (await app.inject(`/nodes/${album.tracks[0]}/summary`)).json();
@@ -298,7 +303,17 @@ describe("the routes", () => {
     expect(Object.keys(body)).toEqual(["sessions"]);
     expect(Object.keys(body.sessions[0]).sort()).toEqual(["durationMs", "endedAt", "id", "plays", "startedAt"]);
     expect(Object.keys(body.sessions[0].plays[0]).sort()).toEqual(
-      ["artistTitle", "coverHash", "fileId", "id", "playCount", "recordingNodeId", "releaseNodeId", "startedAt", "title"].sort(),
+      [
+        "artistTitle",
+        "coverHash",
+        "fileId",
+        "id",
+        "playCount",
+        "recordingNodeId",
+        "releaseNodeId",
+        "startedAt",
+        "title",
+      ].sort(),
     );
     expect((await app.inject("/plays/history")).json().sessions).toHaveLength(1);
     expect((await app.inject("/plays/history?scope=today")).statusCode).toBe(200);
@@ -307,13 +322,39 @@ describe("the routes", () => {
     expect((await app.inject("/plays/history?limit=many")).statusCode).toBe(400);
   });
 
+  it("POST /plays says when a play is recorded, and only then", async () => {
+    const app = Fastify();
+    await app.register(playsRoutes(db));
+    const heard: string[] = [];
+    const stop = subscribe((message) => heard.push(message));
+    try {
+      const fileId = (
+        db.prepare("SELECT id FROM files WHERE recording_node_id = ?").get(album.tracks[0]!) as { id: number }
+      ).id;
+      const post = (msPlayed: number) =>
+        app.inject({
+          method: "POST",
+          url: "/plays",
+          payload: { fileId, startedAt: new Date().toISOString(), msPlayed },
+        });
+      expect((await post(1000)).json()).toEqual({ recorded: false });
+      expect(heard).toEqual([]);
+      expect((await post(150_000)).json()).toEqual({ recorded: true });
+      expect(heard.map((m) => JSON.parse(m))).toEqual([
+        { event: "plays:recorded", payload: { recordingNodeId: album.tracks[0], fileId } },
+      ]);
+    } finally {
+      stop();
+    }
+  });
+
   it("GET /plays/top ranks over 30 days unless asked, and refuses a range it doesn't know", async () => {
     play(album.tracks[0]!, new Date(Date.now() - 10 * MINUTE));
     const app = Fastify();
     await app.register(playsRoutes(db));
-    expect((await app.inject("/plays/top")).json().tracks.map((t: { recordingNodeId: number }) => t.recordingNodeId)).toEqual([
-      album.tracks[0],
-    ]);
+    expect(
+      (await app.inject("/plays/top")).json().tracks.map((t: { recordingNodeId: number }) => t.recordingNodeId),
+    ).toEqual([album.tracks[0]]);
     expect((await app.inject("/plays/top?range=all&limit=5")).statusCode).toBe(200);
     expect((await app.inject("/plays/top?range=decade")).statusCode).toBe(400);
   });
