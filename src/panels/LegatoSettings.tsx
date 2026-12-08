@@ -29,11 +29,12 @@ import { AwayFromHomeRow } from './AwayFromHomeRow'
 import { NeverRelayRow } from './NeverRelayRow'
 import { ServingGroup } from './ServingGroup'
 import { UpdatesGroup } from './UpdatesGroup'
+import { PanelsGroup } from './PanelsGroup'
 import { useRebuildMap } from './useRebuildMap'
 import { deviceForSaved, type AudioDevice } from '../playback/audioDevices'
 
 /* Settings, as v2's stack of cards: appearance, library, the server,
- * playback, map & motion and shortcuts. Mounted by SettingsPanel.tsx in the
+ * playback, map & motion, shortcuts and (v4) panels. Mounted by SettingsPanel.tsx in the
  * left panel behind the rail's Settings item. The account and legato.fm
  * cards moved to the Account panel behind the avatar (#470,
  * AccountSettings.tsx). */
@@ -687,6 +688,7 @@ export function LegatoSettings({
         <ShortcutRow action="Close" keys="esc" />
       </SettingsGroup>
 
+      <PanelsGroup />
     </div>
   )
 }
