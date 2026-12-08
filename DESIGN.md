@@ -10,6 +10,187 @@ Every value below was measured from the relevant frame and then cross-checked ag
 
 **Legato v2 supersedes much of what follows.** The Claude Design handoff "Legato v2" (October 2026; the brief lives in legato-plans/design/) redesigned every surface, and the app now follows it. Where the sections below disagree with "Legato v2" directly under this paragraph, v2 wins; the older sections stay for the reasoning that still holds (glass over a live graph, hairlines with alpha, reduced motion, the progress exceptions) and as a record of how the app got here.
 
+**Legato v4 supersedes v2 where they disagree.** The Claude Design handoff "Legato v4" (December 2026, design/v4/) changes how the panels, the map and the phone relate; v2's tokens, type, glass and motion stand.
+
+---
+
+## Legato v4
+
+The idea is still the one at the top of this file: the graph runs edge to edge and everything floats over it in glass. v2 gave the app a hierarchy. v4 is about how its parts relate: one panel for whatever you're looking at, a map that knows what you're listening to, and a phone that is the same app rather than a map with a drawer. No colour, type, radius or motion token changes.
+
+### Tokens
+
+Layout only, beside the shell's other measurements in `src/styles/tokens.css`:
+
+- `--left-panel-min` 280, `--left-panel-max` 480; `--left-panel-width` (320) is now the default, not the width.
+- `--right-panel-min` 320, `--right-panel-max` 560; `--right-panel-width` (360) likewise.
+- `--stage-min` 420: the least free space a drag may leave between the panels.
+- `--details-wide` 440: from here the details panel takes its wide layout.
+- `--grip-width` 12, `--minimap-width` 176, `--minimap-height` 124, `--dock-radius` 26.
+
+### Icons
+
+Eleven more proicons glyphs, vendored like the rest: `history` (History, the listening trail), `location` (follow along), `directions` (the queue as a route), `pulse` (play outward), `branch` (path between two), `square-drag` (select several), `pin` (a node you placed), `chevron-left` and `chevron-right` (back and forward, siblings, breadcrumb separators), `panel-right-contract` (close the details panel), `person` (people, where a glyph has to say it). New code uses the real chevrons rather than rotating `chevron-down`.
+
+### Panels
+
+Both side panels resize by their inner edge.
+
+| Panel | Narrowest | Default | Widest |
+|---|---|---|---|
+| Left | 280 | 320 | 480 |
+| Details | 320 | 360 | 560 |
+
+- **The grip** is a 12px strip centred on the gap beside a panel's inner edge. At rest it draws nothing. Under the pointer a 3 × 44px `ink-2` pill fades in over `--motion-fast` and the cursor is `col-resize`. While dragging the pill is accent and 3 × 64, and the width reads out beside it in mono. Focused from the keyboard it is ink inside the focus ring.
+- **It is a separator,** with its value, limits and a name. Left and Right move it 16px (Shift, 64), Home and End go to the limits, Enter and a double-click reset it.
+- **A drag can't leave the stage under 420px.** Narrowing the window never changes a stored width: a panel that no longer fits draws at the widest width that does, never under its default, and returns when there's room. Of two widened panels the wider gives way first. At 1100px with both panels open, both are at their defaults, as before v4.
+- **The capsule, the player and the palette recentre with the pointer,** never eased. The map's camera waits for the drop, then flies once if what was framed is now under glass.
+- **Widths are the device's,** kept in `localStorage` beside the theme. Settings shows them with "reset widths".
+- **From 440px the details panel is wide:** a 120px cover, 20/30 lyrics and a plays column in tracklists.
+
+`src/shell/layout.ts` still does the arithmetic once; it takes the drawn widths where it took two constants.
+
+### One details panel
+
+The right panel is **Details**: one node, whichever one. v2 had it show either now playing or a node's details, so selecting anything hid what was playing, and the same track looked different depending on how you reached it.
+
+- **The panel has a focus:** the playing track, or a node. On the playing track it follows playback. On a node it's pinned there while the music moves on.
+- **The player's cover, title and `info` button** open it on the playing track. Selecting a node with it open shows that node; with it closed, the node card opens as before and its "details" link opens the panel.
+- **The playing chip** is the way back: a 26px pill in the header with the equaliser and "playing", shown only while the panel is pinned elsewhere and something is playing.
+- **Escape** closes the panel, then clears the selection, then closes the left panel, as before.
+
+**The header** is the same for every node with art, to the pixel:
+
+1. A 32px row: back and forward, then the node's ancestry as crumbs (an album's artist; a track's artist and album), then the playing chip and close. The node's own name isn't a crumb; the header says it. Only the nearest parent truncates.
+2. The hero: a 96px cover, and beside it a 24px kind line, the title in `text-title` on up to two lines, and the byline as links. A track's kind line ends in a stepper to the previous and next track on its album.
+3. A 32px action row. A node that isn't playing leads with a primary "play"; the playing track leads with a 32px accent play circle showing pause. Then favourite, add, more, and "Show on the map" at the far right.
+4. Underline tabs.
+
+| Node | Tabs |
+|---|---|
+| The playing track | up next · lyrics · credits · details |
+| Another track | lyrics · credits · details |
+| An album | tracks · credits · details |
+| An artist | albums · tracks · credits · details |
+| A person | tracks · works with · details |
+
+"overview" and "metadata" are retired: their stats and the tag editor are **details**, and the connection chips became **credits**. The queue toggle in the player is gone, because up next is the playing track's first tab.
+
+### A track and its album
+
+Moving between a track and its album used to replace the whole panel. Now it's one place.
+
+- **The cover doesn't move.** An album and its tracks share an image and a slot, so going between them leaves it exactly where it was, the same element.
+- **Words change in place,** crossfading over `--motion-fast`. Nothing slides. The tabs keep their row; the underline travels on its spring.
+- **The breadcrumb gains a crumb** going in and loses it coming out.
+- **Back and forward** walk the panel's own history, up to 50 visits, and restore each visit's tab and scroll. Back from a track lands on the album's tracklist where you left it.
+- Under reduced motion everything swaps at once.
+
+One thing moves per interaction, and here it's the words.
+
+### Lyrics
+
+The lyrics scroller shows no scrollbar unless the pointer is over the lyrics. `ScrollArea` takes `reveal="hover"` for this: a scroll alone never shows the thumb, which matters because synced lyrics scroll all the time and v2's bar never went away. Lines fade in over the top 28px and out over the bottom 56px. On a touch screen the bar never shows.
+
+### People
+
+- **A person lists the tracks they worked on.** The tracks tab groups them by album, each row saying what they did on that track ("producer · guitar, bass, keys"), under role chips with counts. A group shows five tracks until "all N" is pressed. `GET /nodes/:id/works` serves it.
+- **"works with"** lists the artists and people they share the most tracks with.
+- **A person's header has no image slot.** The kind line, the name in `text-display`, and a mono line of totals. No art, no colour wash.
+
+### People without images
+
+Nobody gets an empty circle, and nobody gets a circle filled with the credit colour standing in for a face. In any list of people the **name leads the row**, so names line up whether or not there's a photo, and a photo, when there is one, is a 28px circle at the row's end. This holds in credits, search and both library layouts.
+
+### Lines keep clear
+
+> A line never passes through a dot or a label of another cluster, or of a person it doesn't connect to.
+
+A line's own cluster is exempt: the fan of lines through its own dots is the cluster's shape. Everything else is kept 6px clear of a dot's edge and 4px clear of a label's box. Three steps enforce it, each handling what the one before left:
+
+1. **The layout moves nodes off lines.** A clearance force in the simulation pushes an unrelated node away from a line and the line's ends a little the other way. It obeys the layout's promises: a small scan moves only what it touched, and Lock layout freezes it.
+2. **A line still blocked bends.** One quadratic curve around the obstacle, on the side needing the smaller bow, capped at 30% of the line's length. Routed once per settle and when a drag ends, never per frame.
+3. **Labels step aside.** A label tries right, left, above and below its dot, and takes the first place clear of other labels and of unrelated lines.
+
+**A node you placed stays put.** Dropping a node after a drag marks it placed, and that's saved with its position. The clearance force leaves it alone, and a line that crosses it **passes behind it with a gap**, 3px short of the dot on each side, rather than bending. A `pin` shows beside it while it's hovered or selected. "release placement" on the node gives it back to the layout; "Tidy map" in the map options releases them all and settles once. "Rebuild map" is still the fresh start.
+
+"Keep lines clear" in the map options turns the three steps off. It's the library's setting, like the other map options.
+
+### Follow along
+
+The camera keeps the playing node in frame.
+
+- **Off, following or paused,** per device. The toolbar's `location` button, F, or the command.
+- **Following,** the playing node sits at the centre of the free space at the zoom a selection lands at. A change within a cluster glides there over `--motion-slow`; to another cluster it flies as a selection does. With nothing selected the playing node's cluster is the focused one, and its label is always placed.
+- **Any pan, zoom, drag or selection pauses it.** Following never fights the hand. A pill under the capsule says "Follow along is paused" with "resume". A track change while paused moves nothing; the mini-map shows where the music went.
+
+This is a second place the map moves without a click, after the build-time follow (`followBuild.ts`), and it's bounded the same way: it stops the moment the camera is touched.
+
+### The queue as a route
+
+Up next, drawn across the map: a dashed accent line (1.5px, 5 on 5 off) from the playing node through each queued track in order. The first nine stops are 16px accent badges with their position in mono; later ones are 3px accent dots. The details panel's up next rows carry the same numbers, and hovering either highlights the other. Clicking a stop plays it. Off by default, per device; R toggles it.
+
+### The listening trail
+
+Where you've been: a solid ink line (1.75px) through the tracks played, its alpha running from 15% at the oldest to 95% at the newest, with a 1px `ink-2` ring on each. This session, today, or the last seven days, chosen in the pill that names it. A session is plays less than 30 minutes apart. With the trail on, the map's own lines draw at 60%. Off by default, per device; T toggles it.
+
+### The mini-map
+
+A 176 × 124 glass card at the left of the free space, 12px in. It shows every cluster's glow and dots, the view as a 1px ink rectangle, and the playing node as an accent dot in a ring. A click centres the view, a drag on the rectangle pans, the wheel zooms. It lifts clear of the player when the gap beside it is under 200px, and it isn't drawn when the whole map already fits, when the free space is under 520px, or when it's switched off. Desktop only.
+
+### The map toolbar
+
+Four buttons over a hairline, above the existing four: follow along, the queue as a route, the listening trail, select several. Then zoom in, zoom out, fit, map options. On a phone the same first three sit over "fit" in a 52px column at the right edge.
+
+### Play outward
+
+A station that starts at a node and walks its links: its own tracks, then its artist's other records, then the bands and people a link further, and on by distance. "reach" limits how far: album, artist, their links, everything. The map numbers each step's anchor with an accent badge and rings its nodes at 90%, 55% and 35%; up next heads each step with the same number and what it is. Starting it replaces the queue.
+
+### Path between two
+
+Pick a node, then shift-click another: the shortest chain between them draws in the accent at 2.5px, with a ring and a label on every stop and the rest of the map's lines at 60%. A pill under the capsule names the stops, counts the links, and offers "play the path", which queues one track per stop. It's Insights' "How are these connected?" brought onto the map and opened to any two nodes. Every line drawn is still a real edge.
+
+### Selecting several
+
+Shift-drag draws a lasso; shift-click adds or removes a node; the toolbar's button makes a plain drag lasso, for a trackpad or a finger. Selected nodes take a 1.5px accent ring. A bar above the player counts the selection (an album counts as its tracks, each track once) and acts on all of it: play, add to queue, add to playlist, edit tags. Escape clears it. A multi-selection opens neither the card nor the panel.
+
+### Commands in search
+
+The palette's placeholder is "Search, or run a command". Commands are its last group, after playlists, because a name you typed is usually music. A command row is 44px: glyph, title, then its state ("on", "off") and its key at the right. Enter runs it; a toggle flips and leaves the palette open so the change shows. `>` first shows commands only. With a top result, commands about it appear too: "Play outward from Tom Petty". Commands register themselves (`src/search/commands.ts`), so a feature adds its own.
+
+### History and play counts
+
+- **History is in the rail,** between Collections and Library health. Its panel lists sessions, newest first: a card naming the session ("Tonight") with its length and "replay", then its plays as 44px rows with the time, the track and its play count. "most played" ranks tracks over 30 days, a year, or all time.
+- **A track's details** lead with its plays, when it was last played and when it was added, then its three most recent plays. An album and an artist show the sum.
+- **Tracklists show plays** in the wide layout. A track never played shows nothing, not a zero.
+- Counts are `SUM(play_count)`, so an imported library's counts are included; only Legato's own plays have a time and appear in History.
+
+v2's "what isn't built" list loses per-track play counts.
+
+### The phone layout
+
+v2's phone was the map with one sheet over it, and nothing filled the screen. v4's is the desktop app at phone width: four tabs, each full height.
+
+- **The dock** is one floating glass surface, 8px in from the sides and the bottom inset, 26px radius: the mini player (a 40px cover, title over artist, play and next, a 2px progress line) over a 56px tab row. Tabs: map, library, search, collections, each a 22px glyph in a 40 × 28 pill over an 11px label. The selected one is ink on `wash-2`.
+- **The map is a tab** and runs full bleed. Over it: map options and the show chips at the top left, the avatar at the top right, and the tool column at the right edge above the dock.
+- **Library, search and collections** are pages with a `text-display` title and the avatar opposite it. Library's segmented control gains people. Search's field takes focus as the tab opens and lists commands under recents.
+- **The avatar opens You,** which holds what the desktop's rail holds: the account, the connection, History, Library health, Insights, Folders and tags, Settings.
+- **Details is a page,** pushed on the current tab, with the desktop's breadcrumb, an 88px cover, 44px actions, and the same tabs. The dock stays.
+- **Now playing is the playing track's page:** a 232px cover, the title, the scrubber with the stream's quality between elapsed and remaining, the transport at 44 / 52 / 64 / 52 / 44, then up next · lyrics · credits · details. Scrolling collapses the header to a 56px strip and the tabs stick. The mini player folds away while it's open.
+- **A tap on a node opens a card over the dock,** not a sheet; holding one opens its map actions. Map options alone is still a sheet, because you watch the map change behind it.
+- **Each tab keeps its own stack and scroll.** Back pops within the tab.
+- **What stays on the desktop:** the output device, launch at login, keep awake, the tray, being found on the network, the app's update check, shortcuts, focus on hover, the mini-map and volume levelling.
+
+Safe areas, 44px targets, 16px fields and history entries are as v2 set them.
+
+### Logos: the tray
+
+The tray and menu-bar icon is the mark alone on a transparent ground, never the app icon's dark square. On macOS it's a template image, so the menu bar draws it white or black as it does every other glyph. State is said by the tooltip and the menu, not by recolouring the mark.
+
+### What v4 asked for that isn't built
+
+Nothing yet. Each worker lists here what it left out and why.
+
 ---
 
 ## Legato v2
