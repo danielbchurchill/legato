@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, useRef, type ReactNode } from 'react'
+import { act, createElement, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
@@ -8,6 +8,7 @@ import type { usePlayback } from '../playback/usePlayback'
 import { ToastProvider } from '../ui/Toast'
 import { SearchField, SearchResultsList, SearchTab } from './PhoneSearch'
 import { clearRecentSearches, readRecentSearches } from '../search/recents'
+import type { CommandContext } from '../search/commands'
 import { usePhoneSearch, type PhoneSearchState } from './searchState'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -150,14 +151,44 @@ function Search({ query, playback, handlers = {} }: { query?: string; playback: 
   )
 }
 
-/* The whole tab. */
+/* The whole tab, with a command context whose actions are spies and a
+ * layout lock that flips, as App.tsx's does. */
 function Tab({ playback, onOpenNode = () => undefined }: { playback: Playback; onOpenNode?: (id: number) => void }) {
   const search = usePhoneSearch(true)
   const inputRef = useRef<HTMLInputElement>(null)
-  return createElement(SearchTab, { search, playback, onOpenYou: () => undefined, inputRef, onOpenNode, onOpenPlaylist: () => undefined })
+  const [locked, setLocked] = useState(false)
+  const actions = useMemo(() => ({ ...tabActions, setLayoutLocked: (next: boolean) => setLocked(next) }), [])
+  const commandContext: Omit<CommandContext, 'topResult'> = {
+    viewMode: 'map',
+    playingNode: null,
+    selectedNode: null,
+    theme: 'dark',
+    layoutLocked: locked,
+    actions,
+  }
+  return createElement(SearchTab, {
+    search,
+    playback,
+    onOpenYou: () => undefined,
+    inputRef,
+    onOpenNode,
+    onOpenPlaylist: () => undefined,
+    commandContext,
+  })
 }
 
+let tabActions: CommandContext['actions']
+
 function renderTab(onOpenNode?: (id: number) => void) {
+  tabActions = {
+    setViewMode: vi.fn(),
+    openLeft: vi.fn(),
+    shuffleLibrary: vi.fn(),
+    fitMap: vi.fn(),
+    openMapOptions: vi.fn(),
+    setTheme: vi.fn(),
+    setLayoutLocked: vi.fn(),
+  }
   return render(createElement(ToastProvider, null, createElement(Tab, { playback: fakePlayback(), onOpenNode })))
 }
 
@@ -350,9 +381,9 @@ describe('holding a result on the phone', () => {
   })
 })
 
-// #641: the palette's recents, on the phone's tab.
+// #641: the palette's recents and commands, on the phone's tab.
 describe('the search tab, empty', () => {
-  it('lists the recent searches the library still has, each as its result row would be', async () => {
+  it('lists recent searches the library still has, then commands, each row 52px or more', async () => {
     localStorage.setItem(
       'legato:recent-searches',
       JSON.stringify([
@@ -363,6 +394,7 @@ describe('the search tab, empty', () => {
     )
     const container = renderTab()
     await answered()
+    expect([...container.querySelectorAll('section')].map((s) => s.getAttribute('aria-label'))).toEqual(['recent', 'commands'])
     const recent = section(container, 'recent')!
     expect([...recent.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
       expect.stringContaining('Dylan Moss Live'),
@@ -370,6 +402,16 @@ describe('the search tab, empty', () => {
     ])
     // As its result row would be: an album at 60px, a person at 60px.
     for (const row of recent.querySelectorAll('button')) expect(row.className).toMatch(/h-\[(52|60)px\]/)
+    const commands = section(container, 'commands')!.querySelectorAll('button')
+    expect(commands.length).toBe(4)
+    for (const row of commands) expect(row.className).toContain('min-h-[52px]')
+    // No keys on the phone.
+    expect(section(container, 'commands')!.querySelector('kbd')).toBeNull()
+  })
+
+  it('says "Music, people, or a command" in a field with 16px text', () => {
+    const container = renderTab()
+    expect(input(container).getAttribute('placeholder')).toBe('Music, people, or a command')
   })
 
   it('keeps a result opened from search as the first recent', async () => {
@@ -383,5 +425,61 @@ describe('the search tab, empty', () => {
     type(container, '')
     await answered()
     expect(section(container, 'recent')!.textContent).toContain('Dylan Moss Live')
+  })
+})
+
+describe('the search tab, running commands', () => {
+  it('lists commands alone after ">", asking the server nothing', async () => {
+    const container = renderTab()
+    type(container, '>lock')
+    await answered()
+    expect(asked.some((url) => url.includes('/search?'))).toBe(false)
+    expect([...container.querySelectorAll('section')].map((s) => s.getAttribute('aria-label'))).toEqual(['commands'])
+    expect(section(container, 'commands')!.textContent).toBe('commands' + 'Lock layout' + 'off')
+  })
+
+  it('says so when nothing matches after ">"', async () => {
+    const container = renderTab()
+    type(container, '>zzz')
+    await answered()
+    expect(container.textContent).toContain('No commands match “zzz”')
+  })
+
+  it('flips a toggle and stays, query and all', async () => {
+    const container = renderTab()
+    type(container, '>lock')
+    await answered()
+    act(() => button(container, 'Lock layout').click())
+    expect(section(container, 'commands')!.textContent).toContain('on')
+    expect(input(container).value).toBe('>lock')
+  })
+
+  it('runs anything else and empties the field, as the palette closes', async () => {
+    const container = renderTab()
+    act(() => input(container).focus())
+    type(container, '>settings')
+    await answered()
+    act(() => button(container, 'Open Settings').click())
+    expect(tabActions.openLeft).toHaveBeenCalledWith('settings')
+    expect(input(container).value).toBe('')
+    expect(document.activeElement).not.toBe(input(container))
+  })
+
+  it('runs the first command on Enter after ">"', async () => {
+    const container = renderTab()
+    type(container, '>shuffle')
+    await answered()
+    press(container, 'Enter')
+    expect(tabActions.shuffleLibrary).toHaveBeenCalledOnce()
+  })
+
+  it("ends a music query's results with the commands it matches", async () => {
+    hits = [{ id: 1, type: 'artist', title: 'Dylan Moss' }]
+    const container = renderTab()
+    type(container, 'map')
+    await answered()
+    const labels = [...container.querySelectorAll('section')].map((s) => s.getAttribute('aria-label'))
+    expect(labels.at(-1)).toBe('commands')
+    expect(section(container, 'commands')!.textContent).toContain('Map options')
   })
 })

@@ -5,6 +5,8 @@ import { PlayCircle } from '../ui/PlayCircle'
 import { SectionLabel } from '../ui/SectionLabel'
 import { formatDuration, plural } from '../ui/format'
 import { useGraph, type GraphData } from '../canvas/graphContext'
+import { PhoneCommandList } from '../search/CommandRow'
+import { runCommand, useCommandRows, type CommandContext, type CommandRow } from '../search/commands'
 import { addRecentSearch, useRecentSearches } from '../search/recents'
 import { playItem, useReleaseYears, useSearchRelations, type Group, type Item, type SearchRelations } from '../search/searchData'
 import type { usePlayback } from '../playback/usePlayback'
@@ -25,9 +27,12 @@ import type { PhoneSearchState } from './searchState'
  * back comes back to the results with the query still there. Enter opens
  * the top result.
  *
- * An empty query lists the recent searches (#641, search/recents.ts, the
- * store the palette keeps), as their result rows would be. The handoff's
- * "commands" section follows with the command registry. */
+ * It runs commands too, the palette's (#641, search/commands.ts): an empty
+ * query lists the recent searches (search/recents.ts, the store the palette
+ * keeps) and then commands, the most recently run first; ">" first lists
+ * commands alone; and a music query ends with the commands it matches. A
+ * toggle flips and stays; any other command runs, and the field empties as
+ * the palette closes. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -47,18 +52,34 @@ type SearchTabProps = {
   inputRef: RefObject<HTMLInputElement | null>
   onOpenNode: (id: number) => void
   onOpenPlaylist: (id: number) => void
+  /** What commands read and run against, with the phone's own actions
+   * (PhoneShell). The tab adds its top result. */
+  commandContext: Omit<CommandContext, 'topResult'>
 }
 
 /** The search tab's root. */
-export function SearchTab({ search, playback, onOpenYou, inputRef, onOpenNode, onOpenPlaylist }: SearchTabProps) {
+export function SearchTab({ search, playback, onOpenYou, inputRef, onOpenNode, onOpenPlaylist, commandContext }: SearchTabProps) {
+  const graph = useGraph()
   const { top } = search
+  const topResult = top && top.kind !== 'playlist' ? (graph.byId.get(top.id) ?? null) : null
+  const ctx: CommandContext = { ...commandContext, topResult }
+  const { commandsOnly, rows } = useCommandRows(search.query, ctx)
   const open = (item: Item) => {
     addRecentSearch(item)
     if (item.kind === 'playlist') onOpenPlaylist(item.id)
     else onOpenNode(item.id)
   }
+  // A toggle stays, to show its new state. Anything else is done with
+  // search, as the palette closes: the field empties and lets go.
+  const run = (row: CommandRow) => {
+    if (runCommand(row.command, ctx) === 'stays') return
+    search.setQuery('')
+    inputRef.current?.blur()
+  }
   const submit = () => {
-    if (top) open(top)
+    if (commandsOnly) {
+      if (rows[0]) run(rows[0])
+    } else if (top) open(top)
   }
   return (
     <>
@@ -67,7 +88,13 @@ export function SearchTab({ search, playback, onOpenYou, inputRef, onOpenNode, o
         <SearchField search={search} inputRef={inputRef} onSubmit={submit} />
       </div>
       <PageScroller>
-        <SearchResultsList search={search} playback={playback} onOpenNode={onOpenNode} onOpenPlaylist={onOpenPlaylist} />
+        <SearchResultsList
+          search={search}
+          playback={playback}
+          onOpenNode={onOpenNode}
+          onOpenPlaylist={onOpenPlaylist}
+          commands={{ commandsOnly, rows, onRun: run }}
+        />
       </PageScroller>
     </>
   )
@@ -91,8 +118,8 @@ export function SearchField({ search, onSubmit, inputRef }: SearchFieldProps) {
       <input
         ref={inputRef}
         type="text"
-        aria-label="Search music and people"
-        placeholder="Music or people"
+        aria-label="Search music and people, or run a command"
+        placeholder="Music, people, or a command"
         enterKeyHint="search"
         autoCapitalize="off"
         autoCorrect="off"
@@ -134,16 +161,22 @@ type SearchResultsProps = {
   playback: Playback
   onOpenNode: (id: number) => void
   onOpenPlaylist: (id: number) => void
+  /** The commands the query asks for (useCommandRows), and running one. */
+  commands?: { commandsOnly: boolean; rows: readonly CommandRow[]; onRun: (row: CommandRow) => void }
 }
 
-/* What's under the field: the recent searches for an empty query, and
- * otherwise the results. */
-export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist }: SearchResultsProps) {
+const NO_COMMANDS = { commandsOnly: false, rows: [], onRun: () => undefined }
+
+/* What's under the field: the recent searches and commands for an empty
+ * query, commands alone after ">", and otherwise the results, then the
+ * commands they match. */
+export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist, commands = NO_COMMANDS }: SearchResultsProps) {
   const graph = useGraph()
   const relations = useSearchRelations()
   const { query, results, top, groups } = search
   const people = usePeopleFacts(graph, relations)
-  const empty = !query.trim()
+  const { commandsOnly, rows: commandRows, onRun } = commands
+  const empty = !commandsOnly && !query.trim()
   // The last results opened from search, on an empty query, while the
   // library still has them, as the palette lists them.
   const allRecents = useRecentSearches()
@@ -211,22 +244,42 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
     />
   )
 
-  if (empty) {
-    if (recents.length === 0) {
-      return <p className="px-[20px] pt-[12px] text-secondary text-[var(--color-ink-3)]">Artists, albums, tracks and people</p>
+  // Commands as the palette lists them, in 52px rows: a glyph, the title,
+  // a toggle's state at the right, and no keys.
+  const commandSection = (first: boolean) =>
+    commandRows.length > 0 && (
+      <section aria-label="commands" className="flex flex-col">
+        <GroupLabel first={first}>commands</GroupLabel>
+        <div className="px-[4px]">
+          <PhoneCommandList rows={commandRows} onRun={onRun} />
+        </div>
+      </section>
+    )
+
+  if (empty || commandsOnly) {
+    const text = query.trim().slice(1).trim()
+    if (recents.length === 0 && commandRows.length === 0) {
+      return commandsOnly && text ? (
+        <Nothing title={`No commands match “${text}”`} body="Try another word, or leave out the “>” to look for music." />
+      ) : (
+        <p className="px-[20px] pt-[12px] text-secondary text-[var(--color-ink-3)]">Artists, albums, tracks and people</p>
+      )
     }
     return (
       <div ref={holdRef} className="flex flex-col px-[16px] pb-[20px] [-webkit-touch-callout:none]">
-        <section aria-label="recent" className="flex flex-col">
-          <GroupLabel first>recent</GroupLabel>
-          {recents.map(row)}
-        </section>
+        {recents.length > 0 && (
+          <section aria-label="recent" className="flex flex-col">
+            <GroupLabel first>recent</GroupLabel>
+            {recents.map(row)}
+          </section>
+        )}
+        {commandSection(recents.length === 0)}
         {menu}
       </div>
     )
   }
 
-  if (results.hits != null && !results.pending && results.items.length === 0) {
+  if (results.hits != null && !results.pending && results.items.length === 0 && commandRows.length === 0) {
     return <Nothing title={`No matches for “${query.trim()}”`} body="Try fewer words, or part of an artist or album name." />
   }
 
@@ -269,6 +322,7 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
             {group.rows.map(row)}
           </section>
         ))}
+      {commandSection(top == null && groups.every((group) => group.rows.length === 0))}
       {menu}
     </div>
   )

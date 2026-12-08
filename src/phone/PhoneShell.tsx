@@ -8,6 +8,8 @@ import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
 import type { ThemePreference } from '../hooks/useTheme'
 import { DeleteMusicHost } from '../panels/DeleteMusic'
+import type { CommandContext } from '../search/commands'
+import type { RailItem } from '../shell/panels'
 import { NEXT_REPEAT_MODE, type RepeatMode, type usePlayback } from '../playback/usePlayback'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { AwayNoticeSheet } from './AwayNoticeSheet'
@@ -88,6 +90,9 @@ type PhoneShellProps = {
   onCentreNode: (id: number, options: { bottomInset: number; topInset?: number }) => void
   /** Frame the whole map (CanvasHandle.fitMap). */
   onFitMap?: () => void
+  /** What search's commands read and run against (#641), as App.tsx builds
+   * it for the palette. The phone answers its actions its own way. */
+  commandContext: Omit<CommandContext, 'topResult'>
   selectedNodeId: number | null
   settings: Settings
   updateSettings: (partial: Settings) => Promise<void>
@@ -115,6 +120,7 @@ export function PhoneShell({
   onFocusNodes,
   onSelectNode,
   onFitMap,
+  commandContext,
   settings,
   updateSettings,
   mapPresets,
@@ -246,6 +252,37 @@ export function PhoneShell({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [canGoBack])
 
+  // Search's commands (#641), with the phone's own answers to what they
+  // ask: the desktop's view switch and rail panels are tabs and pages here.
+  // The map is a tab away whatever shows, so the map's own commands apply,
+  // as on the desktop's map: "Fit the map" and "Map options" are listed,
+  // "Go to the map" isn't. Each that shows something goes where it is.
+  const phoneCommands = useMemo((): Omit<CommandContext, 'topResult'> => {
+    const showMap = () => selectPhoneTab('map', { clear: true })
+    const openOnPhone = (item: RailItem) => {
+      if (item === 'collections') return selectPhoneTab('collections')
+      // History is reached from You (#644).
+      pushPhonePage(item === 'history' ? 'you' : item)
+    }
+    return {
+      ...commandContext,
+      viewMode: 'map',
+      actions: {
+        ...commandContext.actions,
+        setViewMode: (mode) => (mode === 'map' ? showMap() : selectPhoneTab('library')),
+        openLeft: openOnPhone,
+        fitMap: () => {
+          showMap()
+          onFitMap?.()
+        },
+        openMapOptions: () => {
+          showMap()
+          pushPhoneEntry({ kind: 'map-options' })
+        },
+      },
+    }
+  }, [commandContext, onFitMap])
+
   const openYou = () => pushPhonePage('you')
   const openNode = (id: number) => openPhoneNode(id, { push: true })
   const openPlaylist = (playlistId: number) => pushPhoneEntry({ kind: 'playlist', playlistId })
@@ -303,6 +340,7 @@ export function PhoneShell({
                 onOpenYou={openYou}
                 onOpenNode={openNode}
                 onOpenPlaylist={openPlaylist}
+                commandContext={phoneCommands}
               />
             </TabRoot>
           )}

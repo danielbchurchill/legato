@@ -9,7 +9,11 @@ import type { usePlayback } from '../playback/usePlayback'
 /* The shell itself: the tabs, the dock and what they do to each other. The
  * tabs' own pages have their own specs; here each is a stand-in with a
  * scroller and a way to open something. */
-const pages = vi.hoisted(() => ({ showOnMap: null as null | ((id: number) => void) }))
+const pages = vi.hoisted(() => ({
+  showOnMap: null as null | ((id: number) => void),
+  commands: null as null | import('../search/commands').CommandContext['actions'],
+  viewMode: null as null | string,
+}))
 vi.mock('./PhoneLibrary', () => ({
   PhoneLibrary: ({ onOpenNode }: { onOpenNode: (id: number) => void }) =>
     createElement(
@@ -20,8 +24,17 @@ vi.mock('./PhoneLibrary', () => ({
 }))
 vi.mock('./PhoneCollections', () => ({ PhoneCollections: () => createElement('div', { 'data-tab-scroller': '' }, 'collections') }))
 vi.mock('./PhoneSearch', () => ({
-  SearchTab: ({ inputRef }: { inputRef: RefObject<HTMLInputElement | null> }) =>
-    createElement('div', { 'data-tab-scroller': '' }, createElement('input', { ref: inputRef, 'aria-label': 'the search field' })),
+  SearchTab: ({
+    inputRef,
+    commandContext,
+  }: {
+    inputRef: RefObject<HTMLInputElement | null>
+    commandContext: Omit<import('../search/commands').CommandContext, 'topResult'>
+  }) => {
+    pages.commands = commandContext.actions
+    pages.viewMode = commandContext.viewMode
+    return createElement('div', { 'data-tab-scroller': '' }, createElement('input', { ref: inputRef, 'aria-label': 'the search field' }))
+  },
 }))
 vi.mock('./PhonePages', () => ({
   PhonePages: ({ onShowOnMap }: { onShowOnMap: (id: number) => void }) => {
@@ -81,6 +94,22 @@ function render() {
     searchOpen: false,
     onSearchOpenChange: () => undefined,
     unreachable: null,
+    commandContext: {
+      viewMode: 'library' as const,
+      playingNode: null,
+      selectedNode: null,
+      theme: 'dark' as const,
+      layoutLocked: false,
+      actions: {
+        setViewMode: vi.fn(),
+        openLeft: vi.fn(),
+        shuffleLibrary: vi.fn(),
+        fitMap: vi.fn(),
+        openMapOptions: vi.fn(),
+        setTheme: vi.fn(),
+        setLayoutLocked: vi.fn(),
+      },
+    },
   }
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -101,6 +130,13 @@ function popped(): PromiseLike<void> {
 
 beforeEach(() => {
   history.replaceState(null, '')
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
   vi.stubGlobal(
     'matchMedia',
     vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })),
@@ -215,5 +251,57 @@ describe('the phone shell', () => {
     await landed
     act(() => tab('library').click())
     expect(history.state).toMatchObject({ legatoPhone: { tab: 'library', stacks: { library: [{ kind: 'page', page: 'you' }] } } })
+  })
+})
+
+// #641: search's commands, answered the phone's way.
+describe("the phone's commands", () => {
+  it("lists the map's own commands, and answers the view switch and the rail with tabs and pages", async () => {
+    const { tab, props } = render()
+    act(() => tab('search').click())
+    expect(pages.viewMode).toBe('map')
+    const actions = pages.commands!
+
+    // A rail panel opens as a page on the search tab, back returning to it.
+    act(() => actions.openLeft('settings'))
+    expect(history.state).toMatchObject({ legatoPhone: { tab: 'search', stacks: { search: [{ kind: 'page', page: 'settings' }] } } })
+    expect(props.commandContext.actions.openLeft).not.toHaveBeenCalled()
+    await act(async () => {
+      const landed = new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true }))
+      history.back()
+      await landed
+    })
+
+    // Collections and the library are tabs.
+    act(() => actions.openLeft('collections'))
+    expect(tab('collections').getAttribute('aria-current')).toBe('page')
+    act(() => actions.setViewMode('library'))
+    expect(tab('library').getAttribute('aria-current')).toBe('page')
+    expect(props.commandContext.actions.setViewMode).not.toHaveBeenCalled()
+  })
+
+  it('shows the map to fit it, and opens the map options over the map', () => {
+    const { tab, props, container } = render()
+    act(() => tab('search').click())
+    act(() => pages.commands!.fitMap())
+    expect(tab('map').getAttribute('aria-current')).toBe('page')
+    expect(props.onFitMap).toHaveBeenCalledOnce()
+
+    act(() => tab('search').click())
+    act(() => pages.commands!.openMapOptions())
+    expect(tab('map').getAttribute('aria-current')).toBe('page')
+    expect(history.state).toMatchObject({ legatoPhone: { tab: 'map', stacks: { map: [{ kind: 'map-options' }] } } })
+    expect(container.ownerDocument.querySelector('section[aria-label="Map options"]')).not.toBeNull()
+  })
+
+  it("keeps the desktop's own answers for the theme, the layout lock and shuffle", () => {
+    const { tab, props } = render()
+    act(() => tab('search').click())
+    pages.commands!.setTheme('light')
+    pages.commands!.setLayoutLocked(true)
+    pages.commands!.shuffleLibrary()
+    expect(props.commandContext.actions.setTheme).toHaveBeenCalledWith('light')
+    expect(props.commandContext.actions.setLayoutLocked).toHaveBeenCalledWith(true)
+    expect(props.commandContext.actions.shuffleLibrary).toHaveBeenCalledOnce()
   })
 })
