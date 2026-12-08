@@ -3,8 +3,9 @@ import Fastify from "fastify";
 import type { Database } from "../sqlite.js";
 import { openDb } from "../db.js";
 import { TestLibrary } from "../insights/testLibrary.js";
+import { nodesRoutes } from "../routes/nodes.js";
 import { playsRoutes } from "../routes/plays.js";
-import { localDayStart, playHistory, SESSION_GAP_MS, topTracks } from "./history.js";
+import { localDayStart, nodePlayStats, playHistory, SESSION_GAP_MS, topTracks } from "./history.js";
 
 const MINUTE = 60_000;
 const TRACK_MS = 4 * MINUTE;
@@ -233,6 +234,58 @@ describe("paging all of history", () => {
     const details = plan.map((r) => r.detail).join("\n");
     expect(details).toContain("plays_started_at_idx");
     expect(details).not.toContain("TEMP B-TREE");
+  });
+});
+
+describe("a node's play stats", () => {
+  beforeEach(() => {
+    importTotal(album.tracks[0]!, 5, new Date(2025, 5, 1));
+    for (let i = 0; i < 4; i++) play(album.tracks[0]!, after(NIGHT, -i * 86_400_000));
+    play(album.tracks[1]!, after(NIGHT, 30 * MINUTE));
+  });
+
+  it("a track: every play, the last, and its three newest of Legato's own", () => {
+    expect(nodePlayStats(db, album.tracks[0]!, "recording")).toEqual({
+      count: 9,
+      lastPlayedAt: NIGHT.toISOString(),
+      recent: [0, 1, 2].map((d) => after(NIGHT, -d * 86_400_000).toISOString()),
+    });
+    expect(nodePlayStats(db, album.tracks[2]!, "recording")).toEqual({ count: 0, lastPlayedAt: null, recent: [] });
+  });
+
+  it("an album and an artist: the sum over their tracks and the latest last play", () => {
+    const albumStats = { count: 10, lastPlayedAt: after(NIGHT, 30 * MINUTE).toISOString() };
+    expect(nodePlayStats(db, album.id, "release")).toEqual(albumStats);
+    expect(nodePlayStats(db, lib.artist("Bob Dylan"), "artist")).toEqual(albumStats);
+    expect(nodePlayStats(db, other.id, "release")).toEqual({ count: 0, lastPlayedAt: null });
+  });
+
+  it("GET /nodes/:id/summary carries them, and a track's and an album's date added", async () => {
+    db.prepare("UPDATE nodes SET created_at = '2026-09-16 10:04:31' WHERE id IN (?, ?)").run(album.id, album.tracks[0]!);
+    const app = Fastify();
+    await app.register(nodesRoutes(db));
+    const track = (await app.inject(`/nodes/${album.tracks[0]}/summary`)).json();
+    expect(track).toMatchObject({ kind: "recording", plays: { count: 9 }, addedAt: "2026-09-16T10:04:31Z" });
+    expect(track.plays.recent).toHaveLength(3);
+    const release = (await app.inject(`/nodes/${album.id}/summary`)).json();
+    expect(release).toMatchObject({ kind: "release", plays: { count: 10 }, addedAt: "2026-09-16T10:04:31Z" });
+    expect(release.plays.recent).toBeUndefined();
+    const artist = (await app.inject(`/nodes/${lib.artist("Bob Dylan")}/summary`)).json();
+    expect(artist).toMatchObject({ kind: "artist", plays: { count: 10 } });
+    expect(artist.addedAt).toBeUndefined();
+    const label = (await app.inject(`/nodes/${lib.node("label", "Columbia")}/summary`)).json();
+    expect(label).toEqual({ kind: "other" });
+  });
+
+  it("GET /nodes/:id/tracklist gives each track its plays, 0 for none", async () => {
+    const app = Fastify();
+    await app.register(nodesRoutes(db));
+    const list = (await app.inject(`/nodes/${album.id}/tracklist`)).json() as { id: number; plays: number }[];
+    expect(list.map((t) => [t.id, t.plays])).toEqual([
+      [album.tracks[0]!, 9],
+      [album.tracks[1]!, 1],
+      [album.tracks[2]!, 0],
+    ]);
   });
 });
 

@@ -11,6 +11,7 @@ import { nodeMetadata } from "../nodeMetadata.js";
 import { broadcast } from "../ws.js";
 import { playTotal } from "../playCounts.js";
 import { CREDIT_ROLE_EDGES } from "../creditRoles.js";
+import { addedAt, nodePlayStats } from "../plays/history.js";
 
 // The one combined graph is always 'tracks' now (since the 2026-08-29 map
 // rework) — 'granularity' persists only because `positions` still keys
@@ -191,13 +192,24 @@ export function nodesRoutes(db: Database) {
     // The selected-node card's three metadata rows. Logic lives in
     // summary.ts so it is testable the way facts.ts is — this file holds no
     // route that isn't a thin wrapper over a query or a module.
+    //
+    // #642: the details tab's play stats ride along, for a track, an album
+    // and an artist: every play of their tracks, the latest, and a track's
+    // three newest (plays/history.ts). A track and an album also say when
+    // they came into the library.
     app.get<{ Params: { id: string } }>("/nodes/:id/summary", async (request, reply) => {
-      const summary = nodeSummary(db, Number(request.params.id));
+      const id = Number(request.params.id);
+      const summary = nodeSummary(db, id);
       if (!summary) {
         reply.code(404);
         return { error: "not found" };
       }
-      return summary;
+      const plays = summary.kind === "other" ? null : nodePlayStats(db, id, summary.kind);
+      return {
+        ...summary,
+        ...(plays ? { plays } : {}),
+        ...(summary.kind === "recording" || summary.kind === "release" ? { addedAt: addedAt(db, id) } : {}),
+      };
     });
 
     // The details panel's people (nodeCredits.ts) and its Metadata tab
@@ -283,10 +295,15 @@ export function nodesRoutes(db: Database) {
     // aggregate, which is what makes SQLite's bare-column rule pick
     // track_no/disc_no from a deterministic row when a recording has more
     // than one file (a merge case, not the common one).
+    //
+    // #642: each track's plays, for the plays column the details panel's
+    // tracklists show from 440px. 0 for a track never played; the column
+    // shows nothing for it.
     app.get<{ Params: { id: string } }>("/nodes/:id/tracklist", async (request) => {
       return db
         .prepare(
-          `SELECT n.id, n.title, f.track_no, f.disc_no, r.canonical_duration_ms, MIN(f.id)
+          `SELECT n.id, n.title, f.track_no, f.disc_no, r.canonical_duration_ms, MIN(f.id),
+                  (SELECT COALESCE(${playTotal("p")}, 0) FROM plays p WHERE p.recording_node_id = n.id) AS plays
            FROM edges e
            JOIN nodes n ON n.id = e.from_node
            LEFT JOIN recordings r ON r.node_id = n.id
