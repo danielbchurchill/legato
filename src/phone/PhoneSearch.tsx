@@ -1,4 +1,4 @@
-import { useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import { useMemo, type ReactNode, type RefObject } from 'react'
 import { CoverArt } from '../ui/CoverArt'
 import { Icon } from '../ui/Icon'
 import { PlayCircle } from '../ui/PlayCircle'
@@ -8,20 +8,23 @@ import { useGraph, type GraphData } from '../canvas/graphContext'
 import { playItem, useReleaseYears, useSearchRelations, type Group, type Item, type SearchRelations } from '../search/searchData'
 import type { usePlayback } from '../playback/usePlayback'
 import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
+import { PageScroller, TabHeader } from './PhonePage'
 import type { PhoneSearchState } from './searchState'
 
-/* Search on the phone (#389, Legato Mobile v2 screen 4). A tap on the
- * capsule over the map turns it into a solid field, with Cancel beside it,
- * and the sheet comes up under it with the results. It's the palette's
+/* The phone's search tab (#389; Legato v4, #643). A full-height page: the
+ * header, "Search" with the avatar opposite, a 44px field across the width
+ * with its text at 16px, and the results under it. It's the palette's
  * search (searchData.ts): the same matches, ranked the same way, with the
- * same top result, laid out as the handoff draws it. Under the top result,
- * the palette's groups in the palette's order (#463): artists, albums,
- * tracks, producers (the producers and engineers credited on tracks), then
- * playlists.
+ * same top result. Under the top result, the palette's groups in the
+ * palette's order (#463): artists, albums, tracks, producers (the producers
+ * and engineers credited on tracks), then playlists.
  *
- * Search is an overlay in the sheet (navigation.ts), so back closes it as
- * Cancel does, and back from a result opened from it comes back to it with
- * the query still there. Enter opens the top result. */
+ * The field takes the focus in the tap that selects the tab (PhoneShell),
+ * so iOS raises the keyboard. A result pushes its details on this tab, so
+ * back comes back to the results with the query still there. Enter opens
+ * the top result. The handoff's "recent" and "commands" sections, with
+ * empty search, wait for the per-device recents and the command registry
+ * (#641). */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -33,69 +36,85 @@ const GROUP_LABEL: Record<Group['type'], string> = {
   playlist: 'playlists',
 }
 
-type SearchFieldProps = {
+type SearchTabProps = {
   search: PhoneSearchState
-  onCancel: () => void
-  /** Enter: open the top result. */
-  onSubmit: () => void
-  inputRef?: RefObject<HTMLInputElement | null>
+  playback: Playback
+  onOpenYou: () => void
+  /** The field, which the shell focuses as the tab opens. */
+  inputRef: RefObject<HTMLInputElement | null>
+  onOpenNode: (id: number) => void
+  onOpenPlaylist: (id: number) => void
 }
 
-/* The capsule as a field: solid, with a 1.5px accent border and an accent
- * caret, 6px under the status bar where the capsule was. Its 16px text is
- * the smallest iOS focuses without zooming the page. */
-export function SearchField({ search, onCancel, onSubmit, inputRef }: SearchFieldProps) {
-  const ownRef = useRef<HTMLInputElement>(null)
-  const ref = inputRef ?? ownRef
+/** The search tab's root. */
+export function SearchTab({ search, playback, onOpenYou, inputRef, onOpenNode, onOpenPlaylist }: SearchTabProps) {
+  const open = (item: Item) => (item.kind === 'playlist' ? onOpenPlaylist(item.id) : onOpenNode(item.id))
   return (
-    <div className="absolute inset-x-[16px] top-[calc(env(safe-area-inset-top)+6px)] z-[25] flex items-center gap-[12px]">
-      <div
-        className="flex h-[48px] min-w-0 flex-1 items-center gap-[10px] rounded-[24px] border-[1.5px] border-[var(--color-accent)] bg-[var(--color-solid)] pr-[8px] pl-[16px]"
-        style={{ boxShadow: 'var(--shadow-sm)' }}
-      >
-        <Icon name="search" size={20} className="shrink-0 text-[var(--color-ink)]" />
-        <input
-          ref={ref}
-          autoFocus
-          type="text"
-          aria-label="Search artists, albums, people"
-          placeholder="Search artists, albums, people"
-          enterKeyHint="search"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          value={search.query}
-          onChange={(e) => search.setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              onSubmit()
-            } else if (e.key === 'Escape') {
-              e.preventDefault()
-              onCancel()
-            }
-          }}
-          className="h-full min-w-0 flex-1 bg-transparent text-[16px] leading-[20px] text-[var(--color-ink)] caret-[var(--color-accent)] outline-none placeholder:text-[var(--color-ink-3)]"
-        />
-        {search.query !== '' && (
-          // 32px, in a 44px target.
-          <button
-            type="button"
-            aria-label="Clear search"
-            onClick={() => {
-              search.setQuery('')
-              ref.current?.focus()
-            }}
-            className="relative grid size-[32px] shrink-0 place-items-center rounded-full bg-[var(--color-wash-2)] text-[var(--color-ink-2)] before:absolute before:-inset-[6px] before:content-['']"
-          >
-            <Icon name="cancel" size={14} />
-          </button>
-        )}
+    <>
+      <TabHeader title="Search" onOpenYou={onOpenYou} />
+      <div className="shrink-0 px-[16px] pt-[8px] pb-[4px]">
+        <SearchField search={search} inputRef={inputRef} onSubmit={() => search.top && open(search.top)} />
       </div>
-      <button type="button" onClick={onCancel} className="h-[44px] shrink-0 text-heading text-[var(--color-accent)]">
-        Cancel
-      </button>
-    </div>
+      <PageScroller>
+        <SearchResultsList search={search} playback={playback} onOpenNode={onOpenNode} onOpenPlaylist={onOpenPlaylist} />
+      </PageScroller>
+    </>
+  )
+}
+
+type SearchFieldProps = {
+  search: PhoneSearchState
+  /** Enter: open the top result. */
+  onSubmit: () => void
+  inputRef: RefObject<HTMLInputElement | null>
+}
+
+/* The phone's text field (TextField's lg well): 44px, sunk into the page,
+ * its text at 16px, the smallest iOS focuses without zooming the page. The
+ * well is the field's label, so a tap on its border lands in the field too.
+ * A clear button shows while there's something to clear. Escape clears it,
+ * then lets the field go. */
+export function SearchField({ search, onSubmit, inputRef }: SearchFieldProps) {
+  return (
+    <label className="focus-ring-well flex h-[44px] min-w-0 items-center gap-[6px] rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-sunken)] pr-[6px] pl-[12px] transition-[border-color] duration-[var(--motion-fast)]">
+      <input
+        ref={inputRef}
+        type="text"
+        aria-label="Search music and people"
+        placeholder="Music or people"
+        enterKeyHint="search"
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        value={search.query}
+        onChange={(e) => search.setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            onSubmit()
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            if (search.query !== '') search.setQuery('')
+            else e.currentTarget.blur()
+          }
+        }}
+        className="h-full min-w-0 flex-1 bg-transparent text-[16px] leading-[20px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-3)]"
+      />
+      {search.query !== '' && (
+        // 28px, in a 44px target.
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => {
+            search.setQuery('')
+            inputRef.current?.focus()
+          }}
+          className="touch-target grid size-[28px] shrink-0 place-items-center rounded-full bg-[var(--color-wash-2)] text-[var(--color-ink-2)]"
+        >
+          <Icon name="cancel" size={14} />
+        </button>
+      )}
+    </label>
   )
 }
 
@@ -104,12 +123,10 @@ type SearchResultsProps = {
   playback: Playback
   onOpenNode: (id: number) => void
   onOpenPlaylist: (id: number) => void
-  /** After a play from the results: back to the map, with the player. */
-  onPlayed: () => void
 }
 
-/* The results, in the sheet. */
-export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist, onPlayed }: SearchResultsProps) {
+/* The results, under the field. */
+export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist }: SearchResultsProps) {
   const graph = useGraph()
   const relations = useSearchRelations()
   const { query, results, top, groups } = search
@@ -186,10 +203,7 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
                 size={44}
                 label={`Play ${top.title}`}
                 disabled={playback.queueBusy}
-                onClick={() => {
-                  playItem(top, playback, graph, relations)
-                  onPlayed()
-                }}
+                onClick={() => playItem(top, playback, graph, relations)}
               />
             )}
           </div>
@@ -224,7 +238,7 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
 }
 
 /* The handoff's group labels: 12/500 ink-2, 16px above each group but the
- * first, which sits 4px under the handle's row. */
+ * first, which sits 4px under the field. */
 function GroupLabel({ children, first = false }: { children: ReactNode; first?: boolean }) {
   return <SectionLabel className={`px-[4px] ${first ? 'pt-[4px] pb-[6px]' : 'pt-[16px] pb-[4px]'}`}>{children}</SectionLabel>
 }

@@ -164,6 +164,7 @@ async function render(props: Partial<Parameters<typeof PhoneLibrary>[0]> = {}, d
             playback: playback as unknown as ReturnType<typeof usePlayback>,
             noLibrary: false,
             onShowMap,
+            onOpenYou: () => undefined,
             ...props,
           }),
         ),
@@ -175,8 +176,9 @@ async function render(props: Partial<Parameters<typeof PhoneLibrary>[0]> = {}, d
 }
 
 const sortLine = (container: HTMLElement) => container.querySelector('button[aria-label^="Sort:"]')?.textContent
+// Legato v4 (#643): the xl segmented control, in place of v2's chips.
 const chip = (container: HTMLElement, name: string) =>
-  [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Show"] button')].find((b) => b.textContent === name)!
+  [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Show"] [role="tab"]')].find((b) => b.textContent === name)!
 
 async function choose(container: HTMLElement, name: string) {
   await act(async () => chip(container, name).click())
@@ -184,9 +186,12 @@ async function choose(container: HTMLElement, name: string) {
 }
 
 describe('the phone library tab', () => {
-  it('opens on albums, newest first, as the frame does', async () => {
+  it('opens on albums, newest first, under its header, as the handoff draws it', async () => {
     const { container } = await render()
-    expect(chip(container, 'albums').getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('h1')?.textContent).toBe('Library')
+    expect(container.querySelector('button[aria-label="You"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Show"]')?.parentElement?.className).toContain('pt-[8px]')
+    expect(chip(container, 'albums').getAttribute('aria-selected')).toBe('true')
     expect(sortLine(container)).toBe('5 albums · recently added')
     const albums = requests.find((url) => url.pathname.endsWith('/library/albums'))!
     expect(albums.searchParams.get('sort')).toBe('dateAdded')
@@ -202,11 +207,11 @@ describe('the phone library tab', () => {
     expect(onOpenNode).toHaveBeenCalledWith(100)
   })
 
-  it('switches layout with the chips, each with its own count and order', async () => {
+  it('switches layout with the segmented control, each with its own count and order', async () => {
     const { container } = await render()
     await choose(container, 'artists')
-    expect(chip(container, 'artists').getAttribute('aria-pressed')).toBe('true')
-    expect(chip(container, 'albums').getAttribute('aria-pressed')).toBe('false')
+    expect(chip(container, 'artists').getAttribute('aria-selected')).toBe('true')
+    expect(chip(container, 'albums').getAttribute('aria-selected')).toBe('false')
     expect(sortLine(container)).toBe('1 artist · name A–Z')
     await choose(container, 'tracks')
     expect(sortLine(container)).toBe('1 track · title A–Z')

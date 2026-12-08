@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, type ReactNode } from 'react'
+import { act, createElement, useRef, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
@@ -125,25 +125,23 @@ function fakePlayback(): Playback {
 }
 
 type Handlers = {
-  onCancel?: () => void
   onSubmit?: (search: PhoneSearchState) => void
   onOpenNode?: (id: number) => void
   onOpenPlaylist?: (id: number) => void
-  onPlayed?: () => void
 }
 
 function Search({ query, playback, handlers = {} }: { query?: string; playback: Playback; handlers?: Handlers }) {
   const search = usePhoneSearch(true)
+  const inputRef = useRef<HTMLInputElement>(null)
   if (query != null && search.query === '' && query !== '') search.setQuery(query)
   return (
     <>
-      <SearchField search={search} onCancel={handlers.onCancel ?? (() => undefined)} onSubmit={() => handlers.onSubmit?.(search)} />
+      <SearchField search={search} inputRef={inputRef} onSubmit={() => handlers.onSubmit?.(search)} />
       <SearchResultsList
         search={search}
         playback={playback}
         onOpenNode={handlers.onOpenNode ?? (() => undefined)}
         onOpenPlaylist={handlers.onOpenPlaylist ?? (() => undefined)}
-        onPlayed={handlers.onPlayed ?? (() => undefined)}
       />
     </>
   )
@@ -171,25 +169,28 @@ function press(container: HTMLElement, key: string) {
 }
 
 describe('the phone search field', () => {
-  it('takes the focus as it opens, with a 16px field iOS needs no zoom for', () => {
+  // Legato v4 (#643): the tab's 44px field, its text 16px. The shell
+  // focuses it in the tap that selects the tab (PhoneShell.spec).
+  it('is a 44px field across the width, with the 16px text iOS needs no zoom for', () => {
     const container = render(<Search playback={fakePlayback()} />)
-    expect(document.activeElement).toBe(input(container))
     expect(input(container).className).toContain('text-[16px]')
+    expect(input(container).parentElement!.className).toContain('h-[44px]')
+    expect(input(container).getAttribute('placeholder')).toBe('Music or people')
   })
 
-  it('opens the top result on Enter, and cancels on Escape or Cancel', async () => {
+  it('opens the top result on Enter; Escape clears the query, then lets the field go', async () => {
     const submitted: (string | undefined)[] = []
-    const onCancel = vi.fn()
-    const container = render(
-      <Search playback={fakePlayback()} handlers={{ onCancel, onSubmit: (search) => submitted.push(search.top?.title) }} />,
-    )
+    const container = render(<Search playback={fakePlayback()} handlers={{ onSubmit: (search) => submitted.push(search.top?.title) }} />)
+    act(() => input(container).focus())
     type(container, 'dyl')
     await answered()
     press(container, 'Enter')
     expect(submitted).toEqual(['Dylan Moss'])
     press(container, 'Escape')
-    act(() => button(container, 'Cancel').click())
-    expect(onCancel).toHaveBeenCalledTimes(2)
+    expect(input(container).value).toBe('')
+    expect(document.activeElement).toBe(input(container))
+    press(container, 'Escape')
+    expect(document.activeElement).not.toBe(input(container))
   })
 
   it('clears the query from its clear button, shown only with something to clear', () => {
@@ -198,6 +199,7 @@ describe('the phone search field', () => {
     type(container, 'dyl')
     act(() => button(container, 'Clear search').click())
     expect(input(container).value).toBe('')
+    expect(button(container, 'Clear search')).toBeUndefined()
     expect(document.activeElement).toBe(input(container))
   })
 })
@@ -245,13 +247,12 @@ describe('the phone search results', () => {
   it('opens a node or a playlist, and plays the top result', async () => {
     const opened: number[] = []
     const playlists: number[] = []
-    const onPlayed = vi.fn()
     const playback = fakePlayback()
     const container = render(
       <Search
         query="dyl"
         playback={playback}
-        handlers={{ onOpenNode: (id) => opened.push(id), onOpenPlaylist: (id) => playlists.push(id), onPlayed }}
+        handlers={{ onOpenNode: (id) => opened.push(id), onOpenPlaylist: (id) => playlists.push(id) }}
       />,
     )
     await answered()
@@ -268,7 +269,6 @@ describe('the phone search results', () => {
       0,
       { kind: 'artist', nodeId: 1, name: 'Dylan Moss' },
     )
-    expect(onPlayed).toHaveBeenCalled()
   })
 
   it('offers no play for a producer at the top', async () => {

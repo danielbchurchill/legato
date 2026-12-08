@@ -14,6 +14,7 @@ import { ToastProvider } from '../ui/Toast'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 import { SettingsPage } from './SettingsPage'
+import { topPhoneEntry } from './navigation'
 
 const roots: Root[] = []
 const requests: { method: string; path: string }[] = []
@@ -133,7 +134,7 @@ describe('Settings on the phone', () => {
     expect(health.textContent).toContain('2 issues')
     expect(health.querySelector('.bg-\\[var\\(--color-bad\\)\\]')).not.toBeNull()
     act(() => health.click())
-    expect((history.state as { legatoPhonePages: string[] }).legatoPhonePages).toEqual(['health'])
+    expect(topPhoneEntry()).toEqual({ kind: 'page', page: 'health' })
   })
 
   it('picks the stream quality from a native select, stored on this device', async () => {
@@ -279,7 +280,7 @@ describe('Settings on the phone', () => {
     act(() => account.click())
     // On top of whatever an earlier test pushed: nothing here mounts the
     // shell that would read the history afresh.
-    expect((history.state as { legatoPhonePages: string[] }).legatoPhonePages.at(-1)).toBe('account')
+    expect(topPhoneEntry()).toEqual({ kind: 'page', page: 'account' })
   })
 
   it("leaves out what a phone can't use and what has nothing behind it", async () => {

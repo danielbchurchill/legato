@@ -1,37 +1,61 @@
 import { useSyncExternalStore } from 'react'
 import type { WorklistKind } from '../shell/panels'
 
-/* Where the phone is (#389): the pushed pages, full-screen over the map,
- * such as Settings and Library health, each with the platform's own back,
- * and Now playing, with its collapse chevron for one; the overlays the
- * sheet shows in place of its tabs, search, node detail and the map
- * options; and a view open in its collections tab (below).
+/* Where the phone is (#389, Legato v4 "The phone layout", #643): which of the
+ * four tabs is showing, and each tab's own stack of pushed pages. A page is
+ * a node's details, a playlist, You, Settings and its children, up next or
+ * Now playing; the map options are an entry too, the map tab's sheet.
  *
- * All three live in the browser's history, so Android's back gesture, the
- * browser's back button and the app's own back all go back the same way:
- * opening a page or an overlay adds a history entry carrying where the phone
- * now is, and going back to an entry restores what it carries. Forward
- * works the same way, and a reload keeps what was showing, so the history
- * and what's on screen never disagree. The URL never changes; the entries
- * only carry state. */
+ * It lives in the browser's history, so Android's back gesture, iOS's edge
+ * swipe, the browser's back button and a page's own back all go back the
+ * same way: pushing a page adds a history entry carrying where the phone now
+ * is, and going back to an entry restores what it carries. A reload keeps
+ * what was showing. The URL never changes; the entries only carry state.
+ *
+ * Only the tab showing has entries above its root. Switching tabs makes no
+ * entry of its own: it goes back to the root entry and pushes the new tab's
+ * stack in its place (selectPhoneTab), so back walks the pages of the tab
+ * showing and never closes something on a tab out of sight. At a tab's root,
+ * back does what it does at any web app's root, and leaves. The other tabs'
+ * stacks are kept here, and written into every entry so a reload finds them. */
+
+export type PhoneTab = 'map' | 'library' | 'search' | 'collections'
+
+export const PHONE_TABS: readonly PhoneTab[] = ['map', 'library', 'search', 'collections']
+
+/** Each tab's name where a page says what's under it: "Back to Library". */
+export const PHONE_TAB_TITLE: Record<PhoneTab, string> = { map: 'Map', library: 'Library', search: 'Search', collections: 'Collections' }
 
 /* Library health's lists each push as a page of their own. Account pushes
- * from the row at the top of Settings (#470), Insights from its row beside
- * Library health (#468), and the trash from its row under library (#593). */
-export type PhonePage = 'settings' | 'account' | 'health' | 'insights' | 'trash' | `worklist:${WorklistKind}` | 'now-playing'
+ * from You and from the row at the top of Settings (#470), Insights from
+ * Settings (#468), the trash from its row under library (#593). Up next is
+ * the playing track's queue, until the playing track's page holds it. */
+export type PhonePage =
+  'you' | 'settings' | 'account' | 'health' | 'insights' | 'trash' | `worklist:${WorklistKind}` | 'up-next' | 'now-playing'
 
-/** What the sheet shows over its tabs: search, a node's detail, or the
- * map options (#467). */
-export type SheetOverlay = { kind: 'search' } | { kind: 'node'; id: number } | { kind: 'map-options' }
+/** One entry on a tab's stack. */
+export type PhoneEntry =
+  | { kind: 'page'; page: PhonePage }
+  | { kind: 'node'; id: number }
+  | { kind: 'favourites' }
+  | { kind: 'playlist'; playlistId: number }
+  | { kind: 'import' }
+  | { kind: 'map-options' }
+
+export type PhoneStacks = Readonly<Record<PhoneTab, readonly PhoneEntry[]>>
+
+export type PhonePlace = { tab: PhoneTab; stacks: PhoneStacks }
 
 const WORKLISTS: readonly WorklistKind[] = ['duplicates', 'missing', 'enrichment', 'tag-writes', 'gaps', 'artist-lines']
 const PAGES: readonly PhonePage[] = [
+  'you',
   'settings',
   'account',
   'health',
   'insights',
   'trash',
   ...WORKLISTS.map((list) => `worklist:${list}` as const),
+  'up-next',
   'now-playing',
 ]
 
@@ -40,72 +64,71 @@ export function worklistOf(page: PhonePage): WorklistKind | null {
   return WORKLISTS.find((list) => page === `worklist:${list}`) ?? null
 }
 
-/* Where each sits in history.state, beside anything else's state. */
-const PAGES_KEY = 'legatoPhonePages'
-const OVERLAYS_KEY = 'legatoSheetOverlays'
-
-type Place = { pages: readonly PhonePage[]; overlays: readonly SheetOverlay[] }
-
-const NOWHERE: Place = { pages: [], overlays: [] }
-
-function entry(state: unknown, key: string): unknown[] {
-  const value = state != null && typeof state === 'object' ? (state as Record<string, unknown>)[key] : null
-  return Array.isArray(value) ? value : []
-}
-
-function isOverlay(value: unknown): value is SheetOverlay {
-  if (value == null || typeof value !== 'object') return false
-  const overlay = value as Record<string, unknown>
-  return overlay.kind === 'search' || overlay.kind === 'map-options' || (overlay.kind === 'node' && typeof overlay.id === 'number')
-}
-
-/** Whether two overlays show the same thing. */
-export function sameOverlay(a: SheetOverlay | undefined, b: SheetOverlay): boolean {
+/** Whether two entries show the same thing. */
+export function sameEntry(a: PhoneEntry | undefined, b: PhoneEntry): boolean {
   if (a == null || a.kind !== b.kind) return false
-  return a.kind !== 'node' || (b.kind === 'node' && a.id === b.id)
+  switch (a.kind) {
+    case 'page':
+      return a.page === (b as typeof a).page
+    case 'node':
+      return a.id === (b as typeof a).id
+    case 'playlist':
+      return a.playlistId === (b as typeof a).playlistId
+    default:
+      return true
+  }
 }
 
-/* A view opened inside the sheet, which back leaves the way it pops a page:
- * Favourites, a playlist or the import form, opened from the collections tab
- * (#389, step 3). It rides in the same history entries as the pages, under
- * its own key, so a page pushed over a view comes back to it. There's one
- * at most: opening another replaces it, so back always lands on the tab
- * itself. */
+const EMPTY: PhoneStacks = { map: [], library: [], search: [], collections: [] }
+const START: PhonePlace = { tab: 'map', stacks: EMPTY }
 
-export type SheetView = { kind: 'favourites' } | { kind: 'playlist'; playlistId: number } | { kind: 'import' }
+/* Where it sits in history.state, beside anything else's state. */
+const KEY = 'legatoPhone'
 
-const VIEW_KEY = 'legatoSheetView'
+function isEntry(value: unknown): value is PhoneEntry {
+  if (value == null || typeof value !== 'object') return false
+  const entry = value as Record<string, unknown>
+  switch (entry.kind) {
+    case 'page':
+      return PAGES.includes(entry.page as PhonePage)
+    case 'node':
+      return typeof entry.id === 'number'
+    case 'playlist':
+      return typeof entry.playlistId === 'number'
+    case 'favourites':
+    case 'import':
+    case 'map-options':
+      return true
+    default:
+      return false
+  }
+}
 
-function viewIn(state: unknown): SheetView | null {
-  const value = state != null && typeof state === 'object' ? (state as Record<string, unknown>)[VIEW_KEY] : null
+/** What an entry's state carries; null when it carries nothing of the
+ * phone's. Anything it doesn't know is dropped. */
+function placeIn(state: unknown): PhonePlace | null {
+  const value = state != null && typeof state === 'object' ? (state as Record<string, unknown>)[KEY] : null
   if (value == null || typeof value !== 'object') return null
-  const candidate = value as { kind?: unknown; playlistId?: unknown }
-  if (candidate.kind === 'favourites' || candidate.kind === 'import') return { kind: candidate.kind }
-  if (candidate.kind === 'playlist' && typeof candidate.playlistId === 'number') {
-    return { kind: 'playlist', playlistId: candidate.playlistId }
+  const { tab, stacks } = value as { tab?: unknown; stacks?: unknown }
+  if (!PHONE_TABS.includes(tab as PhoneTab)) return null
+  const read = (t: PhoneTab) => {
+    const list = stacks != null && typeof stacks === 'object' ? (stacks as Record<string, unknown>)[t] : null
+    return Array.isArray(list) ? list.filter(isEntry) : []
   }
-  return null
-}
-
-function placeIn(state: unknown): Place {
   return {
-    pages: entry(state, PAGES_KEY).filter((page): page is PhonePage => PAGES.includes(page as PhonePage)),
-    overlays: entry(state, OVERLAYS_KEY).filter(isOverlay),
+    tab: tab as PhoneTab,
+    stacks: { map: read('map'), library: read('library'), search: read('search'), collections: read('collections') },
   }
 }
 
-let place: Place = typeof history === 'undefined' ? NOWHERE : placeIn(history.state)
-let view: SheetView | null = typeof history === 'undefined' ? null : viewIn(history.state)
+let place: PhonePlace = (typeof history === 'undefined' ? null : placeIn(history.state)) ?? START
+/* A tab switch is on its way back to the root entry (selectPhoneTab). */
+let rewinding = false
 const listeners = new Set<() => void>()
 
-function setPlace(next: Place) {
+function setPlace(next: PhonePlace) {
   place = next
   for (const listener of listeners) listener()
-}
-
-function onPopState(event: PopStateEvent) {
-  view = viewIn(event.state)
-  setPlace(placeIn(event.state))
 }
 
 /* The away-from-home notice (#412) is a history entry of its own, so
@@ -145,89 +168,132 @@ export function forgetNoticeEntry() {
   if (onNoticeEntry()) history.replaceState(currentState(), '')
 }
 
-/* Goes somewhere new: a new history entry, or this one rewritten. */
-function go(next: Place, replace = false) {
-  const state: unknown = currentState()
-  const merged = { ...(state != null && typeof state === 'object' ? state : {}), [PAGES_KEY]: next.pages, [OVERLAYS_KEY]: next.overlays }
-  if (replace) history.replaceState(merged, '')
-  else history.pushState(merged, '')
-  setPlace(next)
+function write(next: PhonePlace, replace: boolean) {
+  const state = { ...currentState(), [KEY]: next }
+  if (replace) history.replaceState(state, '')
+  else history.pushState(state, '')
 }
 
-/** Opens a page over whatever is showing. The page already on top isn't
- * pushed again, so a double tap doesn't need two backs. */
+/* The history the tab showing needs: its root entry, rewritten, and one
+ * entry per page on its stack, each carrying the stack up to it. */
+function rebuild() {
+  const { tab, stacks } = place
+  const stack = stacks[tab]
+  for (let i = 0; i <= stack.length; i++) write({ tab, stacks: { ...stacks, [tab]: stack.slice(0, i) } }, i === 0)
+}
+
+function onPopState(event: PopStateEvent) {
+  if (rewinding) {
+    rewinding = false
+    rebuild()
+    return
+  }
+  const entry = placeIn(event.state)
+  // An entry with nothing of the phone's is the tab's root. Other tabs keep
+  // what's in memory: an entry's copy of them can be older.
+  const tab = entry?.tab ?? place.tab
+  setPlace({ tab, stacks: { ...place.stacks, [tab]: entry?.stacks[tab] ?? [] } })
+}
+
+/* Goes somewhere new on the tab showing: a new history entry, or this one
+ * rewritten. While a tab switch is under way the history waits for it, and
+ * gets written whole once it lands. */
+function go(stack: readonly PhoneEntry[], replace = false) {
+  const next = { ...place, stacks: { ...place.stacks, [place.tab]: stack } }
+  setPlace(next)
+  if (!rewinding) write(next, replace)
+}
+
+function stackNow(): readonly PhoneEntry[] {
+  return place.stacks[place.tab]
+}
+
+/** Opens an entry over whatever the tab shows. The one already on top
+ * isn't pushed again, so a double tap doesn't need two backs. */
+export function pushPhoneEntry(entry: PhoneEntry) {
+  const stack = stackNow()
+  if (sameEntry(stack[stack.length - 1], entry)) return
+  go([...stack, entry])
+}
+
+/** Shows an entry in place of the one on top, so back skips it. With
+ * nothing pushed, it pushes. */
+export function replacePhoneEntry(entry: PhoneEntry) {
+  const stack = stackNow()
+  if (stack.length === 0) return pushPhoneEntry(entry)
+  if (sameEntry(stack[stack.length - 1], entry)) return
+  go([...stack.slice(0, -1), entry], true)
+}
+
+/** Opens a page over whatever the tab shows. */
 export function pushPhonePage(page: PhonePage) {
-  if (place.pages[place.pages.length - 1] === page) return
-  go({ ...place, pages: [...place.pages, page] })
+  pushPhoneEntry({ kind: 'page', page })
 }
 
 /** Closes the top page, as the system's back would. Nothing to close does
  * nothing, rather than leaving the app. */
 export function popPhonePage() {
-  if (place.pages.length === 0) return
+  if (stackNow().length === 0 || rewinding) return
   history.back()
 }
 
 /** Closes the top page, then runs `then` once the history is back where it
  * was. Something that goes somewhere new as a page closes, such as Now
- * playing's go to album opening the album's detail, has to wait: a back is
+ * playing's go to album opening the album's details, has to wait: a back is
  * answered later, so an entry pushed straight away would be the one it
  * leaves. With no page open, `then` runs now. */
 export function popPhonePageThen(then: () => void) {
-  if (place.pages.length === 0) return then()
+  if (stackNow().length === 0 || rewinding) return then()
   // After onPopState, which subscribe added first, so `place` is current.
   window.addEventListener('popstate', () => then(), { once: true })
   history.back()
 }
 
-/** Closes every page, back to the map, as that many backs would: something
- * opened on the map from a page shows the map. */
+/** Closes every page on the tab, back to its root, as that many backs
+ * would. */
 export function closePhonePages() {
-  if (place.pages.length === 0) return
-  history.go(-place.pages.length)
+  const depth = stackNow().length
+  if (depth === 0 || rewinding) return
+  history.go(-depth)
 }
 
-/** Closes every page, then runs `then` once the history is back where it
- * was, as popPhonePageThen does for one: a node opened from Insights (#468)
- * opens its detail over the map, which has to wait for the backs. */
-export function closePhonePagesThen(then: () => void) {
-  if (place.pages.length === 0) return then()
-  window.addEventListener('popstate', () => then(), { once: true })
-  history.go(-place.pages.length)
-}
-
-/** Shows an overlay in the sheet, over whatever it shows now; back returns
- * there. The overlay already showing isn't pushed again. */
-export function pushSheetOverlay(overlay: SheetOverlay) {
-  if (sameOverlay(place.overlays[place.overlays.length - 1], overlay)) return
-  go({ ...place, overlays: [...place.overlays, overlay] })
-}
-
-/** Shows an overlay in place of the one showing, so back skips it. */
-export function replaceSheetOverlay(overlay: SheetOverlay) {
-  if (place.overlays.length === 0) return pushSheetOverlay(overlay)
-  if (sameOverlay(place.overlays[place.overlays.length - 1], overlay)) return
-  go({ ...place, overlays: [...place.overlays.slice(0, -1), overlay] }, true)
-}
-
-/** Goes back one overlay, as the system's back would. Nothing to close does
- * nothing, rather than leaving the app. */
-export function popSheetOverlay() {
-  if (place.overlays.length === 0) return
-  history.back()
+/** Shows a tab, with its stack as it was left. With `clear`, its stack is
+ * closed on the way, so the tab's root shows: "Show on the map" shows the
+ * map. The history above the root entry becomes the new tab's (above). */
+export function selectPhoneTab(tab: PhoneTab, { clear = false }: { clear?: boolean } = {}) {
+  if (tab === place.tab && (!clear || stackNow().length === 0)) return
+  const depth = stackNow().length
+  setPlace({ tab, stacks: clear ? { ...place.stacks, [tab]: [] } : place.stacks })
+  // A rewind under way writes the history for wherever the phone is once
+  // it lands.
+  if (rewinding) return
+  if (depth === 0) return rebuild()
+  rewinding = true
+  history.go(-depth)
 }
 
 /** Where the phone is now, read outside React. */
-export function currentSheetOverlays(): readonly SheetOverlay[] {
-  return place.overlays
+export function currentPhonePlace(): PhonePlace {
+  return place
+}
+
+/** The entry on top of the tab showing, if any. */
+export function topPhoneEntry(at: PhonePlace = place): PhoneEntry | null {
+  const stack = at.stacks[at.tab]
+  return stack[stack.length - 1] ?? null
 }
 
 function subscribe(listener: () => void): () => void {
   if (listeners.size === 0) {
     window.addEventListener('popstate', onPopState)
-    // Nothing listened while no phone shell was mounted.
-    place = placeIn(history.state)
-    view = viewIn(history.state)
+    // Nothing listened while no phone shell was mounted: the history may
+    // have moved. An entry that carries nothing of the phone's is a first
+    // visit, the map with nothing pushed, and is marked so, so a back to it
+    // later finds the tab.
+    rewinding = false
+    const found = placeIn(history.state)
+    place = found ?? START
+    if (!found) write(place, true)
   }
   listeners.add(listener)
   return () => {
@@ -236,43 +302,7 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-/** The pushed pages, bottom first. Empty is the map. */
-export function usePhonePages(): readonly PhonePage[] {
-  return useSyncExternalStore(subscribe, () => place.pages)
-}
-
-/** The sheet's overlays, bottom first. Empty is the sheet's own tabs. */
-export function useSheetOverlays(): readonly SheetOverlay[] {
-  return useSyncExternalStore(subscribe, () => place.overlays)
-}
-
-/** Opens a view in the sheet, in place of any already open. */
-export function openSheetView(next: SheetView) {
-  const state: unknown = currentState()
-  const entry = { ...(state != null && typeof state === 'object' ? state : {}), [VIEW_KEY]: next }
-  if (view == null) history.pushState(entry, '')
-  else history.replaceState(entry, '')
-  view = next
-  for (const listener of listeners) listener()
-}
-
-/** Leaves the open view, as the system's back would. */
-export function closeSheetView() {
-  if (view == null) return
-  history.back()
-}
-
-/** Leaves the sheet's overlays for a view, in one step: the history entry
- * showing them shows the view instead, so back from the view goes where
- * back from the top overlay would have. A playlist opened from search. */
-export function replaceOverlaysWithView(next: SheetView) {
-  const state: unknown = currentState()
-  history.replaceState({ ...(state != null && typeof state === 'object' ? state : {}), [OVERLAYS_KEY]: [], [VIEW_KEY]: next }, '')
-  view = next
-  setPlace({ ...place, overlays: [] })
-}
-
-/** The view open in the sheet, if any. */
-export function useSheetView(): SheetView | null {
-  return useSyncExternalStore(subscribe, () => view)
+/** The tab showing and every tab's stack, bottom first. */
+export function usePhonePlace(): PhonePlace {
+  return useSyncExternalStore(subscribe, () => place)
 }
