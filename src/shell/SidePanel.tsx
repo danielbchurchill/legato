@@ -1,31 +1,55 @@
 import type { ReactNode } from 'react'
 import { Icon } from '../ui/Icon'
 import { ScrollArea } from '../ui/ScrollArea'
+import { useShellLayout, type PanelSide } from './layout'
+import { PanelGrip } from './PanelGrip'
+import { usePanelGrip } from './panelWidths'
 import { Surface } from './Surface'
 
 /* The two side panels' frames. Content is the caller's; these own position,
- * material and scrolling.
+ * material, scrolling and the grip that resizes them.
  *
- * Left: 320px, beside the rail, full height. Right: 360px against the right
- * edge, full height too: the player centres on the free space between them
- * and is never wider than it, so it never reaches under the right panel, and
- * the panel doesn't jump when playback starts or stops (#288). The exception
- * is a browser window with no room for the transport between them, where the
+ * Left: beside the rail, full height. Right: against the right edge, full
+ * height too: the player centres on the free space between them and is
+ * never wider than it, so it never reaches under the right panel, and the
+ * panel doesn't jump when playback starts or stops (#288). The exception is
+ * a browser window with no room for the transport between them, where the
  * player floats over both panels' inner edges (#293). Both are glass at
  * --radius-panel with their content in an overlay-scrollbar ScrollArea, x
- * pinned closed (#86). */
+ * pinned closed (#86).
+ *
+ * Each draws at the width the shell layout gives it (v4, #634): 320 and
+ * 360 until someone drags its inner edge, and the width they dragged to
+ * after that, held narrower in a window without room for it. The grip
+ * comes after the panel, so it sits over the panel's edge but under what
+ * the page draws later, as the player in a window too narrow for it. */
+
+const GRIP_LABEL: Record<PanelSide, string> = {
+  left: 'Resize the left panel',
+  right: 'Resize the details panel',
+}
+
+function Grip({ side }: { side: PanelSide }) {
+  const grip = usePanelGrip(side, useShellLayout())
+  return <PanelGrip side={side} label={GRIP_LABEL[side]} {...grip} />
+}
 
 export function LeftPanel({ children, label }: { children: ReactNode; label: string }) {
+  const layout = useShellLayout()
   return (
-    <Surface
-      role="complementary"
-      aria-label={label}
-      className="absolute top-[var(--inset)] bottom-[var(--inset)] left-[calc(var(--inset)+var(--rail-width)+8px)] z-20 flex w-[var(--left-panel-width)] flex-col overflow-hidden rounded-[var(--radius-panel)]"
-    >
-      <ScrollArea className="flex-1" contentClassName="px-[20px] pt-[14px] pb-[20px]">
-        {children}
-      </ScrollArea>
-    </Surface>
+    <>
+      <Surface
+        role="complementary"
+        aria-label={label}
+        className="absolute top-[var(--inset)] bottom-[var(--inset)] left-[calc(var(--inset)+var(--rail-width)+8px)] z-20 flex flex-col overflow-hidden rounded-[var(--radius-panel)]"
+        style={{ width: layout.leftPanelWidth }}
+      >
+        <ScrollArea className="flex-1" contentClassName="px-[20px] pt-[14px] pb-[20px]">
+          {children}
+        </ScrollArea>
+      </Surface>
+      <Grip side="left" />
+    </>
   )
 }
 
@@ -34,19 +58,23 @@ export function LeftPanel({ children, label }: { children: ReactNode; label: str
  * (#445), under a header that stays put. It's the same scroller either way,
  * so switching it doesn't remount the content. */
 export function RightPanel({ children, label, wash, fill }: { children: ReactNode; label: string; wash?: string; fill?: boolean }) {
+  const layout = useShellLayout()
   return (
-    <Surface
-      role="complementary"
-      aria-label={label}
-      className="absolute top-[var(--inset)] right-[var(--inset)] bottom-[var(--inset)] z-20 flex w-[var(--right-panel-width)] flex-col overflow-hidden rounded-[var(--radius-panel)]"
-      // The wash sits under the glass's own surface colour, so the panel keeps
-      // its material and the cover colour reads as light falling through it.
-      style={wash ? { background: `${wash}, var(--color-surface)` } : undefined}
-    >
-      <ScrollArea className="flex-1" contentClassName={fill ? 'flex h-full flex-col p-[12px]' : 'p-[12px]'}>
-        {children}
-      </ScrollArea>
-    </Surface>
+    <>
+      <Surface
+        role="complementary"
+        aria-label={label}
+        className="absolute top-[var(--inset)] right-[var(--inset)] bottom-[var(--inset)] z-20 flex flex-col overflow-hidden rounded-[var(--radius-panel)]"
+        // The wash sits under the glass's own surface colour, so the panel keeps
+        // its material and the cover colour reads as light falling through it.
+        style={{ width: layout.rightPanelWidth, ...(wash ? { background: `${wash}, var(--color-surface)` } : {}) }}
+      >
+        <ScrollArea className="flex-1" contentClassName={fill ? 'flex h-full flex-col p-[12px]' : 'p-[12px]'}>
+          {children}
+        </ScrollArea>
+      </Surface>
+      <Grip side="right" />
+    </>
   )
 }
 

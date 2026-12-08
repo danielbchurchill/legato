@@ -20,6 +20,7 @@ import { Capsule, type ViewMode } from './shell/Capsule'
 import { IdlePlayer, Player } from './shell/Player'
 import { LeftPanel, RightPanel } from './shell/SidePanel'
 import { ShellLayoutContext, computeShellLayout, useWindowSize } from './shell/layout'
+import { usePanelWidths } from './shell/panelWidths'
 import { railOwner, type DetailsTab, type LeftView, type NowPlayingTab, type RailItem, type RightView } from './shell/panels'
 import { MapOptions } from './panels/MapOptions'
 import { isSharedMapSetting, mapSwitchOn } from './panels/mapOptionSettings'
@@ -265,13 +266,16 @@ function Workspace({
   // #389: at phone width the same workspace draws the phone layout instead.
   const phone = usePhoneLayout()
   const playerVisible = playback.currentTitle != null
+  // #634: the widths the side panels were dragged to, on this device.
+  const panelWidths = usePanelWidths()
   const layout = useMemo(
     () =>
       computeShellLayout(windowSize.width, windowSize.height, {
         leftOpen: leftView != null,
         rightOpen: rightView != null,
+        panelWidths,
       }),
-    [windowSize.width, windowSize.height, leftView, rightView],
+    [windowSize.width, windowSize.height, leftView, rightView, panelWidths],
   )
 
   // #46 "rebuild map": the server reseeds every node; a full Canvas remount
