@@ -10,8 +10,12 @@ import type { HistorySession, TopTrack } from './historyData'
 
 type Playback = ReturnType<typeof usePlayback>
 
-// Tuesday 8 December 2026, 9:30 pm, in the device's own zone.
+// Tuesday 8 December 2026, 9:30 pm, in the device's own zone. The panel
+// writes its times in US English unless a case names another locale, so the
+// spec reads the same on every machine whatever its LANG. ICU puts a narrow
+// no-break space (U+202F) between a time and its day period.
 const NOW = new Date(2026, 11, 8, 21, 30)
+const NNBSP = '\u202f'
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).toISOString()
 
 function play(id: number, recordingNodeId: number, title: string, startedAt: string, playCount = 1) {
@@ -113,14 +117,14 @@ const settle = () =>
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 
-async function render(playback = fakePlayback()) {
+async function render(playback = fakePlayback(), locale = 'en-US') {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
   roots.push(root)
   const onOpenNode = vi.fn()
   const onClose = vi.fn()
-  act(() => root.render(createElement(HistoryPanel, { playback, onOpenNode, onClose })))
+  act(() => root.render(createElement(HistoryPanel, { playback, onOpenNode, onClose, locale })))
   await settle()
   await settle()
   return { container, playback, onOpenNode, onClose }
@@ -135,7 +139,7 @@ describe('History', () => {
     const { container } = await render()
     const card = container.querySelector('h3')!
     expect(card.textContent).toBe('Tonight')
-    expect(container.textContent).toMatch(/3 tracks · 14:00 · since (8:58\s?pm|20:58)/)
+    expect(container.textContent).toContain(`3 tracks · 14:00 · since 8:58${NNBSP}pm`)
     const titles = [...container.querySelectorAll('li')].map((li) => li.querySelector('button[title]')?.textContent)
     expect(titles).toEqual(['Idiot Wind', 'Like a Rolling Stone', 'Tombstone Blues', 'Wildflowers', 'No Children'])
     // An older session is a lowercase label with its summary.
@@ -143,7 +147,13 @@ describe('History', () => {
     expect(older.querySelector('h3')!.textContent).toBe('yesterday evening')
     expect(older.textContent).toContain('2 tracks · 8:00')
     // Each row's time and its play count.
-    expect(container.querySelector('li')!.textContent!.trim()).toMatch(/^(9|21):08.*Idiot Wind.*12$/)
+    expect(container.querySelector('li')!.textContent!.trim()).toBe('9:08Idiot WindBob Dylan12')
+  })
+
+  it('writes its times in the locale it is given: a 24-hour clock in British English', async () => {
+    const { container } = await render(fakePlayback(), 'en-GB')
+    expect(container.textContent).toContain('3 tracks · 14:00 · since 20:58')
+    expect(container.querySelector('li')!.textContent!.trim()).toBe('21:08Idiot WindBob Dylan12')
   })
 
   it('names the session by when it was, so this afternoon is not tonight', async () => {

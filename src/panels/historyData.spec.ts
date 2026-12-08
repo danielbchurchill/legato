@@ -11,7 +11,11 @@ import {
   type HistorySession,
 } from './historyData'
 
-// Times in the device's own zone, as the names are.
+// Times in the device's own zone, as the names are. Anything written in a
+// locale names one, so it reads the same on every machine whatever its LANG:
+// en-US for a 12-hour clock, en-GB for a 24-hour one. ICU puts a narrow
+// no-break space (U+202F) between a time and its day period.
+const NNBSP = '\u202f'
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute)
 const iso = (day: number, hour: number, minute = 0) => at(day, hour, minute).toISOString()
 
@@ -52,13 +56,15 @@ describe("a session's name, by when it started", () => {
     expect(sessionName(iso(9, 5), at(9, 10))).toBe('This morning')
   })
 
-  it('yesterday by its part of the day, then the date', () => {
+  it('yesterday by its part of the day, then the date, in the locale given', () => {
     expect(sessionName(iso(7, 19), evening)).toBe('Yesterday evening')
     expect(sessionName(iso(7, 10), evening)).toBe('Yesterday morning')
     expect(sessionName(iso(7, 14), evening)).toBe('Yesterday afternoon')
-    expect(sessionName(iso(2, 19), evening)).toMatch(/Wednesday/)
-    expect(sessionName(iso(2, 19), evening)).toMatch(/2/)
-    expect(sessionName(new Date(2025, 5, 1, 12).toISOString(), evening)).toMatch(/2025/)
+    expect(sessionName(iso(2, 19), evening, 'en-US')).toBe('Wednesday, Dec 2')
+    expect(sessionName(iso(2, 19), evening, 'en-GB')).toBe('Wednesday 2 Dec')
+    // Another year's date says its year.
+    expect(sessionName(new Date(2025, 5, 1, 12).toISOString(), evening, 'en-US')).toBe('Sunday, Jun 1, 2025')
+    expect(sessionName(new Date(2025, 5, 1, 12).toISOString(), evening, 'en-GB')).toBe('Sunday, 1 Jun 2025')
   })
 
   it('lowercase as a label, keeping a date as it is', () => {
@@ -68,19 +74,29 @@ describe("a session's name, by when it started", () => {
   })
 })
 
-describe('times', () => {
-  it("a row's time leaves out the day period; a summary's keeps it, lowercase", () => {
-    expect(formatPlayTime(iso(8, 21, 42))).toMatch(/^(9|21):42$/)
-    expect(formatPlayClock(iso(8, 20, 58))).toMatch(/^(8:58\s?pm|20:58)$/)
-    expect(formatPlayTime('not a time')).toBe('')
+describe('times, in the locale given', () => {
+  it("a row's time leaves out the day period", () => {
+    expect(formatPlayTime(iso(8, 21, 42), 'en-US')).toBe('9:42')
+    expect(formatPlayTime(iso(8, 21, 42), 'en-GB')).toBe('21:42')
+    expect(formatPlayTime('not a time', 'en-US')).toBe('')
+  })
+
+  it("a summary's keeps it, lowercased, in the locale's own form", () => {
+    expect(formatPlayClock(iso(8, 20, 58), 'en-US')).toBe(`8:58${NNBSP}pm`)
+    expect(formatPlayClock(iso(8, 20, 58), 'en-GB')).toBe('20:58')
+    // Canadian English writes the period with dots, already lowercase, and
+    // keeps them.
+    expect(formatPlayClock(iso(8, 20, 58), 'en-CA')).toBe(`8:58${NNBSP}p.m.`)
+    expect(formatPlayClock('not a time', 'en-US')).toBe('')
   })
 
   it('"10 tracks · 44:18 · since 8:58 pm" while it can still grow, "from" after', () => {
     const plays = Array.from({ length: 10 }, (_, i): [number, string] => [i + 1, `Track ${i + 1}`])
     const tonight = session(iso(8, 20, 58), plays, iso(8, 21, 46), 44 * 60_000 + 18_000)
     expect(sessionSummary(tonight)).toBe('10 tracks · 44:18')
-    expect(sessionSummary(tonight, { when: true, now: at(8, 22) })).toMatch(/^10 tracks · 44:18 · since (8:58\s?pm|20:58)$/)
-    expect(sessionSummary(tonight, { when: true, now: at(8, 23) })).toMatch(/^10 tracks · 44:18 · from /)
+    expect(sessionSummary(tonight, { when: true, now: at(8, 22), locale: 'en-US' })).toBe(`10 tracks · 44:18 · since 8:58${NNBSP}pm`)
+    expect(sessionSummary(tonight, { when: true, now: at(8, 22), locale: 'en-GB' })).toBe('10 tracks · 44:18 · since 20:58')
+    expect(sessionSummary(tonight, { when: true, now: at(8, 23), locale: 'en-US' })).toBe(`10 tracks · 44:18 · from 8:58${NNBSP}pm`)
     expect(sessionIsLive(tonight, at(8, 22, 15))).toBe(true)
     expect(sessionIsLive(tonight, at(8, 22, 16))).toBe(false)
   })

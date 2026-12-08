@@ -10,19 +10,21 @@ import { API } from './useNodeDetail'
 /** An album's title, a playlist's name, an artist's name, the shuffled
  * library or a replayed session ("tonight's session", #642), or null when
  * the queue came from nowhere in particular. Each reads after "Playing
- * from". */
+ * from". An older session is named by its date, in `locale`, the device's
+ * unless given. */
 export function sourceLabel(
   source: QueueSource | null,
   albumTitle: string | null,
   playlistNames: Map<number, string>,
   now: Date = new Date(),
+  locale?: string,
 ): string | null {
   if (source == null) return null
   if (source.kind === 'library') return 'your library, shuffled'
   if (source.kind === 'artist') return source.name
   if (source.kind === 'playlist') return playlistNames.get(source.playlistId) ?? 'a playlist'
   if (source.kind === 'session') {
-    const name = sessionName(source.sessionId, now)
+    const name = sessionName(source.sessionId, now, locale)
     // "Wednesday, Dec 2" reads as a date; the rest as a time of day.
     return /^(Tonight|This |Yesterday )/.test(name) ? `${lowerName(name)}'s session` : `the session on ${name}`
   }
@@ -37,12 +39,13 @@ export function sourceLine(
   albumTitle: string | null,
   playlistNames: Map<number, string>,
   now: Date = new Date(),
+  locale?: string,
 ): string | null {
   if (source?.kind === 'session') {
-    const name = sessionName(source.sessionId, now)
+    const name = sessionName(source.sessionId, now, locale)
     return /^(Tonight|This |Yesterday )/.test(name) ? `replaying ${lowerName(name)}` : `replaying ${name}`
   }
-  const label = sourceLabel(source, albumTitle, playlistNames, now)
+  const label = sourceLabel(source, albumTitle, playlistNames, now, locale)
   return label == null ? null : `playing from ${label}`
 }
 

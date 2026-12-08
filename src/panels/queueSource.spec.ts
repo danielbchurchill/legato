@@ -22,14 +22,16 @@ describe('a replayed session (#642)', () => {
   it('reads after "Playing from" as the session, by when it was', () => {
     expect(sourceLabel({ kind: 'session', sessionId: at(0, 20) }, null, new Map(), now)).toBe("tonight's session")
     expect(sourceLabel({ kind: 'session', sessionId: at(1, 19) }, null, new Map(), now)).toBe("yesterday evening's session")
-    expect(sourceLabel({ kind: 'session', sessionId: at(6, 10) }, null, new Map(), now)).toMatch(/^the session on Wednesday/)
+    // An older one by its date, in the locale given.
+    expect(sourceLabel({ kind: 'session', sessionId: at(6, 10) }, null, new Map(), now, 'en-US')).toBe('the session on Wednesday, Dec 2')
+    expect(sourceLabel({ kind: 'session', sessionId: at(6, 10) }, null, new Map(), now, 'en-GB')).toBe('the session on Wednesday 2 Dec')
   })
 
   it('is up next\'s whole line as "replaying …", and every other source "playing from …"', () => {
     expect(sourceLine({ kind: 'session', sessionId: at(0, 20) }, null, new Map(), now)).toBe('replaying tonight')
     expect(sourceLine({ kind: 'session', sessionId: at(0, 14) }, null, new Map(), now)).toBe('replaying this afternoon')
     expect(sourceLine({ kind: 'session', sessionId: at(1, 9) }, null, new Map(), now)).toBe('replaying yesterday morning')
-    expect(sourceLine({ kind: 'session', sessionId: at(6, 10) }, null, new Map(), now)).toMatch(/^replaying Wednesday/)
+    expect(sourceLine({ kind: 'session', sessionId: at(6, 10) }, null, new Map(), now, 'en-US')).toBe('replaying Wednesday, Dec 2')
     expect(sourceLine({ kind: 'release', nodeId: 2 }, 'Highway 61 Revisited', new Map(), now)).toBe('playing from Highway 61 Revisited')
     expect(sourceLine({ kind: 'library' }, null, new Map(), now)).toBe('playing from your library, shuffled')
     expect(sourceLine(null, 'Highway 61 Revisited', new Map(), now)).toBeNull()

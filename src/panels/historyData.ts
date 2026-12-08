@@ -89,9 +89,13 @@ function daysBetween(earlier: Date, later: Date): number {
   return Math.round((b - a) / 86_400_000)
 }
 
+/* Times and dates follow the device's locale. Each formatter below takes
+ * the locale to write in, undefined for the device's own; only specs name
+ * one, so they read the same on every machine (#642). */
+
 /** "Wednesday, Dec 2", with the year when it isn't this one. */
-export function formatDay(at: Date, now: Date): string {
-  return at.toLocaleDateString(undefined, {
+export function formatDay(at: Date, now: Date, locale?: string): string {
+  return at.toLocaleDateString(locale, {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
@@ -101,7 +105,7 @@ export function formatDay(at: Date, now: Date): string {
 
 /** A session's name, by when it started: "Tonight", "This afternoon",
  *  "This morning", "Yesterday evening" and so on, then the date. */
-export function sessionName(startedAt: string, now: Date = new Date()): string {
+export function sessionName(startedAt: string, now: Date = new Date(), locale?: string): string {
   const at = new Date(startedAt)
   if (Number.isNaN(at.getTime())) return 'A session'
   const then = listeningDay(at)
@@ -109,7 +113,7 @@ export function sessionName(startedAt: string, now: Date = new Date()): string {
   const ago = daysBetween(then.day, today.day)
   if (ago === 0) return then.part === 'evening' ? 'Tonight' : then.part === 'morning' ? 'This morning' : 'This afternoon'
   if (ago === 1) return `Yesterday ${then.part}`
-  return formatDay(then.day, now)
+  return formatDay(then.day, now, locale)
 }
 
 /** The name as a label or inside a sentence: "tonight", "yesterday
@@ -118,12 +122,12 @@ export function lowerName(name: string): string {
   return /^(Tonight|This |Yesterday |A session)/.test(name) ? name.charAt(0).toLowerCase() + name.slice(1) : name
 }
 
-/** A time in the device's locale, without the day period: "9:42" on a
- *  12-hour clock, "21:42" on a 24-hour one. */
-export function formatPlayTime(iso: string): string {
+/** A time without the day period: "9:42" on a 12-hour clock, "21:42" on a
+ *  24-hour one. */
+export function formatPlayTime(iso: string, locale?: string): string {
   const at = new Date(iso)
   if (Number.isNaN(at.getTime())) return ''
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+  return new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
     .formatToParts(at)
     .filter((part) => part.type !== 'dayPeriod')
     .map((part) => part.value)
@@ -131,11 +135,12 @@ export function formatPlayTime(iso: string): string {
     .trim()
 }
 
-/** A time in the device's locale with its day period, lowercase: "8:58 pm". */
-export function formatPlayClock(iso: string): string {
+/** A time with its day period, lowercase: "8:58 pm" in US English, "8:58
+ *  p.m." in Canadian English, "20:58" on a 24-hour clock. */
+export function formatPlayClock(iso: string, locale?: string): string {
   const at = new Date(iso)
   if (Number.isNaN(at.getTime())) return ''
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+  return new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
     .formatToParts(at)
     .map((part) => (part.type === 'dayPeriod' ? part.value.toLowerCase() : part.value))
     .join('')
@@ -148,10 +153,10 @@ export function sessionIsLive(session: HistorySession, now: Date = new Date()): 
 
 /** "10 tracks · 44:18", and for the newest session when it was:
  *  "· since 8:58 pm" while it can still grow, "· from 8:58 pm" after. */
-export function sessionSummary(session: HistorySession, options: { when?: boolean; now?: Date } = {}): string {
+export function sessionSummary(session: HistorySession, options: { when?: boolean; now?: Date; locale?: string } = {}): string {
   const parts = [plural(session.plays.length, 'track'), formatClock(session.durationMs)]
   if (options.when) {
-    parts.push(`${sessionIsLive(session, options.now) ? 'since' : 'from'} ${formatPlayClock(session.startedAt)}`)
+    parts.push(`${sessionIsLive(session, options.now) ? 'since' : 'from'} ${formatPlayClock(session.startedAt, options.locale)}`)
   }
   return parts.join(' · ')
 }

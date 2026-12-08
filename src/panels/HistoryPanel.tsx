@@ -44,16 +44,19 @@ type HistoryPanelProps = {
   /** Opens a track's details. */
   onOpenNode: (id: number) => void
   onClose: () => void
+  /** The locale times and dates are written in; the device's unless given.
+   *  Specs name one, so they read the same on every machine. */
+  locale?: string
 }
 
-export function HistoryPanel({ playback, onOpenNode, onClose }: HistoryPanelProps) {
+export function HistoryPanel({ playback, onOpenNode, onClose, locale }: HistoryPanelProps) {
   const [view, setView] = useState<View>('recent')
   return (
     <div className="flex flex-col">
       <PanelHeader title="History" actions={<IconButton icon="panel-left-collapse" label="Close the panel" onClick={onClose} />} />
       <Tabs label="History shows" options={VIEWS} value={view} onChange={setView} size="sm" className="mt-[12px] self-start" />
       {view === 'recent' ? (
-        <Recent playback={playback} onOpenNode={onOpenNode} />
+        <Recent playback={playback} onOpenNode={onOpenNode} locale={locale} />
       ) : (
         <MostPlayed playback={playback} onOpenNode={onOpenNode} />
       )}
@@ -72,13 +75,13 @@ function useNow(): Date {
   return now
 }
 
-function Recent({ playback, onOpenNode }: { playback: Playback; onOpenNode: (id: number) => void }) {
+function Recent({ playback, onOpenNode, locale }: { playback: Playback; onOpenNode: (id: number) => void; locale?: string }) {
   const { sessions, more, loadingMore, loadMore } = useHistory()
   const now = useNow()
   if (sessions == null) return null
   if (sessions.length === 0) return <EmptyHistory />
   const [newest, ...older] = sessions as [HistorySession, ...HistorySession[]]
-  const name = sessionName(newest.startedAt, now)
+  const name = sessionName(newest.startedAt, now, locale)
   const replay = (session: HistorySession) => void playback.playTracks(replayOrder(session), 0, { kind: 'session', sessionId: session.id })
 
   return (
@@ -98,21 +101,23 @@ function Recent({ playback, onOpenNode }: { playback: Playback; onOpenNode: (id:
           </Button>
         </div>
         <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
-          <Summary text={sessionSummary(newest, { when: true, now })} />
+          <Summary text={sessionSummary(newest, { when: true, now, locale })} />
         </span>
         {/* "show its trail on the map" joins here with the listening trail
          * (W06), which owns the switch's state. */}
       </div>
-      <PlayRows session={newest} playback={playback} onOpenNode={onOpenNode} className="mt-[8px]" />
+      <PlayRows session={newest} playback={playback} onOpenNode={onOpenNode} locale={locale} className="mt-[8px]" />
       {older.map((session) => (
-        <section key={session.id} aria-label={sessionName(session.startedAt, now)}>
+        <section key={session.id} aria-label={sessionName(session.startedAt, now, locale)}>
           <div className="flex items-center justify-between gap-[8px] pt-[14px] pb-[6px]">
-            <h3 className="min-w-0 truncate text-label text-[var(--color-ink-2)]">{lowerName(sessionName(session.startedAt, now))}</h3>
+            <h3 className="min-w-0 truncate text-label text-[var(--color-ink-2)]">
+              {lowerName(sessionName(session.startedAt, now, locale))}
+            </h3>
             <span className="mono shrink-0 text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
               <Summary text={sessionSummary(session)} />
             </span>
           </div>
-          <PlayRows session={session} playback={playback} onOpenNode={onOpenNode} />
+          <PlayRows session={session} playback={playback} onOpenNode={onOpenNode} locale={locale} />
         </section>
       ))}
       {more && <MoreSentinel onVisible={loadMore} busy={loadingMore} />}
@@ -135,11 +140,13 @@ function PlayRows({
   session,
   playback,
   onOpenNode,
+  locale,
   className = '',
 }: {
   session: HistorySession
   playback: Playback
   onOpenNode: (id: number) => void
+  locale?: string
   className?: string
 }) {
   return (
@@ -152,7 +159,7 @@ function PlayRows({
           artist={play.artistTitle}
           lead={
             <span className="mono w-[34px] shrink-0 text-[length:var(--text-mono)] whitespace-nowrap text-[var(--color-ink-3)]">
-              {formatPlayTime(play.startedAt)}
+              {formatPlayTime(play.startedAt, locale)}
             </span>
           }
           count={play.playCount}
