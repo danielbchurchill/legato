@@ -56,85 +56,11 @@ function relatedTo(key: string, cluster: number | null, source: RouteDot, target
   return cluster != null && (cluster === source.cluster || cluster === target.cluster)
 }
 
-/* A uniform grid of obstacles, each in every cell its reach overlaps. */
-class Grid<T> {
-  private cells = new Map<number, T[]>()
-  readonly cell: number
-  constructor(cell: number) {
-    this.cell = cell
-  }
-  private id(cx: number, cy: number) {
-    // Cells are counted from the origin and the map's pixels stay well
-    // inside ±2^20 cells, so this packs both into one number.
-    return (cx + 1048576) * 2097152 + (cy + 1048576)
-  }
-  add(item: T, left: number, top: number, right: number, bottom: number): void {
-    const x0 = Math.floor(left / this.cell)
-    const x1 = Math.floor(right / this.cell)
-    const y0 = Math.floor(top / this.cell)
-    const y1 = Math.floor(bottom / this.cell)
-    for (let cy = y0; cy <= y1; cy++)
-      for (let cx = x0; cx <= x1; cx++) {
-        const id = this.id(cx, cy)
-        const list = this.cells.get(id)
-        if (list) list.push(item)
-        else this.cells.set(id, [item])
-      }
-  }
-  /** Everything in the cells a box overlaps, each once. */
-  inBox(left: number, top: number, right: number, bottom: number, visit: (item: T) => void): void {
-    const seen = new Set<T>()
-    const x0 = Math.floor(left / this.cell)
-    const x1 = Math.floor(right / this.cell)
-    const y0 = Math.floor(top / this.cell)
-    const y1 = Math.floor(bottom / this.cell)
-    for (let cy = y0; cy <= y1; cy++)
-      for (let cx = x0; cx <= x1; cx++) {
-        for (const item of this.cells.get(this.id(cx, cy)) ?? []) {
-          if (seen.has(item)) continue
-          seen.add(item)
-          visit(item)
-        }
-      }
-  }
-  /** Everything in the cells a segment passes through, each once. */
-  alongSegment(a: Point, b: Point, visit: (item: T) => boolean | void): void {
-    const seen = new Set<T>()
-    const length = Math.hypot(b.x - a.x, b.y - a.y)
-    const steps = Math.max(1, Math.ceil(length / (this.cell / 2)))
-    let lastId = NaN
-    for (let i = 0; i <= steps; i++) {
-      const x = a.x + ((b.x - a.x) * i) / steps
-      const y = a.y + ((b.y - a.y) * i) / steps
-      const cx = Math.floor(x / this.cell)
-      const cy = Math.floor(y / this.cell)
-      // A half-cell step can cut a cell's corner; its neighbours cover it.
-      for (let oy = -1; oy <= 1; oy++)
-        for (let ox = -1; ox <= 1; ox++) {
-          const id = this.id(cx + ox, cy + oy)
-          if (ox === 0 && oy === 0 && id === lastId) continue
-          for (const item of this.cells.get(id) ?? []) {
-            if (seen.has(item)) continue
-            seen.add(item)
-            if (visit(item) === true) return
-          }
-        }
-      lastId = this.id(cx, cy)
-    }
-  }
-}
+export type Bounds = { left: number; top: number; right: number; bottom: number }
 
-/** Distance from point p to the segment a→b. */
-export function distanceToSegment(p: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const lengthSq = dx * dx + dy * dy
-  const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq))
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
-}
-
-/** Whether the segment a→b passes through a box (Liang and Barsky). */
-export function segmentHitsBox(a: Point, b: Point, box: LabelBox): boolean {
+/* The part of the segment a→b inside a box, as [t0, t1] along it, or null
+ * (Liang and Barsky). */
+function clipToBox(a: Point, b: Point, box: Bounds): [number, number] | null {
   let t0 = 0
   let t1 = 1
   const dx = b.x - a.x
@@ -151,10 +77,200 @@ export function segmentHitsBox(a: Point, b: Point, box: LabelBox): boolean {
     }
     return true
   }
-  return clip(-dx, a.x - box.left) && clip(dx, box.right - a.x) && clip(-dy, a.y - box.top) && clip(dy, box.bottom - a.y) && t0 <= t1
+  if (!(clip(-dx, a.x - box.left) && clip(dx, box.right - a.x) && clip(-dy, a.y - box.top) && clip(dy, box.bottom - a.y))) return null
+  return t0 <= t1 ? [t0, t1] : null
 }
 
-const grow = (box: LabelBox, by: number): LabelBox => ({ left: box.left - by, top: box.top - by, right: box.right + by, bottom: box.bottom + by })
+/* No more cells than this: a grid over a vast stretch gets coarser cells. */
+const MAX_CELLS = 1 << 20
+
+/* A uniform grid over a bounded stretch. Each item goes in every cell its
+ * box overlaps, or every cell its segment passes through, and the cells
+ * are stored flat once filled (a counting sort). A search allocates
+ * nothing: it stamps each item it has seen. Routing and the label line
+ * index both search it tens of thousands of times. */
+class Grid<T> {
+  readonly cell: number
+  private readonly bounds: Bounds
+  private readonly cols: number
+  private readonly rows: number
+  private readonly items: T[] = []
+  private pairCells: number[] = []
+  private pairItems: number[] = []
+  private start: Int32Array | null = null
+  private flat: Int32Array = new Int32Array(0)
+  private seen: Int32Array = new Int32Array(0)
+  private stamp = 0
+
+  constructor(bounds: Bounds, cell: number) {
+    let size = Math.max(cell, 1e-9)
+    const width = Math.max(0, bounds.right - bounds.left)
+    const height = Math.max(0, bounds.bottom - bounds.top)
+    while ((Math.floor(width / size) + 1) * (Math.floor(height / size) + 1) > MAX_CELLS) size *= 2
+    this.cell = size
+    this.bounds = bounds
+    this.cols = Math.floor(width / size) + 1
+    this.rows = Math.floor(height / size) + 1
+  }
+
+  private col(x: number) {
+    return Math.min(this.cols - 1, Math.max(0, Math.floor((x - this.bounds.left) / this.cell)))
+  }
+  private row(y: number) {
+    return Math.min(this.rows - 1, Math.max(0, Math.floor((y - this.bounds.top) / this.cell)))
+  }
+
+  /** Puts an item in every cell a box overlaps. */
+  add(item: T, box: Bounds): void {
+    const b = this.bounds
+    if (box.right < b.left || box.left > b.right || box.bottom < b.top || box.top > b.bottom) return
+    const index = this.items.push(item) - 1
+    for (let cy = this.row(box.top); cy <= this.row(box.bottom); cy++)
+      for (let cx = this.col(box.left); cx <= this.col(box.right); cx++) {
+        this.pairCells.push(cy * this.cols + cx)
+        this.pairItems.push(index)
+      }
+    this.start = null
+  }
+
+  /** Puts an item in every cell a segment passes through. */
+  addSegment(item: T, a: Point, b: Point): void {
+    let index = -1
+    this.walk(a, b, (c) => {
+      if (index < 0) index = this.items.push(item) - 1
+      this.pairCells.push(c)
+      this.pairItems.push(index)
+      return false
+    })
+    this.start = null
+  }
+
+  private seal(): void {
+    const cells = this.cols * this.rows
+    const start = new Int32Array(cells + 1)
+    for (const c of this.pairCells) start[c + 1]++
+    for (let c = 0; c < cells; c++) start[c + 1] += start[c]
+    const flat = new Int32Array(this.pairCells.length)
+    const fill = start.slice(0, cells)
+    for (let i = 0; i < this.pairCells.length; i++) flat[fill[this.pairCells[i]]++] = this.pairItems[i]
+    this.start = start
+    this.flat = flat
+    this.seen = new Int32Array(this.items.length)
+    this.stamp = 0
+  }
+
+  private visitCell(c: number, visit: (item: T) => boolean | void): boolean {
+    const start = this.start!
+    for (let k = start[c]; k < start[c + 1]; k++) {
+      const i = this.flat[k]
+      if (this.seen[i] === this.stamp) continue
+      this.seen[i] = this.stamp
+      if (visit(this.items[i]) === true) return true
+    }
+    return false
+  }
+
+  private begin(): void {
+    if (!this.start) this.seal()
+    this.stamp++
+  }
+
+  /** Everything in the cells a box overlaps, each once, until `visit`
+   * says stop. */
+  inBox(box: Bounds, visit: (item: T) => boolean | void): void {
+    const b = this.bounds
+    if (box.right < b.left || box.left > b.right || box.bottom < b.top || box.top > b.bottom) return
+    this.begin()
+    for (let cy = this.row(box.top); cy <= this.row(box.bottom); cy++)
+      for (let cx = this.col(box.left); cx <= this.col(box.right); cx++) if (this.visitCell(cy * this.cols + cx, visit)) return
+  }
+
+  /** Everything in the cells a segment passes through, each once, until
+   * `visit` says stop. */
+  alongSegment(a: Point, b: Point, visit: (item: T) => boolean | void): void {
+    this.begin()
+    this.walk(a, b, (c) => this.visitCell(c, visit))
+  }
+
+  /* Every cell the part of a→b inside the grid passes through, in order
+   * (Amanatides and Woo's walk), until `visit` says stop. */
+  private walk(a: Point, b: Point, visit: (cell: number) => boolean): void {
+    const span = clipToBox(a, b, this.bounds)
+    if (!span) return
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const x0 = a.x + dx * span[0]
+    const y0 = a.y + dy * span[0]
+    const x1 = a.x + dx * span[1]
+    const y1 = a.y + dy * span[1]
+    let cx = this.col(x0)
+    let cy = this.row(y0)
+    const ex = this.col(x1)
+    const ey = this.row(y1)
+    const stepX = dx > 0 ? 1 : -1
+    const stepY = dy > 0 ? 1 : -1
+    const deltaX = dx !== 0 ? Math.abs(this.cell / dx) : Infinity
+    const deltaY = dy !== 0 ? Math.abs(this.cell / dy) : Infinity
+    let tMaxX = dx !== 0 ? (this.bounds.left + (cx + (stepX > 0 ? 1 : 0)) * this.cell - x0) / dx : Infinity
+    let tMaxY = dy !== 0 ? (this.bounds.top + (cy + (stepY > 0 ? 1 : 0)) * this.cell - y0) / dy : Infinity
+    const limit = Math.abs(ex - cx) + Math.abs(ey - cy) + 1
+    for (let steps = 0; steps < limit; steps++) {
+      if (visit(cy * this.cols + cx)) return
+      if (cx === ex && cy === ey) return
+      if (tMaxX < tMaxY) {
+        cx += stepX
+        tMaxX += deltaX
+      } else {
+        cy += stepY
+        tMaxY += deltaY
+      }
+      if (cx < 0 || cy < 0 || cx >= this.cols || cy >= this.rows) return
+    }
+  }
+}
+
+/* The box around some points and boxes, grown by `by`. */
+function boundsOf(points: readonly Point[], boxes: readonly Bounds[], by: number): Bounds {
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (const p of points) {
+    if (p.x < left) left = p.x
+    if (p.x > right) right = p.x
+    if (p.y < top) top = p.y
+    if (p.y > bottom) bottom = p.y
+  }
+  for (const b of boxes) {
+    if (b.left < left) left = b.left
+    if (b.right > right) right = b.right
+    if (b.top < top) top = b.top
+    if (b.bottom > bottom) bottom = b.bottom
+  }
+  if (!Number.isFinite(left)) return { left: 0, top: 0, right: 0, bottom: 0 }
+  return { left: left - by, top: top - by, right: right + by, bottom: bottom + by }
+}
+
+/** Distance from point p to the segment a→b. */
+export function distanceToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const lengthSq = dx * dx + dy * dy
+  const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSq))
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+/** Whether the segment a→b passes through a box. */
+export function segmentHitsBox(a: Point, b: Point, box: LabelBox): boolean {
+  return clipToBox(a, b, box) != null
+}
+
+const grow = (box: LabelBox, by: number): LabelBox => ({
+  left: box.left - by,
+  top: box.top - by,
+  right: box.right + by,
+  bottom: box.bottom + by,
+})
 
 /** The point at t along the curve from a to b with this curvature (as
  * @sigma/edge-curve draws it). Curvature 0 is the straight line. */
@@ -196,30 +312,47 @@ const toFrame = (f: Frame, p: Point) => {
 
 const SLICES = 6
 
-/* Each slice of an obstacle as [u0, u1] × [v0, v1] in the line's frame. */
-function slices(f: Frame, o: Obstacle): { u0: number; u1: number; v0: number; v1: number }[] {
-  const out: { u0: number; u1: number; v0: number; v1: number }[] = []
+/* Each slice of an obstacle as [u0, u1] × [v0, v1] in the line's frame,
+ * written into `out` four numbers a slice. Returns how many. Routing cuts
+ * up tens of thousands of obstacles, so nothing here allocates. */
+const sliceBuffer = new Float64Array(SLICES * 4)
+const cornersU = new Float64Array(4)
+const cornersV = new Float64Array(4)
+
+function slices(f: Frame, o: Obstacle, out: Float64Array): number {
+  let n = 0
   if (o.kind === 'dot') {
-    const { u, v } = toFrame(f, o)
+    const dx = o.x - f.ax
+    const dy = o.y - f.ay
+    const u = dx * f.ux + dy * f.uy
+    const v = dx * f.nx + dy * f.ny
     const r = o.reach
     for (let i = 0; i < SLICES; i++) {
       const u0 = u - r + (2 * r * i) / SLICES
       const u1 = u - r + (2 * r * (i + 1)) / SLICES
       const nearest = u0 <= u && u <= u1 ? 0 : Math.min(Math.abs(u0 - u), Math.abs(u1 - u))
       const half = Math.sqrt(Math.max(0, r * r - nearest * nearest))
-      out.push({ u0, u1, v0: v - half, v1: v + half })
+      out[n++] = u0
+      out[n++] = u1
+      out[n++] = v - half
+      out[n++] = v + half
     }
-    return out
+    return SLICES
   }
   const b = o.box
-  const corners = [
-    toFrame(f, { x: b.left, y: b.top }),
-    toFrame(f, { x: b.right, y: b.top }),
-    toFrame(f, { x: b.right, y: b.bottom }),
-    toFrame(f, { x: b.left, y: b.bottom }),
-  ]
-  const uMin = Math.min(...corners.map((c) => c.u))
-  const uMax = Math.max(...corners.map((c) => c.u))
+  const xs = [b.left, b.right, b.right, b.left]
+  const ys = [b.top, b.top, b.bottom, b.bottom]
+  let uMin = Infinity
+  let uMax = -Infinity
+  for (let c = 0; c < 4; c++) {
+    const dx = xs[c] - f.ax
+    const dy = ys[c] - f.ay
+    cornersU[c] = dx * f.ux + dy * f.uy
+    cornersV[c] = dx * f.nx + dy * f.ny
+    if (cornersU[c] < uMin) uMin = cornersU[c]
+    if (cornersU[c] > uMax) uMax = cornersU[c]
+  }
+  let count = 0
   for (let i = 0; i < SLICES; i++) {
     const u0 = uMin + ((uMax - uMin) * i) / SLICES
     const u1 = uMin + ((uMax - uMin) * (i + 1)) / SLICES
@@ -227,21 +360,32 @@ function slices(f: Frame, o: Obstacle): { u0: number; u1: number; v0: number; v1
     // edges cross the slab's two sides.
     let v0 = Infinity
     let v1 = -Infinity
-    const take = (v: number) => {
-      if (v < v0) v0 = v
-      if (v > v1) v1 = v
-    }
-    for (let k = 0; k < 4; k++) {
-      const p = corners[k]
-      const q = corners[(k + 1) % 4]
-      if (p.u >= u0 && p.u <= u1) take(p.v)
-      for (const at of [u0, u1]) {
-        if ((p.u - at) * (q.u - at) <= 0 && p.u !== q.u) take(p.v + ((q.v - p.v) * (at - p.u)) / (q.u - p.u))
+    for (let c = 0; c < 4; c++) {
+      const pu = cornersU[c]
+      const pv = cornersV[c]
+      const qu = cornersU[(c + 1) % 4]
+      const qv = cornersV[(c + 1) % 4]
+      if (pu >= u0 && pu <= u1) {
+        if (pv < v0) v0 = pv
+        if (pv > v1) v1 = pv
+      }
+      if (pu === qu) continue
+      for (let side = 0; side < 2; side++) {
+        const at = side === 0 ? u0 : u1
+        if ((pu - at) * (qu - at) > 0) continue
+        const v = pv + ((qv - pv) * (at - pu)) / (qu - pu)
+        if (v < v0) v0 = v
+        if (v > v1) v1 = v
       }
     }
-    if (v0 <= v1) out.push({ u0, u1, v0, v1 })
+    if (v0 > v1) continue
+    out[n++] = u0
+    out[n++] = u1
+    out[n++] = v0
+    out[n++] = v1
+    count++
   }
-  return out
+  return count
 }
 
 const k = (u: number, length: number) => (2 * u * (length - u)) / (length * length)
@@ -260,13 +404,14 @@ export function smallestClearH(
 ): number | null {
   const forbidden: [number, number][] = []
   for (const o of obstacles) {
-    for (const s of slices(f, o)) {
-      const u0 = Math.max(s.u0, from)
-      const u1 = Math.min(s.u1, to)
+    const count = slices(f, o, sliceBuffer)
+    for (let i = 0; i < count; i++) {
+      const u0 = Math.max(sliceBuffer[i * 4], from)
+      const u1 = Math.min(sliceBuffer[i * 4 + 1], to)
       if (u0 > u1) continue
       // Seen from this side, so the curve is always at +h·k(u).
-      const v0 = side === 1 ? s.v0 : -s.v1
-      const v1 = side === 1 ? s.v1 : -s.v0
+      const v0 = side === 1 ? sliceBuffer[i * 4 + 2] : -sliceBuffer[i * 4 + 3]
+      const v1 = side === 1 ? sliceBuffer[i * 4 + 3] : -sliceBuffer[i * 4 + 2]
       if (v1 < 0) continue
       const mid = Math.min(Math.max(f.length / 2, u0), u1)
       const kMax = k(mid, f.length)
@@ -288,6 +433,32 @@ export function smallestClearH(
   return h <= maxH ? h : null
 }
 
+/* A bow no curve on this side can clear the obstacles with less than: the
+ * curve must pass beyond every point of each, and at a point (u, v) it is
+ * h·k(u) out. A dot's furthest point that way, and a box's corners, give
+ * one each. Cheaper than smallestClearH and never more than it. */
+function leastH(f: Frame, obstacles: readonly Obstacle[], side: 1 | -1, from: number, to: number): number {
+  let least = 0
+  const need = (u: number, v: number) => {
+    if (u <= from || u >= to) return
+    const h = (side * v) / k(u, f.length)
+    if (h > least) least = h
+  }
+  for (const o of obstacles) {
+    if (o.kind === 'dot') {
+      const { u, v } = toFrame(f, o)
+      need(u, v + side * o.reach)
+    } else {
+      for (const x of [o.box.left, o.box.right])
+        for (const y of [o.box.top, o.box.bottom]) {
+          const { u, v } = toFrame(f, { x, y })
+          need(u, v)
+        }
+    }
+  }
+  return least
+}
+
 /* Whether the straight line, over the span that shows, passes too near an
  * unrelated obstacle. A dot beside an end rather than alongside the line
  * isn't crossed by it (collide keeps dots apart), as in edgeClearance.ts. */
@@ -300,38 +471,73 @@ function blocks(o: Obstacle, a: Point, b: Point): boolean {
 }
 
 /** Routes every line: which bend, and which placed nodes it passes behind.
- * Only lines that aren't drawn straight and whole are in the answer. */
-export function routeEdges(dots: readonly RouteDot[], labels: readonly RouteLabel[], edges: readonly RouteEdge[]): Map<string, EdgeRoute> {
+ * Only lines that aren't drawn straight and whole are in the answer.
+ * `area`, when given, is the stretch of the screen that matters: nothing
+ * outside it is in the way, and a line is only followed across it. */
+export function routeEdges(
+  dots: readonly RouteDot[],
+  labels: readonly RouteLabel[],
+  edges: readonly RouteEdge[],
+  area?: Bounds,
+): Map<string, EdgeRoute> {
+  const job = startRouting(dots, labels, edges, area)
+  while (!job.step(Infinity));
+  return job.routes
+}
+
+/** Routing a few hundred lines at a time: `step` works until `deadline`
+ * (performance.now()) and says whether every line is done. A map seen
+ * whole can have tens of thousands of lines, and the map shouldn't stop
+ * answering while they're routed. */
+export type RoutingJob = { routes: Map<string, EdgeRoute>; step(deadline: number): boolean }
+
+export function startRouting(
+  dots: readonly RouteDot[],
+  labels: readonly RouteLabel[],
+  edges: readonly RouteEdge[],
+  area?: Bounds,
+): RoutingJob {
   const routes = new Map<string, EdgeRoute>()
   const byKey = new Map(dots.map((dot) => [dot.key, dot]))
   let widest = 0
   for (const dot of dots) widest = Math.max(widest, dot.radius + DOT_CLEARANCE_PX)
-  const grid = new Grid<Obstacle>(Math.max(32, 2 * widest))
-  const placed = new Grid<RouteDot>(Math.max(32, 2 * widest))
+  const bounds =
+    area ??
+    boundsOf(
+      dots,
+      labels.map((label) => label.box),
+      widest + LABEL_CLEARANCE_PX,
+    )
+  const cell = Math.max(32, 2 * widest)
+  const grid = new Grid<Obstacle>(bounds, cell)
+  const placed = new Grid<RouteDot>(bounds, cell)
   for (const dot of dots) {
     if (dot.placed) {
       const r = dot.radius + GAP_PX
-      placed.add(dot, dot.x - r, dot.y - r, dot.x + r, dot.y + r)
+      placed.add(dot, { left: dot.x - r, top: dot.y - r, right: dot.x + r, bottom: dot.y + r })
       continue
     }
     const reach = dot.radius + DOT_CLEARANCE_PX
-    grid.add({ kind: 'dot', key: dot.key, cluster: dot.cluster, x: dot.x, y: dot.y, reach }, dot.x - reach, dot.y - reach, dot.x + reach, dot.y + reach)
+    grid.add(
+      { kind: 'dot', key: dot.key, cluster: dot.cluster, x: dot.x, y: dot.y, reach },
+      { left: dot.x - reach, top: dot.y - reach, right: dot.x + reach, bottom: dot.y + reach },
+    )
   }
   for (const label of labels) {
     const owner = byKey.get(label.key)
     // A placed node's label is still in the way: lines don't bend round
     // the placed node itself, but its name is still its name.
     const box = grow(label.box, LABEL_CLEARANCE_PX)
-    grid.add({ kind: 'label', key: label.key, cluster: owner?.cluster ?? null, box }, box.left, box.top, box.right, box.bottom)
+    grid.add({ kind: 'label', key: label.key, cluster: owner?.cluster ?? null, box }, box)
   }
 
-  for (const edge of edges) {
+  const routeOne = (edge: RouteEdge): void => {
     const source = byKey.get(edge.source)
     const target = byKey.get(edge.target)
-    if (!source || !target) continue
+    if (!source || !target) return
     const length = Math.hypot(target.x - source.x, target.y - source.y)
     // The stretch that shows, between the end dots.
-    if (length <= source.radius + target.radius) continue
+    if (length <= source.radius + target.radius) return
     const f = frameOf(source, target)
     const from = source.radius
     const to = length - target.radius
@@ -342,40 +548,59 @@ export function routeEdges(dots: readonly RouteDot[], labels: readonly RouteLabe
     const behind = passesBehind(placed, source, target, 0, a, b)
     if (behind.length > 0) {
       routes.set(edge.key, { curvature: 0, behind })
-      continue
+      return
     }
 
-    let blocked = false
+    // What's in the straight line's way.
+    const blockers: Obstacle[] = []
     grid.alongSegment(a, b, (o) => {
-      if (relatedTo(o.key, o.cluster, source, target)) return
-      if (blocks(o, a, b)) {
-        blocked = true
-        return true
-      }
+      if (!relatedTo(o.key, o.cluster, source, target) && blocks(o, a, b)) blockers.push(o)
     })
-    if (!blocked) continue
+    if (blockers.length === 0) return
 
-    // Everything the curve could meet, bowing out to the cap on either side.
+    // Those alone already rule out every bow too small to pass beyond them,
+    // so a side they push past the cap is past it whatever else is there.
+    // On a dense map seen whole most lines are blocked and few can be
+    // cleared; this finds which without looking round each one.
     const maxH = 2 * MAX_BOW * length
+    const sides = ([1, -1] as const).filter(
+      (side) => leastH(f, blockers, side, from, to) <= maxH && smallestClearH(f, blockers, side, maxH, from, to) != null,
+    )
+    if (sides.length === 0) return
+
+    // Everything the curve could meet, bowing out to the cap.
     const near: Obstacle[] = []
     const pad = maxH / 2
     grid.inBox(
-      Math.min(source.x, target.x) - pad,
-      Math.min(source.y, target.y) - pad,
-      Math.max(source.x, target.x) + pad,
-      Math.max(source.y, target.y) + pad,
+      {
+        left: Math.min(source.x, target.x) - pad,
+        top: Math.min(source.y, target.y) - pad,
+        right: Math.max(source.x, target.x) + pad,
+        bottom: Math.max(source.y, target.y) + pad,
+      },
       (o) => {
         if (!relatedTo(o.key, o.cluster, source, target)) near.push(o)
       },
     )
-    const plus = smallestClearH(f, near, 1, maxH, from, to)
-    const minus = smallestClearH(f, near, -1, maxH, from, to)
-    if (plus == null && minus == null) continue
+    const plus = sides.includes(1) ? smallestClearH(f, near, 1, maxH, from, to) : null
+    const minus = sides.includes(-1) ? smallestClearH(f, near, -1, maxH, from, to) : null
+    if (plus == null && minus == null) return
     const h = minus == null || (plus != null && plus <= minus) ? plus! : -minus
     const curvature = h / length
     routes.set(edge.key, { curvature, behind: passesBehind(placed, source, target, curvature) })
   }
-  return routes
+
+  let next = 0
+  return {
+    routes,
+    step(deadline) {
+      while (next < edges.length) {
+        routeOne(edges[next++])
+        if ((next & 255) === 0 && performance.now() > deadline) return false
+      }
+      return true
+    },
+  }
 }
 
 /* The unrelated placed nodes the line passes within GAP_PX of. */
@@ -452,33 +677,22 @@ export type LineSegment = { a: Point; b: Point; source: string; target: string; 
 export class LineIndex {
   private grid: Grid<LineSegment>
   constructor(segments: readonly LineSegment[], cell: number) {
-    this.grid = new Grid<LineSegment>(cell)
-    for (const s of segments) {
-      // Long lines go in every cell along them, not their whole box.
-      const length = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y)
-      const steps = Math.max(1, Math.ceil(length / (cell / 2)))
-      let last = ''
-      for (let i = 0; i <= steps; i++) {
-        const x = s.a.x + ((s.b.x - s.a.x) * i) / steps
-        const y = s.a.y + ((s.b.y - s.a.y) * i) / steps
-        const id = `${Math.floor(x / cell)},${Math.floor(y / cell)}`
-        if (id === last) continue
-        last = id
-        this.grid.add(s, x, y, x, y)
-      }
-    }
+    const ends: Point[] = []
+    for (const segment of segments) ends.push(segment.a, segment.b)
+    this.grid = new Grid<LineSegment>(boundsOf(ends, [], cell), cell)
+    for (const segment of segments) this.grid.addSegment(segment, segment.a, segment.b)
   }
   /** Whether a line unrelated to `key` (of `cluster`) passes through `box`,
    * given in the same coordinates as the segments. */
   blocks(box: LabelBox, key: string, cluster: number | null): boolean {
     let hit = false
-    // A line between two cells can pass a box in neither; widen by a cell.
-    const pad = this.grid.cell
-    this.grid.inBox(box.left - pad, box.top - pad, box.right + pad, box.bottom + pad, (s) => {
-      if (hit) return
+    this.grid.inBox(box, (s) => {
       if (s.source === key || s.target === key) return
       if (cluster != null && (cluster === s.sourceCluster || cluster === s.targetCluster)) return
-      if (segmentHitsBox(s.a, s.b, box)) hit = true
+      if (segmentHitsBox(s.a, s.b, box)) {
+        hit = true
+        return true
+      }
     })
     return hit
   }
@@ -516,11 +730,13 @@ export type EdgeRouter = {
   labelBlocked(key: string, box: LabelBox): boolean
   setEnabled(on: boolean): void
   /** What the last routing did and cost, for measuring. */
-  stats(): { ms: number; edges: number; bent: number; behind: number }
+  stats(): { ms: number; edges: number; bent: number; behind: number; wallMs: number }
   kill(): void
 }
 
 const SCHEDULE_MS = 250
+/** How long one slice of routing may hold the page. */
+const STEP_MS = 8
 const CAMERA_REST_MS = 200
 const MOVING_MS = 200
 /** The cells of the label line index, on screen when it was built. */
@@ -538,7 +754,7 @@ export function createEdgeRouter({ renderer, graph, enabled, clusterOf, isPlaced
   let lastTick = -Infinity
   let scheduleTimer: ReturnType<typeof setTimeout> | null = null
   let cameraTimer: ReturnType<typeof setTimeout> | null = null
-  let lastStats = { ms: 0, edges: 0, bent: 0, behind: 0 }
+  let lastStats = { ms: 0, edges: 0, bent: 0, behind: 0, wallMs: 0 }
   // Viewport to graph, worked out once a frame.
   let affine: Affine | null = null
 
@@ -576,7 +792,14 @@ export function createEdgeRouter({ renderer, graph, enabled, clusterOf, isPlaced
     routedWindow = null
   }
 
+  // The routing under way, if any: a newer one replaces it.
+  let job = 0
+  let jobTimer: ReturnType<typeof setTimeout> | null = null
+
   function route(): void {
+    job++
+    if (jobTimer != null) clearTimeout(jobTimer)
+    jobTimer = null
     if (!enabled()) {
       if (routes.size > 0 || index) {
         clear()
@@ -585,6 +808,7 @@ export function createEdgeRouter({ renderer, graph, enabled, clusterOf, isPlaced
       return
     }
     const started = performance.now()
+    let working = 0
     const { width, height } = renderer.getDimensions()
     if (width === 0 || height === 0 || graph.order === 0) return
     const area = { left: -width, top: -height, right: 2 * width, bottom: 2 * height }
@@ -612,40 +836,67 @@ export function createEdgeRouter({ renderer, graph, enabled, clusterOf, isPlaced
     const labels: RouteLabel[] = []
     for (const [key, box] of labelBoxes()) labels.push({ key, box })
 
-    routes = routeEdges(dots, labels, edges)
-
-    // What labels step aside from: every routed line, as drawn, in graph
-    // coordinates.
+    // Everything is measured as the map stands now, and the routes are put
+    // on the map only once every line is done.
     affine = null
     const t = toGraph()
-    const graphPoint = (p: Point): Point => ({ x: t.ax * p.x + t.bx, y: t.ay * p.y + t.by })
-    const segments: LineSegment[] = []
-    for (const edge of edges) {
-      const curvature = routes.get(edge.key)?.curvature ?? 0
-      const points = curvePoints(at.get(edge.source)!, at.get(edge.target)!, curvature, 12).map(graphPoint)
-      const sourceCluster = clusterOf(edge.source)
-      const targetCluster = clusterOf(edge.target)
-      for (let i = 0; i + 1 < points.length; i++) {
-        segments.push({ a: points[i], b: points[i + 1], source: edge.source, target: edge.target, sourceCluster, targetCluster })
+    const scaleNow = scale()
+    const margin = 64
+    const routing = startRouting(dots, labels, edges, {
+      left: area.left - margin,
+      top: area.top - margin,
+      right: area.right + margin,
+      bottom: area.bottom + margin,
+    })
+    const mine = job
+    const work = () => {
+      jobTimer = null
+      if (mine !== job) return
+      const from = performance.now()
+      const done = routing.step(from + STEP_MS)
+      working += performance.now() - from
+      if (!done) {
+        jobTimer = setTimeout(work, 0)
+        return
       }
+      finish(routing.routes)
     }
-    index = new LineIndex(segments, INDEX_CELL_PX * t.px)
-    routedScale = scale()
-    const corners = [graphPoint({ x: area.left, y: area.top }), graphPoint({ x: area.right, y: area.bottom })]
-    routedWindow = {
-      left: Math.min(corners[0].x, corners[1].x),
-      right: Math.max(corners[0].x, corners[1].x),
-      top: Math.min(corners[0].y, corners[1].y),
-      bottom: Math.max(corners[0].y, corners[1].y),
+    const finish = (next: Map<string, EdgeRoute>) => {
+      const from = performance.now()
+      routes = next
+      const graphPoint = (p: Point): Point => ({ x: t.ax * p.x + t.bx, y: t.ay * p.y + t.by })
+      const segments: LineSegment[] = []
+      for (const edge of edges) {
+        const curvature = routes.get(edge.key)?.curvature ?? 0
+        const points = curvePoints(at.get(edge.source)!, at.get(edge.target)!, curvature, 12).map(graphPoint)
+        const sourceCluster = clusterOf(edge.source)
+        const targetCluster = clusterOf(edge.target)
+        for (let i = 0; i + 1 < points.length; i++) {
+          segments.push({ a: points[i], b: points[i + 1], source: edge.source, target: edge.target, sourceCluster, targetCluster })
+        }
+      }
+      index = new LineIndex(segments, INDEX_CELL_PX * t.px)
+      routedScale = scaleNow
+      const corners = [graphPoint({ x: area.left, y: area.top }), graphPoint({ x: area.right, y: area.bottom })]
+      routedWindow = {
+        left: Math.min(corners[0].x, corners[1].x),
+        right: Math.max(corners[0].x, corners[1].x),
+        top: Math.min(corners[0].y, corners[1].y),
+        bottom: Math.max(corners[0].y, corners[1].y),
+      }
+      let bent = 0
+      let behind = 0
+      for (const r of routes.values()) {
+        if (r.curvature !== 0) bent++
+        if (r.behind.length > 0) behind++
+      }
+      working += performance.now() - from
+      lastStats = { ms: working, edges: edges.length, bent, behind, wallMs: performance.now() - started }
+      renderer.refresh()
     }
-    let bent = 0
-    let behind = 0
-    for (const r of routes.values()) {
-      if (r.curvature !== 0) bent++
-      if (r.behind.length > 0) behind++
-    }
-    lastStats = { ms: performance.now() - started, edges: edges.length, bent, behind }
-    renderer.refresh()
+
+    working += performance.now() - started
+    work()
   }
 
   function schedule(): void {
@@ -763,6 +1014,8 @@ export function createEdgeRouter({ renderer, graph, enabled, clusterOf, isPlaced
     },
     stats: () => lastStats,
     kill() {
+      job++
+      if (jobTimer != null) clearTimeout(jobTimer)
       if (scheduleTimer != null) clearTimeout(scheduleTimer)
       if (cameraTimer != null) clearTimeout(cameraTimer)
       renderer.getCamera().off('updated', onCamera)

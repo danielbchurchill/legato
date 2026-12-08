@@ -11,6 +11,7 @@ import {
   piecesAround,
   routeEdges,
   segmentHitsBox,
+  startRouting,
   unpremultiplied,
   type RouteDot,
   type RouteLabel,
@@ -18,7 +19,14 @@ import {
 
 // Lines keep clear, step 2 (#638): a line still blocked bends.
 
-const dot = (key: string, x: number, y: number, radius = 3, cluster: number | null = null, placed = false): RouteDot => ({ key, x, y, radius, cluster, placed })
+const dot = (key: string, x: number, y: number, radius = 3, cluster: number | null = null, placed = false): RouteDot => ({
+  key,
+  x,
+  y,
+  radius,
+  cluster,
+  placed,
+})
 
 /* A producer's line from (0, 0) to a track at (300, 0) in cluster 1. */
 const producer = dot('p', 0, 0)
@@ -55,7 +63,12 @@ describe('routeEdges', () => {
     const label: RouteLabel = { key: 'n', box: { left: 120, top: -6, right: 180, bottom: 6 } }
     const route = routeEdges([producer, track, named], [label], line).get('line')!
     const points = curvePoints(producer, track, route.curvature, 400)
-    const grown = { left: label.box.left - LABEL_CLEARANCE_PX, top: label.box.top - LABEL_CLEARANCE_PX, right: label.box.right + LABEL_CLEARANCE_PX, bottom: label.box.bottom + LABEL_CLEARANCE_PX }
+    const grown = {
+      left: label.box.left - LABEL_CLEARANCE_PX,
+      top: label.box.top - LABEL_CLEARANCE_PX,
+      right: label.box.right + LABEL_CLEARANCE_PX,
+      bottom: label.box.bottom + LABEL_CLEARANCE_PX,
+    }
     for (let i = 0; i + 1 < points.length; i++) expect(segmentHitsBox(points[i], points[i + 1], grown)).toBe(false)
   })
 
@@ -99,10 +112,36 @@ describe('routeEdges', () => {
   })
 })
 
+describe('startRouting', () => {
+  it('routes a few hundred lines a step, and ends with what routing in one go gives', () => {
+    // Six hundred producer lines, every one with a stranger on it.
+    const dots: RouteDot[] = []
+    const edges = []
+    for (let i = 0; i < 600; i++) {
+      const y = i * 30
+      dots.push(dot(`p${i}`, 0, y), dot(`t${i}`, 300, y, 2, i), dot(`s${i}`, 150, y + (i % 2 ? 2 : -2), 4))
+      edges.push({ key: `l${i}`, source: `p${i}`, target: `t${i}` })
+    }
+    const job = startRouting(dots, [], edges)
+    let steps = 0
+    // A deadline already past: each step does its least, a few hundred.
+    while (!job.step(0)) steps++
+    expect(steps).toBeGreaterThan(0)
+    expect([...job.routes]).toEqual([...routeEdges(dots, [], edges)])
+    expect(job.routes.size).toBe(600)
+  })
+})
+
 describe('piecesAround', () => {
   it('stops the line 3px short of the placed dot on each side', () => {
     const placed = { x: 100, y: 0, radius: 5 }
-    const pieces = piecesAround([{ x: 0, y: 0 }, { x: 200, y: 0 }], [placed])
+    const pieces = piecesAround(
+      [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+      ],
+      [placed],
+    )
     expect(pieces).toHaveLength(2)
     const end = pieces[0].at(-1)!
     const start = pieces[1][0]
@@ -113,7 +152,15 @@ describe('piecesAround', () => {
   })
 
   it('leaves a line that misses every circle whole', () => {
-    expect(piecesAround([{ x: 0, y: 0 }, { x: 200, y: 0 }], [{ x: 100, y: 40, radius: 5 }])).toHaveLength(1)
+    expect(
+      piecesAround(
+        [
+          { x: 0, y: 0 },
+          { x: 200, y: 0 },
+        ],
+        [{ x: 100, y: 40, radius: 5 }],
+      ),
+    ).toHaveLength(1)
   })
 })
 
