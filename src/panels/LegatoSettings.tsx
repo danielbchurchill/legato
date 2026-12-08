@@ -626,6 +626,11 @@ export function LegatoSettings({
           />
         </SettingsRow>
         <StreamQualityRow />
+        {/* #642: when a play counts, stated rather than chosen. It's the
+         * server's rule (server/src/plays/scrobble.ts), Last.fm's own. */}
+        <SettingsRow label="Count a play after" align="start">
+          <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">half the track or 4 minutes</span>
+        </SettingsRow>
         <AwayFromHomeRow />
         <NeverRelayRow />
         <SettingsRow label="Output" align="start">
