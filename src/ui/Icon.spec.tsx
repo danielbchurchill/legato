@@ -62,3 +62,34 @@ describe('the v4 icons', () => {
     }
   })
 })
+
+// Commands in search (#641): the lock layout toggle's and the theme
+// commands' glyphs, from the same package.
+const COMMAND_ICONS = ['lock', 'moon', 'brightness'] as const satisfies readonly IconName[]
+
+describe('the commands icons', () => {
+  it.each(COMMAND_ICONS)('%s renders an svg with a path', (name) => {
+    const svg = render(name).querySelector('svg')
+    expect(svg).not.toBeNull()
+    expect(svg!.getAttribute('viewBox')).toBe('0 0 24 24')
+    expect(svg!.querySelector('path')?.getAttribute('d')).toMatch(/^[Mm]/)
+  })
+
+  it.each(COMMAND_ICONS)('%s strokes its outline at 1.5 in currentColor', (name) => {
+    const svg = render(name).querySelector('svg')!
+    const attr = (shape: Element, key: string) => shape.getAttribute(key) ?? shape.closest('[' + key + ']')?.getAttribute(key)
+    // Lock's keyhole is a dot filled in currentColor, as proicons draws it.
+    const outline = [...svg.querySelectorAll('path, rect, circle')].filter((shape) => attr(shape, 'fill') !== 'currentColor')
+    expect(outline.length).toBeGreaterThan(0)
+    for (const shape of outline) {
+      expect(attr(shape, 'fill')).toBe('none')
+      expect(attr(shape, 'stroke')).toBe('currentColor')
+      expect(attr(shape, 'stroke-width')).toBe('1.5')
+    }
+  })
+
+  it("draws lock's keyhole filled", () => {
+    const dot = render('lock').querySelector('circle')!
+    expect(dot.getAttribute('fill')).toBe('currentColor')
+  })
+})
