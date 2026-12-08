@@ -353,7 +353,7 @@ export type CapsuleParts = {
 /* The capsule gives way the same way (#308), at the capsule width where each
  * set stops fitting, widest first:
  *
- *   511  everything
+ *   490  everything
  *   364  the placeholder shortens to "Search"
  *   303  no keycap; ⌘K and / still open search
  *   247  no "Search": the magnifier alone

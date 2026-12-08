@@ -2,6 +2,7 @@ import add from '../assets/icons/add.svg?raw'
 import arrowLeft from '../assets/icons/arrow-left.svg?raw'
 import arrowSwap from '../assets/icons/arrow-swap.svg?raw'
 import branch from '../assets/icons/branch.svg?raw'
+import brightness from '../assets/icons/brightness.svg?raw'
 import cancel from '../assets/icons/cancel.svg?raw'
 import checkmark from '../assets/icons/checkmark.svg?raw'
 import chevronDown from '../assets/icons/chevron-down.svg?raw'
@@ -26,7 +27,9 @@ import library from '../assets/icons/library.svg?raw'
 import lightbulb from '../assets/icons/lightbulb.svg?raw'
 import list from '../assets/icons/list.svg?raw'
 import location from '../assets/icons/location.svg?raw'
+import lock from '../assets/icons/lock.svg?raw'
 import map from '../assets/icons/map.svg?raw'
+import moon from '../assets/icons/moon.svg?raw'
 import more from '../assets/icons/more.svg?raw'
 import panelLeftCollapse from '../assets/icons/panel-left-collapse.svg?raw'
 import panelRightContract from '../assets/icons/panel-right-contract.svg?raw'
@@ -137,12 +140,18 @@ import volumeMute from '../assets/icons/volume-mute.svg?raw'
  * back and forward, siblings, breadcrumb separators), `panel-right-contract`
  * (PanelRightContract: close the details panel) and `person` (Person:
  * people, where a glyph has to say it). New code uses the real chevrons;
- * the places that rotate `chevron-down` today keep doing so. */
+ * the places that rotate `chevron-down` today keep doing so.
+ *
+ * Commands in search (#641) add three more from the same package: `lock`
+ * (Lock: map options' "lock layout"), `moon` (Moon: switch to ink) and
+ * `brightness` (Brightness, a sun: switch to paper). Lock's keyhole is a
+ * filled dot, as the package draws it. */
 const GLYPHS = {
   add,
   'arrow-left': arrowLeft,
   'arrow-swap': arrowSwap,
   branch,
+  brightness,
   cancel,
   checkmark,
   'chevron-down': chevronDown,
@@ -167,7 +176,9 @@ const GLYPHS = {
   lightbulb,
   list,
   location,
+  lock,
   map,
+  moon,
   more,
   'panel-left-collapse': panelLeftCollapse,
   'panel-right-contract': panelRightContract,

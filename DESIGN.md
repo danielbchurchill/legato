@@ -162,6 +162,35 @@ Shift-drag draws a lasso; shift-click adds or removes a node; the toolbar's butt
 
 The palette's placeholder is "Search, or run a command". Commands are its last group, after playlists, because a name you typed is usually music. A command row is 44px: glyph, title, then its state ("on", "off") and its key at the right. Enter runs it; a toggle flips and leaves the palette open so the change shows. `>` first shows commands only. With a top result, commands about it appear too: "Play outward from Tom Petty". Commands register themselves (`src/search/commands.ts`), so a feature adds its own.
 
+As built (#641):
+
+- **The registry.** A feature calls `registerCommands` once, at its module's top level, and the palette lists its commands with no change of its own. A `Command` has an id, a title (or a function of the context, for "Play outward from {the top result}"), keywords, a glyph, and optionally a state, a key to show, a `detail` said in mono at the row's end (the path's "3 links" once it's known) and a `when` that hides it while it doesn't apply. `App.tsx` builds the `CommandContext`: the view, the playing and selected nodes, the theme, Lock layout's state and the actions; the palette adds its top result. Settings opens through `openLeft('settings')` like the rail's other panels. `mapMode` and `setMapMode` are optional until the map modes hold them. A command that throws is left out of the list.
+- **Matching.** A command matches when every word of the query starts a word of its title or of a keyword, ignoring case and accents. Title matches rank above keyword matches, then the one run most recently on this device (by id, in `localStorage` under `legato:recent-commands`), then the order they were registered. The order is read once per query, so a toggle's row doesn't move as it runs.
+- **The group.** Under "all" only, after playlists: four commands, then "all commands" with the count, which shows the rest and moves the cursor on to the first it added. The filter chips count music alone.
+- **A row:** the 20px glyph in `ink-2`, the title in `ink`, then at the right the detail in mono, the state in `text-small` `ink-2` and the key in a `Kbd`. The pointer moves the cursor as it does on a result row, so hover and the arrow keys light the same `wash-2`. Any Enter runs the cursor's command; a click does too.
+- **`>` first** lists every command that applies, in the same order, and `/search` isn't asked. A `>` with no match says "No commands match …".
+- **An empty query** lists the last five results opened or played from search on this device, newest first and each once (`src/search/recents.ts`, `legato:recent-searches`), as their result rows, then four commands: the most recently run first, and until anything has run, the toggles, then the rest in the order registered. The handoff asked for "the toggles and destinations used most recently"; it's any command, because the phone's board lists "Play outward from the playing track" there, and one rule serves both.
+- **The footer** names `↵` open (run, on a command), `⇧↵` play while there's music in the list, and `>` commands only, which reads in `ink` while it's in effect. The handoff's footer has `⌘↵` play, but it was drawn before #447 and #588 gave `⌘↵` add to queue and `⌥↵` add to playlist; those still work and are written up under "Queueing from a row" and "Adding to a playlist". The track count stays at the footer's right.
+- **People rows** say what the person did and who they mostly worked with, "producer · mostly with Bob Dylan", with their track count in mono at the right; an artist says their tracks after their albums (`useSearchPeople`, `src/search/searchData.ts`).
+- **⌘,** (Ctrl+, off a Mac) opens Settings, as its row's keycap says, unless a text field has the focus.
+- **The capsule's placeholder** is 172px (171.1 measured), so the placeholder shortens to "Search" under 490px rather than 511, and a window with both panels open shows it whole from 1314px rather than 1335. The table under "The capsule as it narrows" says so.
+
+| Command | Keywords | Glyph | State | Key | Shown |
+|---|---|---|---|---|---|
+| Go to the map / Go to the library | view, switch | `map` / `library` | | | the other view |
+| Open Collections | playlists, favourites | `list` | | | |
+| Open Library health / Insights / Account | | `database` / `lightbulb` / `person` | | | |
+| Open Settings | preferences | `settings` | | ⌘, | |
+| Shuffle library | random, play | `arrow-swap` | | | |
+| Fit the map | zoom, everything | `eye` | | | on the map |
+| Map options | sliders, layout | `sliders` | | | on the map |
+| Switch to paper / Switch to ink | theme, light, dark | `brightness` / `moon` | | | the other theme |
+| Lock layout | freeze | `lock` | on / off | | |
+
+`lock`, `moon` and `brightness` are vendored from proicons 4.13.7 for these rows. "Fit the map" and "Map options" reach the map through `CanvasHandle.fitMap` and `openMapOptions`; the options popover's open state is the map's, so the toolbar's button and the command open the same one.
+
+Not built yet: the palette still has v2's frame, a 720px two-column grid with filter chips and a 240px top-result card, while `DeskSearch` draws one 640px column with a 64px top-result row; which one v4 keeps is Daniel's call, and the commands group, its rows and the recents don't depend on it. The phone's search tab is being rewritten with the v4 phone shell, so it doesn't list commands yet; its wiring calls `useCommandRows`, `PhoneCommandList` (52px rows, a 22px glyph, 16px titles, the state at the right, no keys), `runCommand` and `useRecentSearches`. Follow along, the route, the trail, play outward, the path and select several are registered by the map modes and the outward path when they land; Open History by History.
+
 ### History and play counts
 
 As built (#642). Legato has recorded plays since migration 0013; v4 gives them a place.
@@ -298,7 +327,7 @@ The capsule is as wide as the free space less 48px, up to 520. Its parts give wa
 
 | Capsule under | What goes | Window under, both panels open |
 |---|---|---|
-| 511px | The placeholder shortens to "Search" | 1335px |
+| 490px | The placeholder shortens to "Search" | 1314px |
 | 364px | The keycap. ⌘K/Ctrl-K and `/` still open search | 1188px |
 | 303px | "Search". The magnifier stays | 1127px |
 | 247px | The switch's "map" and "library". Their icons stay, and each label moves into its tab's tooltip and stays for screen readers | 1071px |

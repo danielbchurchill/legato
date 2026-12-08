@@ -716,6 +716,11 @@ export type CanvasHandle = {
    * another call ends it. False, changing nothing, when the map draws none
    * of them. */
   focusNodes: (nodeIds: number[]) => boolean
+  /** The toolbar's "fit the map", for the command (#641). */
+  fitMap: () => void
+  /** Opens the toolbar's map options, for the command (#641). Nothing
+   * shows where there's no toolbar. */
+  openMapOptions: () => void
 }
 
 type LabelKind = 'artist' | 'release' | 'credit'
@@ -954,7 +959,21 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     [flyTo],
   )
 
-  useImperativeHandle(ref, () => ({ flyToNode: flyTo, centreNodeAbove, focusNodes, revealNode }), [flyTo, centreNodeAbove, focusNodes, revealNode])
+  // fitMap is made below, and reads the shell's layout as it is now.
+  const fitMapRef = useRef(() => {})
+  const [mapOptionsOpen, setMapOptionsOpen] = useState(false)
+  useImperativeHandle(
+    ref,
+    () => ({
+      flyToNode: flyTo,
+      centreNodeAbove,
+      focusNodes,
+      revealNode,
+      fitMap: () => fitMapRef.current(),
+      openMapOptions: () => setMapOptionsOpen(true),
+    }),
+    [flyTo, centreNodeAbove, focusNodes, revealNode],
+  )
 
   // Held in refs so effects below don't list them as dependencies — a parent
   // re-render must never tear down the renderer or reset the camera.
@@ -2324,6 +2343,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     reframeToRobustBBox()
     void camera.animatedReset({ duration: reduced() ? 0 : SETTLE_REFIT_DURATION_MS })
   }
+  fitMapRef.current = fitMap
 
   // Ordered error > building > empty: a failed scan is the most actionable
   // thing to say, a first scan explains a sparse map, and a scan that came
@@ -2399,7 +2419,16 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         )}
       </div>
 
-      {!showEmptyState && toolbar && <MapToolbar onZoomIn={() => zoomBy('in')} onZoomOut={() => zoomBy('out')} onFit={fitMap} options={mapOptions} />}
+      {!showEmptyState && toolbar && (
+        <MapToolbar
+          onZoomIn={() => zoomBy('in')}
+          onZoomOut={() => zoomBy('out')}
+          onFit={fitMap}
+          options={mapOptions}
+          open={mapOptionsOpen}
+          onOpenChange={setMapOptionsOpen}
+        />
+      )}
 
       {building ? (
         <FirstScanCard progress={scanStatus.progress} phone={noticePlacement} />

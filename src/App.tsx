@@ -35,6 +35,7 @@ import { NowPlaying } from './panels/NowPlaying'
 import { NodeDetails } from './panels/NodeDetails'
 import { performer, useNodeDetail } from './panels/useNodeDetail'
 import { SearchPalette } from './search/SearchPalette'
+import type { CommandContext } from './search/commands'
 import { API_BASE, DEFAULT_SERVER_ORIGIN, SERVER_ORIGIN } from './config/serverHost'
 import { useSettings } from './hooks/useSettings'
 import { useTheme, type ResolvedTheme, type ThemePreference } from './hooks/useTheme'
@@ -432,6 +433,28 @@ function Workspace({
     else if (!closePhoneNode()) selectNode(null)
   }
 
+  // #641: what search's commands read and run against. The palette adds
+  // its top result.
+  const commandContext = useMemo(
+    (): Omit<CommandContext, 'topResult'> => ({
+      viewMode,
+      playingNode: playingNodeId != null ? (graph.byId.get(playingNodeId) ?? null) : null,
+      selectedNode: selectedNodeId != null ? (graph.byId.get(selectedNodeId) ?? null) : null,
+      theme: resolvedTheme,
+      layoutLocked: nodesLocked,
+      actions: {
+        setViewMode: (mode) => void updateSettings({ viewMode: mode }),
+        openLeft: (item) => setLeftView({ kind: item }),
+        shuffleLibrary,
+        fitMap: () => canvasRef.current?.fitMap(),
+        openMapOptions: () => canvasRef.current?.openMapOptions(),
+        setTheme: onSetThemePreference,
+        setLayoutLocked: (locked) => void updateSettings({ nodePositionsLocked: String(locked) }),
+      },
+    }),
+    [viewMode, playingNodeId, selectedNodeId, graph.byId, resolvedTheme, nodesLocked, updateSettings, shuffleLibrary, onSetThemePreference],
+  )
+
   // Escape unwinds one layer at a time: the right panel, then the
   // selection, then the left panel. The search palette and dialogs own
   // their own Escape and stop it before it gets here.
@@ -474,6 +497,16 @@ function Workspace({
       if (e.key === 'Escape') {
         if (document.activeElement && isTypingTarget(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return
         escapeRef.current()
+        return
+      }
+
+      // #641: ⌘, (Ctrl+, off a Mac) opens Settings, as the command says.
+      // A focused button doesn't stop it; a field does.
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === ',') {
+        const el = document.activeElement
+        if (el?.tagName !== 'BUTTON' && isTypingTarget(el)) return
+        e.preventDefault()
+        setLeftView({ kind: 'settings' })
         return
       }
 
@@ -784,6 +817,7 @@ function Workspace({
               setLeftView({ kind: 'playlist', playlistId })
             }}
             playback={playback}
+            commandContext={commandContext}
           />
         )}
       </AppShell>

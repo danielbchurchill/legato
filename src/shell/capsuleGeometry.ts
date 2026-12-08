@@ -24,8 +24,9 @@ export const CAPSULE_SEARCH_PADDING_RIGHT = 10
 /** The switch's labels, "map" (27.1) and "library" (40.5), at 13px. */
 export const CAPSULE_MAP_LABEL_WIDTH = 28
 export const CAPSULE_LIBRARY_LABEL_WIDTH = 41
-/** "Search artists, albums, tracks" at 14px (192.5). */
-export const CAPSULE_PLACEHOLDER_WIDTH = 193
+/** "Search, or run a command" at 14px (171.1), since search runs commands
+ * (#641). "Search artists, albums, tracks" was 193. */
+export const CAPSULE_PLACEHOLDER_WIDTH = 172
 /** "Search" at 14px (45.7). */
 export const CAPSULE_SEARCH_WORD_WIDTH = 46
 /** The keycap's "Ctrl K" (38.3), outside a Mac. A Mac's "⌘K" is 13, but one

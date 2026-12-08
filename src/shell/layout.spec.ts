@@ -177,8 +177,8 @@ describe('the capsule as it narrows', () => {
   // With both panels open the capsule is the window less 824px, up to 520.
   it.each([
     [1440, 520, full],
-    [1335, 511, full],
-    [1334, 510, short],
+    [1314, 490, full],
+    [1313, 489, short],
     [1188, 364, short],
     [1187, 363, noShortcut],
     [1127, 303, noShortcut],

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { IconButton } from '../ui/IconButton'
 import { CAPSULE_HEIGHT, INSET, useShellLayout } from '../shell/layout'
 
@@ -13,13 +13,16 @@ type MapToolbarProps = {
   onZoomOut: () => void
   onFit: () => void
   options: ReactNode
+  /** The map options popover, open or closed: held by the map, so the
+   * "Map options" command (#641) can open it from outside. */
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }
 
 /* Zoom, fit, and the map options. Map settings used to be a whole rail
  * destination; they're about the map, so they live on it. */
-export function MapToolbar({ onZoomIn, onZoomOut, onFit, options }: MapToolbarProps) {
+export function MapToolbar({ onZoomIn, onZoomOut, onFit, options, open, onOpenChange: setOpen }: MapToolbarProps) {
   const layout = useShellLayout()
-  const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
   // Outside press or Escape closes the popover. Escape is claimed (default
@@ -43,7 +46,7 @@ export function MapToolbar({ onZoomIn, onZoomOut, onFit, options }: MapToolbarPr
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [open])
+  }, [open, setOpen])
 
   return (
     <div ref={rootRef}>
@@ -65,7 +68,7 @@ export function MapToolbar({ onZoomIn, onZoomOut, onFit, options }: MapToolbarPr
           active={open}
           aria-expanded={open}
           aria-haspopup="dialog"
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => setOpen(!open)}
           tooltipPlacement="left"
         />
       </div>

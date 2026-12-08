@@ -48,7 +48,7 @@ function renderCapsule(windowWidth: number) {
   })
   const tablist = container.querySelector<HTMLElement>('[role="tablist"]')!
   const capsule = tablist.parentElement!
-  const search = container.querySelector<HTMLElement>('[aria-label="Search artists, albums, tracks"]')!
+  const search = container.querySelector<HTMLElement>('[aria-label="Search, or run a command"]')!
   const tabs = [...container.querySelectorAll<HTMLElement>('[role="tab"]')]
   return { layout, capsule, tablist, search, tabs }
 }
@@ -110,7 +110,7 @@ function visibleText(root: Element): string[] {
 describe('Capsule as it narrows', () => {
   it('shows every word in a wide window', () => {
     const { capsule, search } = renderCapsule(1440)
-    expect(visibleText(capsule).slice(0, 3)).toEqual(['map', 'library', 'Search artists, albums, tracks'])
+    expect(visibleText(capsule).slice(0, 3)).toEqual(['map', 'library', 'Search, or run a command'])
     expect(search.querySelector('kbd')?.textContent).toMatch(/^(⌘|Ctrl )K$/)
   })
 
@@ -124,6 +124,6 @@ describe('Capsule as it narrows', () => {
     const { capsule, tabs, search } = renderCapsule(900)
     expect(visibleText(capsule)).toEqual([])
     expect(tabs.map((t) => t.querySelector('.sr-only')?.textContent)).toEqual(['map', 'library'])
-    expect(search.getAttribute('aria-label')).toBe('Search artists, albums, tracks')
+    expect(search.getAttribute('aria-label')).toBe('Search, or run a command')
   })
 })

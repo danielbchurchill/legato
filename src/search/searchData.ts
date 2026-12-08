@@ -5,6 +5,8 @@ import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
 import type { usePlayback } from '../playback/usePlayback'
 import type { MusicTarget } from '../panels/musicActions'
+import { CREDIT_ROLE_NOUNS } from '../library/types'
+import { parseCommandQuery } from './commands'
 
 /* What a search finds, for both of its surfaces: the desktop's palette and
  * the phone's search (#389). Both ask /search for the matches and take the
@@ -92,9 +94,11 @@ export type SearchResults = {
 }
 
 /** `enabled` false asks for nothing: the phone's search keeps this mounted
- * while it's closed. Opening it again lists the playlists afresh. */
+ * while it's closed. Opening it again lists the playlists afresh. A query
+ * with ">" first finds no music, as it asks for commands alone. */
 export function useSearchResults(query: string, enabled = true): SearchResults {
-  const { hits, pending } = useSearch(enabled ? query : '')
+  // A query with ">" first asks for commands alone (#641): no music.
+  const { hits, pending } = useSearch(enabled && !parseCommandQuery(query).commandsOnly ? query : '')
   const playlists = usePlaylists(enabled)
   const items = useMemo(() => {
     if (!hits) return []
@@ -192,6 +196,61 @@ export function useSearchRelations(): SearchRelations {
     const { releasesOf, clusterOf } = computeClusters(graph.nodes, graph.edges)
     return { releaseOf, trackCount, releasesOf, clusterOf }
   }, [graph.nodes, graph.edges])
+}
+
+/** What a search row says about a person (#641), from the lines the graph
+ * holds: what they did, in the Words table's nouns and the people tab's
+ * order ("producer · mixer"), the artist they worked with on the most
+ * tracks, and how many tracks they're credited on. */
+export type PersonFacts = { roles: string; mostlyWith: string | null; tracks: number }
+
+/** An artist's tracks (those the map files under them) and each person's
+ * facts, for the rows that say them. */
+export type SearchPeople = { artistTracks: (artistId: number) => number; person: (creditId: number) => PersonFacts }
+
+export function useSearchPeople(relations: SearchRelations): SearchPeople {
+  const { nodes, edges, byId } = useGraph()
+  const { clusterOf } = relations
+  return useMemo(() => {
+    const artistTracks = new Map<number, number>()
+    for (const node of nodes) {
+      if (node.type !== 'recording') continue
+      const artist = clusterOf.get(node.id)
+      if (artist != null) artistTracks.set(artist, (artistTracks.get(artist) ?? 0) + 1)
+    }
+    const credits = new Map<number, { types: Set<string>; tracks: Set<number>; artists: Map<number, Set<number>> }>()
+    for (const edge of edges) {
+      if (!Object.hasOwn(CREDIT_ROLE_NOUNS, edge.type)) continue
+      let entry = credits.get(edge.to_node)
+      if (!entry) credits.set(edge.to_node, (entry = { types: new Set(), tracks: new Set(), artists: new Map() }))
+      entry.types.add(edge.type)
+      if (byId.get(edge.from_node)?.type !== 'recording') continue
+      entry.tracks.add(edge.from_node)
+      const artist = clusterOf.get(edge.from_node)
+      if (artist == null) continue
+      let tracks = entry.artists.get(artist)
+      if (!tracks) entry.artists.set(artist, (tracks = new Set()))
+      tracks.add(edge.from_node)
+    }
+    const order = Object.keys(CREDIT_ROLE_NOUNS)
+    return {
+      artistTracks: (artistId) => artistTracks.get(artistId) ?? 0,
+      person: (creditId) => {
+        const entry = credits.get(creditId)
+        if (!entry) return { roles: 'person', mostlyWith: null, tracks: 0 }
+        let best: number | null = null
+        for (const [artist, tracks] of entry.artists) if (best == null || tracks.size > entry.artists.get(best)!.size) best = artist
+        return {
+          roles: order
+            .filter((type) => entry.types.has(type))
+            .map((type) => CREDIT_ROLE_NOUNS[type])
+            .join(' · '),
+          mostlyWith: best != null ? (byId.get(best)?.title ?? null) : null,
+          tracks: entry.tracks.size,
+        }
+      },
+    }
+  }, [nodes, edges, byId, clusterOf])
 }
 
 type Playback = ReturnType<typeof usePlayback>
