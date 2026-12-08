@@ -312,7 +312,9 @@ describe("a node's detail on the phone", () => {
     const playback = fakePlayback()
     const container = await render(5, playback)
     expect(container.textContent).toContain('producer')
-    expect(container.querySelector('.bg-\\[var\\(--color-node-credit\\)\\]')).not.toBeNull()
+    // Legato v4 (#633): no circle in the credit colour stands in for a
+    // person's picture.
+    expect(container.querySelector('.bg-\\[var\\(--color-node-credit\\)\\]')).toBeNull()
     expect(container.textContent).toContain("Dylan's Dream")
     expect(container.textContent).toContain('Highway Blues')
     expect(button(container, 'More')).toBeUndefined()

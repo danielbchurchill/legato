@@ -62,3 +62,30 @@ export function railOwner(view: LeftView | null): RailItem | null {
 export type RightView = 'queue' | 'details'
 export type NowPlayingTab = 'next' | 'lyrics' | 'details'
 export type DetailsTab = 'overview' | 'tracks' | 'credits' | 'metadata'
+
+/* Legato v4 (#633): the types the v4 briefs share, agreed up front so they
+ * can be built side by side. Nothing reads them yet. The three v2 types
+ * above stay until the one details panel (W02) replaces them; v4's tab type
+ * is DetailsTabV4 until then, because DetailsTab is still v2's.
+ *
+ * RailItem gains 'history' with History's own rail item (W09), not here:
+ * App.tsx's labels and toggle cover every RailItem, so widening it before
+ * there's a History panel to open wouldn't build. */
+
+/** What the one right panel shows: the playing track, following playback,
+ * or a node it's pinned to while the music moves on. */
+export type DetailsFocus = { kind: 'playing' } | { kind: 'node'; id: number }
+
+/** The details panel's tabs. Which of them a node has depends on what it is
+ * (DESIGN.md, "Legato v4" › One details panel). */
+export type DetailsTabV4 = 'next' | 'lyrics' | 'tracks' | 'albums' | 'credits' | 'works' | 'details'
+
+/** What the map is doing besides being looked at: following the playing
+ * track, drawing the queue as a route and the listening trail, and whether
+ * a plain drag lassos. */
+export type MapMode = {
+  follow: 'off' | 'following' | 'paused'
+  route: boolean
+  trail: null | 'session' | 'today' | 'week'
+  selecting: boolean
+}

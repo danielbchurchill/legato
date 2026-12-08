@@ -137,15 +137,22 @@ describe("the phone's map options sheet (#467)", () => {
     expect(key({ showPlayers: 'true' })).toEqual(['artist', 'player'])
   })
 
-  it("has the desktop's four switches at the phone's size, producer labels beside artist labels", () => {
+  it("has the desktop's five switches at the phone's size, producer labels beside artist labels", () => {
     const { container, switchFor, updateSettings } = render({ colourEdgesByType: 'true' })
     const labels = [...container.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label'))
-    expect(labels).toEqual(['Artist labels', 'People labels', 'Colour lines by type', 'Lock layout'])
+    // Legato v4 (#633) adds Keep lines clear, after Colour lines by type.
+    expect(labels).toEqual(['Artist labels', 'People labels', 'Colour lines by type', 'Keep lines clear', 'Lock layout'])
     expect(switchFor('Colour lines by type').getAttribute('aria-checked')).toBe('true')
+    expect(switchFor('Keep lines clear').getAttribute('aria-checked')).toBe('true')
     expect(switchFor('Lock layout').innerHTML).toContain('h-[31px]')
     act(() => switchFor('People labels').click())
+    act(() => switchFor('Keep lines clear').click())
     act(() => switchFor('Lock layout').click())
-    expect(updateSettings.mock.calls).toEqual([[{ showCreditLabels: 'false' }], [{ nodePositionsLocked: 'true' }]])
+    expect(updateSettings.mock.calls).toEqual([
+      [{ showCreditLabels: 'false' }],
+      [{ keepLinesClear: 'false' }],
+      [{ nodePositionsLocked: 'true' }],
+    ])
   })
 
   it('has every slider, each taking a touch 44px tall', () => {

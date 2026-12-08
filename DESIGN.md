@@ -90,7 +90,7 @@ One thing moves per interaction, and here it's the words.
 
 ### Lyrics
 
-The lyrics scroller shows no scrollbar unless the pointer is over the lyrics. `ScrollArea` takes `reveal="hover"` for this: a scroll alone never shows the thumb, which matters because synced lyrics scroll all the time and v2's bar never went away. Lines fade in over the top 28px and out over the bottom 56px. On a touch screen the bar never shows.
+The lyrics scroller shows no scrollbar unless the pointer is over the lyrics. `ScrollArea` takes `reveal="hover"` for this: a scroll alone never shows the thumb, which matters because synced lyrics scroll all the time and v2's bar never went away. The thumb shows while a mouse or pen is over the lyrics, while it's being dragged, and while the scroller has keyboard focus (`:focus-visible`), and fades on `--motion-base` as before; its size and place don't change. The scroller isn't made focusable for this: the app's press dim on anything with a `tabindex` would dim the lyrics under every click. Lines fade in over the top 28px and out over the bottom 56px (`LYRICS_FADE` in `NowPlaying.tsx`, a mask on the element that scrolls, so the thumb beside it isn't faded). The followed line still sits a third of the way down. On a touch screen the bar never shows, and the phone layout's lyrics, a native scroller, have no bar at all, with the same fade.
 
 ### People
 
@@ -101,6 +101,8 @@ The lyrics scroller shows no scrollbar unless the pointer is over the lyrics. `S
 ### People without images
 
 Nobody gets an empty circle, and nobody gets a circle filled with the credit colour standing in for a face. In any list of people the **name leads the row**, so names line up whether or not there's a photo, and a photo, when there is one, is a 28px circle at the row's end. This holds in credits, search and both library layouts.
+
+As built (#633): the details panel's credits (on the desktop and in the phone's sheet), the palette's people, the phone's people list and the phone's search results. Nothing yet says whether someone has a picture, so `CoverArt absent="none"` asks for it and draws the circle only once it has loaded, and nothing at all for a 404; a list's loading rows draw no circle either. As on the board, the picture follows the count with no slot kept for it, so a count moves left when a picture arrives. A person who is search's top result keeps the picture where the top result always had it, or none. The phone's header for a person has no image slot. Artists keep their round covers, which borrow an album's when there's no photo.
 
 ### Lines keep clear
 

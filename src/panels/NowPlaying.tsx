@@ -139,8 +139,17 @@ export function NowPlaying({
       {tab === 'next' && <UpNext playback={playback} albumTitle={album?.other_title ?? null} onShuffleLibrary={onShuffleLibrary} />}
       {tab === 'lyrics' && (
         // Out to the panel's edges, so its scrollbar sits where the panel's
-        // own would and the lyrics run under the panel's bottom edge.
-        <ScrollArea viewportRef={lyricsScroller} className="-mx-[12px] -mb-[12px] min-h-0 flex-1" contentClassName="px-[12px] pb-[12px]">
+        // own would and the lyrics run under the panel's bottom edge. Synced
+        // lyrics scroll all the time, so the bar shows only under the
+        // pointer, and lines fade in over the top 28px and out over the
+        // bottom 56 (Legato v4, #633).
+        <ScrollArea
+          reveal="hover"
+          viewportRef={lyricsScroller}
+          className="-mx-[12px] -mb-[12px] min-h-0 flex-1"
+          viewportClassName={LYRICS_FADE}
+          contentClassName="px-[12px] pb-[12px]"
+        >
           <Lyrics nodeId={node.id} positionMs={playback.status.positionMs} scroller={lyricsScroller} />
         </ScrollArea>
       )}
@@ -366,6 +375,10 @@ function UpNextRow({
 }
 
 /* ---- Lyrics -------------------------------------------------------------- */
+
+/** Lines fade in over the top 28px of whatever scrolls the lyrics and out
+ * over the bottom 56px, here and on the phone (Legato v4, #633). */
+export const LYRICS_FADE = '[mask-image:linear-gradient(transparent,black_28px,black_calc(100%-56px),transparent)]'
 
 /** The track's lyrics. Synced ones follow the song in `scroller`, the
  * element they scroll in, the sung line held a third of the way down it

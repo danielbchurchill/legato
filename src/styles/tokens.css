@@ -196,6 +196,24 @@
   --player-height: 72px;
   --capsule-height: 48px;
 
+  /* Legato v4 (DESIGN.md, "Legato v4" › Tokens and Panels). Both side
+   * panels resize by their inner edge, so the two widths above become the
+   * defaults and these are the limits: a drag never takes the free space
+   * between the panels under --stage-min. From --details-wide the details
+   * panel takes its wide layout. The grip is the resize strip over a
+   * panel's inner edge; the mini-map is a glass card in the free space; the
+   * dock is the phone's one floating surface. */
+  --left-panel-min: 280px;
+  --left-panel-max: 480px;
+  --right-panel-min: 320px;
+  --right-panel-max: 560px;
+  --stage-min: 420px;
+  --details-wide: 440px;
+  --grip-width: 12px;
+  --minimap-width: 176px;
+  --minimap-height: 124px;
+  --dock-radius: 26px;
+
   /* The library, measured from LibraryStageV2 (the v2 handoff's library
    * frame). Covers fill repeat(auto-fill, minmax(--library-cell-min, 1fr)):
    * as many columns of 168px or wider as the stage holds, sharing its
