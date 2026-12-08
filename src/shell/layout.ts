@@ -77,24 +77,99 @@ import {
  * edges, still inside the window, because play/pause can't be the thing
  * that goes (#293). The capsule does the same at the top, holding at its two
  * controls' icons, and the idle pill fits inside the player's width at the
- * player's centre, so neither covers a panel the player wouldn't (#308). */
+ * player's centre, so neither covers a panel the player wouldn't (#308).
+ *
+ * v4 (#634): both panels resize by their inner edge. What's stored is what
+ * each was dragged to (panelWidths.ts); what's drawn is that, held narrower
+ * by a window that can't give the stage between them STAGE_MIN, and
+ * everything here takes the drawn widths. */
 
 export const INSET = 12
 export const RAIL_WIDTH = 56
+/* The panels' default widths, which is all anyone who never drags sees. */
 export const LEFT_PANEL_WIDTH = 320
 export const RIGHT_PANEL_WIDTH = 360
 export const PLAYER_HEIGHT = 72
 export const CAPSULE_HEIGHT = 48
-/* The gap between the rail and the left panel. */
-const PANEL_GAP = 8
+/* The gap between the rail and the left panel, and beside each panel's
+ * inner edge. The grip is centred on it. */
+export const PANEL_GAP = 8
 /* What the capsule and the player leave of the free space: 24px each side. */
 const FREE_MARGINS = 48
 
-/* Left occupancy: inset + rail, plus the gap and panel when it's open. */
+export type PanelSide = 'left' | 'right'
+export type PanelWidths = { left: number; right: number }
+
+/* How narrow and how wide a drag can make each panel (tokens.css's
+ * --left-panel-min and the rest). */
+export const PANEL_LIMITS: Record<PanelSide, { min: number; default: number; max: number }> = {
+  left: { min: 280, default: LEFT_PANEL_WIDTH, max: 480 },
+  right: { min: 320, default: RIGHT_PANEL_WIDTH, max: 560 },
+}
+export const DEFAULT_PANEL_WIDTHS: PanelWidths = { left: LEFT_PANEL_WIDTH, right: RIGHT_PANEL_WIDTH }
+/* The least free space a drag may leave between the panels (--stage-min). */
+export const STAGE_MIN = 420
+/* From here the details panel takes its wide layout (--details-wide). */
+export const DETAILS_WIDE = 440
+/* The resize strip over a panel's inner edge (--grip-width). */
+export const GRIP_WIDTH = 12
+
+/* Left occupancy: inset + rail, plus the gap and panel when it's open.
+ * Right occupancy: the panel and its inset plus a gap, or nothing. A
+ * panel's chrome is the rest of its side's occupancy besides its width. */
 const LEFT_OCCUPANCY_CLOSED = INSET + RAIL_WIDTH // 68
-const LEFT_OCCUPANCY_OPEN = LEFT_OCCUPANCY_CLOSED + PANEL_GAP + LEFT_PANEL_WIDTH // 396
-/* Right occupancy: the panel and its inset plus a gap, or nothing. */
-const RIGHT_OCCUPANCY_OPEN = RIGHT_PANEL_WIDTH + INSET + PANEL_GAP // 380
+const PANEL_CHROME: Record<PanelSide, number> = { left: LEFT_OCCUPANCY_CLOSED + PANEL_GAP, right: INSET + PANEL_GAP }
+const OCCUPANCY_CLOSED: Record<PanelSide, number> = { left: LEFT_OCCUPANCY_CLOSED, right: 0 }
+
+function occupancy(side: PanelSide, open: boolean, panelWidth: number): number {
+  return open ? PANEL_CHROME[side] + panelWidth : OCCUPANCY_CLOSED[side]
+}
+
+type PanelsOpen = { left: boolean; right: boolean }
+
+/* The widths the open panels draw at. Each draws at its stored width while
+ * the stage keeps STAGE_MIN. When it can't, the panels give back what they
+ * have over their defaults: the wider one first, down to its default, then
+ * the other. Neither is ever drawn under its default, or under its stored
+ * width where that's narrower, so at the desktop app's narrowest window,
+ * 1100 with both open, both are at their defaults as before v4, and the
+ * stage is what it always was there. A tie gives way on the left, so the
+ * details panel keeps its wide layout. Nothing here changes what's stored:
+ * the window widening gives it back. */
+function fitPanels(width: number, stored: PanelWidths, open: PanelsOpen): PanelWidths {
+  const floor = { left: Math.min(stored.left, LEFT_PANEL_WIDTH), right: Math.min(stored.right, RIGHT_PANEL_WIDTH) }
+  const over = { left: open.left ? stored.left - floor.left : 0, right: open.right ? stored.right - floor.right : 0 }
+  const room = Math.max(0, width - STAGE_MIN - occupancy('left', open.left, floor.left) - occupancy('right', open.right, floor.right))
+  if (over.left + over.right <= room) return stored
+  const first: PanelSide = stored.left >= stored.right ? 'left' : 'right'
+  const second: PanelSide = first === 'left' ? 'right' : 'left'
+  const keeps = { [second]: Math.min(over[second], room) } as Record<PanelSide, number>
+  keeps[first] = Math.min(over[first], room - keeps[second])
+  return { left: floor.left + keeps.left, right: floor.right + keeps.right }
+}
+
+/** The width each panel draws at in a window this wide. A closed panel's is
+ * the width it would open at, beside the other as it is. */
+export function drawnPanelWidths(width: number, stored: PanelWidths, open: PanelsOpen): PanelWidths {
+  return {
+    left: fitPanels(width, stored, { left: true, right: open.right }).left,
+    right: fitPanels(width, stored, { left: open.left, right: true }).right,
+  }
+}
+
+/** Whether a side's panel is open in this layout. */
+export function panelOpen(side: PanelSide, layout: ShellLayout): boolean {
+  return side === 'left' ? layout.leftOccupancy > LEFT_OCCUPANCY_CLOSED : layout.rightOccupancy > 0
+}
+
+/** The widest a drag can take a panel now: its max, or what leaves the
+ * stage STAGE_MIN beside the other side as it's drawn, but never less than
+ * its default, which the narrowest window always has room for. */
+export function panelDragMax(side: PanelSide, layout: ShellLayout): number {
+  const { default: fallback, max } = PANEL_LIMITS[side]
+  const other = side === 'left' ? layout.rightOccupancy : layout.leftOccupancy
+  return Math.min(max, Math.max(fallback, layout.width - other - PANEL_CHROME[side] - STAGE_MIN))
+}
 
 /* The capsule's and the idle pill's text widths are Chromium's
  * (capsuleGeometry.ts, playerGeometry.ts). Another engine, or a fallback
@@ -314,6 +389,12 @@ export type ShellLayout = {
   height: number
   leftOccupancy: number
   rightOccupancy: number
+  /** The width the left panel draws at, or would open at. */
+  leftPanelWidth: number
+  /** The width the details panel draws at, or would open at. */
+  rightPanelWidth: number
+  /** The details panel takes its wide layout: rightPanelWidth ≥ DETAILS_WIDE. */
+  wide: boolean
   /** Width between the two occupancies. */
   free: number
   /** Horizontal centre of the free space. */
@@ -347,10 +428,20 @@ export type ShellLayout = {
 export function computeShellLayout(
   width: number,
   height: number,
-  { leftOpen, rightOpen }: { leftOpen: boolean; rightOpen: boolean },
+  {
+    leftOpen,
+    rightOpen,
+    panelWidths = DEFAULT_PANEL_WIDTHS,
+  }: {
+    leftOpen: boolean
+    rightOpen: boolean
+    /** What each panel was dragged to (panelWidths.ts); the defaults if not. */
+    panelWidths?: PanelWidths
+  },
 ): ShellLayout {
-  const leftOccupancy = leftOpen ? LEFT_OCCUPANCY_OPEN : LEFT_OCCUPANCY_CLOSED
-  const rightOccupancy = rightOpen ? RIGHT_OCCUPANCY_OPEN : 0
+  const drawn = drawnPanelWidths(width, panelWidths, { left: leftOpen, right: rightOpen })
+  const leftOccupancy = occupancy('left', leftOpen, drawn.left)
+  const rightOccupancy = occupancy('right', rightOpen, drawn.right)
   const free = Math.max(0, width - leftOccupancy - rightOccupancy)
   const cx = (leftOccupancy + (width - rightOccupancy)) / 2
   const capsuleWidth = Math.max(CAPSULE_MIN_WIDTH, Math.min(520, free - FREE_MARGINS))
@@ -362,6 +453,9 @@ export function computeShellLayout(
     height,
     leftOccupancy,
     rightOccupancy,
+    leftPanelWidth: drawn.left,
+    rightPanelWidth: drawn.right,
+    wide: drawn.right >= DETAILS_WIDE,
     free,
     cx,
     capsuleWidth,

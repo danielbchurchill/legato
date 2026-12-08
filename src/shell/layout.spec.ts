@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest'
+import tokensCss from '../styles/tokens.css?raw'
 import {
   CAPSULE_MIN_WIDTH,
+  DETAILS_WIDE,
+  GRIP_WIDTH,
   INSET,
+  PANEL_LIMITS,
   PLAYER_MIN_WIDTH,
   RIGHT_PANEL_WIDTH,
+  STAGE_MIN,
   capsuleContentWidth,
   capsuleParts,
   computeShellLayout,
+  drawnPanelWidths,
   idleContentWidth,
   idleParts,
+  panelDragMax,
+  panelOpen,
   playerContentWidth,
   playerParts,
   type ShellLayout,
@@ -358,5 +366,183 @@ describe('what hangs under the capsule', () => {
     }
     // Both open: 1440 - 396 - 380 = 664 of free space.
     expect(computeShellLayout(1440, 900, { leftOpen: true, rightOpen: true }).underCapsuleWidth).toBe(616)
+  })
+})
+
+// #634: both side panels resize by their inner edge (DESIGN.md "Legato v4" ›
+// Panels). The layout takes the widths they were dragged to and draws them
+// as wide as the window allows.
+describe('resizable panels', () => {
+  const both = { leftOpen: true, rightOpen: true }
+
+  function token(name: string): number {
+    const value = tokensCss.match(new RegExp(`\\s${name}:\\s*(\\d+)px;`))?.[1]
+    if (value == null) throw new Error(`tokens.css has no ${name}`)
+    return Number(value)
+  }
+
+  it('has the limits tokens.css names', () => {
+    expect(PANEL_LIMITS.left).toEqual({
+      min: token('--left-panel-min'),
+      default: token('--left-panel-width'),
+      max: token('--left-panel-max'),
+    })
+    expect(PANEL_LIMITS.right).toEqual({
+      min: token('--right-panel-min'),
+      default: token('--right-panel-width'),
+      max: token('--right-panel-max'),
+    })
+    expect(PANEL_LIMITS).toEqual({ left: { min: 280, default: 320, max: 480 }, right: { min: 320, default: 360, max: 560 } })
+    expect(STAGE_MIN).toBe(token('--stage-min'))
+    expect(DETAILS_WIDE).toBe(token('--details-wide'))
+    expect(GRIP_WIDTH).toBe(token('--grip-width'))
+  })
+
+  it('changes nothing for someone who never drags', () => {
+    for (const panels of PANELS) {
+      for (const width of [1100, 1280, 1440, 2560]) {
+        const layout = computeShellLayout(width, 900, panels)
+        expect(computeShellLayout(width, 900, { ...panels, panelWidths: { left: 320, right: 360 } })).toEqual(layout)
+        expect(layout.leftPanelWidth).toBe(320)
+        expect(layout.rightPanelWidth).toBe(360)
+        expect(layout.wide).toBe(false)
+      }
+    }
+    expect(computeShellLayout(1440, 900, both).leftOccupancy).toBe(396)
+    expect(computeShellLayout(1440, 900, both).rightOccupancy).toBe(380)
+  })
+
+  it('takes the drawn widths out of the free space and centres between them', () => {
+    const layout = computeShellLayout(1920, 1080, { ...both, panelWidths: { left: 392, right: 440 } })
+    expect(layout.leftPanelWidth).toBe(392)
+    expect(layout.rightPanelWidth).toBe(440)
+    expect(layout.leftOccupancy).toBe(68 + 8 + 392)
+    expect(layout.rightOccupancy).toBe(440 + 12 + 8)
+    expect(layout.free).toBe(1920 - 468 - 460)
+    expect(layout.cx).toBe((468 + 1920 - 460) / 2)
+    expect(layout.playerCx).toBe(layout.cx)
+    expect(layout.capsuleCx).toBe(layout.cx)
+    // The player's parts give way by the same stages as ever.
+    expect(layout.playerParts).toEqual(playerParts(layout.playerWidth))
+  })
+
+  it('is wide from 440', () => {
+    expect(computeShellLayout(1920, 900, { ...both, panelWidths: { left: 320, right: 439 } }).wide).toBe(false)
+    expect(computeShellLayout(1920, 900, { ...both, panelWidths: { left: 320, right: 440 } }).wide).toBe(true)
+  })
+
+  it('lets a drag go no wider than leaves the stage 420px, nor past the max', () => {
+    // 1280, both at their defaults: the left panel may take 1280 - 380 - 76
+    // - 420, the details panel 1280 - 396 - 20 - 420.
+    const layout = computeShellLayout(1280, 800, both)
+    expect(panelDragMax('left', layout)).toBe(404)
+    expect(panelDragMax('right', layout)).toBe(444)
+    const dragged = computeShellLayout(1280, 800, { ...both, panelWidths: { left: 320, right: 444 } })
+    expect(dragged.rightPanelWidth).toBe(444)
+    expect(dragged.free).toBe(STAGE_MIN)
+    // At 1440 both reach their max first.
+    expect(panelDragMax('left', computeShellLayout(1440, 900, both))).toBe(480)
+    expect(panelDragMax('right', computeShellLayout(1440, 900, both))).toBe(560)
+    // Only the rail beside it: the max is the limit.
+    expect(panelDragMax('right', computeShellLayout(1440, 900, { leftOpen: false, rightOpen: true }))).toBe(560)
+  })
+
+  it('never takes a panel under its default at the narrowest window, so a drag there changes nothing', () => {
+    const layout = computeShellLayout(1100, 700, both)
+    expect(panelDragMax('left', layout)).toBe(320)
+    expect(panelDragMax('right', layout)).toBe(360)
+  })
+
+  it('draws both at their defaults at 1100 with both open, whatever they were dragged to', () => {
+    const reference = computeShellLayout(1100, 700, both)
+    for (const panelWidths of [
+      { left: 480, right: 560 },
+      { left: 480, right: 360 },
+      { left: 320, right: 560 },
+      { left: 400, right: 400 },
+    ]) {
+      const layout = computeShellLayout(1100, 700, { ...both, panelWidths })
+      expect(layout.leftPanelWidth).toBe(320)
+      expect(layout.rightPanelWidth).toBe(360)
+      expect(layout).toEqual({ ...reference })
+    }
+  })
+
+  it('keeps a panel dragged under its default there', () => {
+    const layout = computeShellLayout(1100, 700, { ...both, panelWidths: { left: 280, right: 320 } })
+    expect(layout.leftPanelWidth).toBe(280)
+    expect(layout.rightPanelWidth).toBe(320)
+  })
+
+  it('draws a stored 480 left panel narrower at 1280 beside the details panel, and gives it back at 1440', () => {
+    const panelWidths = { left: 480, right: 360 }
+    const narrow = computeShellLayout(1280, 800, { ...both, panelWidths })
+    // 1280 - 380 - 76 - 420
+    expect(narrow.leftPanelWidth).toBe(404)
+    expect(narrow.free).toBe(STAGE_MIN)
+    expect(computeShellLayout(1440, 900, { ...both, panelWidths }).leftPanelWidth).toBe(480)
+    // The details panel closing gives it back too.
+    expect(computeShellLayout(1280, 800, { leftOpen: true, rightOpen: false, panelWidths }).leftPanelWidth).toBe(480)
+  })
+
+  it('narrows the wider panel first, down to its default, then the other', () => {
+    const panelWidths = { left: 400, right: 500 }
+    // Room over the defaults: width - 396 - 380 - 420. The left keeps its
+    // 80 over until the details panel has given back all 140 of its own.
+    expect(drawnPanelWidths(1416, panelWidths, { left: true, right: true })).toEqual({ left: 400, right: 500 })
+    expect(drawnPanelWidths(1376, panelWidths, { left: true, right: true })).toEqual({ left: 400, right: 460 })
+    expect(drawnPanelWidths(1300, panelWidths, { left: true, right: true })).toEqual({ left: 400, right: 384 })
+    expect(drawnPanelWidths(1276, panelWidths, { left: true, right: true })).toEqual({ left: 400, right: 360 })
+    expect(drawnPanelWidths(1250, panelWidths, { left: true, right: true })).toEqual({ left: 374, right: 360 })
+    expect(drawnPanelWidths(1196, panelWidths, { left: true, right: true })).toEqual({ left: 320, right: 360 })
+    expect(drawnPanelWidths(1100, panelWidths, { left: true, right: true })).toEqual({ left: 320, right: 360 })
+    // The left wider: it goes first.
+    expect(drawnPanelWidths(1300, { left: 470, right: 380 }, { left: true, right: true })).toEqual({ left: 404, right: 380 })
+    // A tie: the left goes first, so the details panel keeps its wide layout.
+    expect(drawnPanelWidths(1300, { left: 450, right: 450 }, { left: true, right: true })).toEqual({ left: 334, right: 450 })
+  })
+
+  it('never leaves the stage under 420 while either panel is over its default', () => {
+    const stored = [
+      { left: 480, right: 560 },
+      { left: 280, right: 560 },
+      { left: 480, right: 320 },
+      { left: 440, right: 440 },
+    ]
+    for (const panelWidths of stored) {
+      for (const panels of PANELS) {
+        for (let width = 1100; width <= 2560; width += 4) {
+          const layout = computeShellLayout(width, 900, { ...panels, panelWidths })
+          const label = `${width}, ${JSON.stringify(panels)}, ${JSON.stringify(panelWidths)}`
+          expect(layout.leftPanelWidth, label).toBeLessThanOrEqual(panelWidths.left)
+          expect(layout.rightPanelWidth, label).toBeLessThanOrEqual(panelWidths.right)
+          expect(layout.leftPanelWidth, label).toBeGreaterThanOrEqual(Math.min(panelWidths.left, 320))
+          expect(layout.rightPanelWidth, label).toBeGreaterThanOrEqual(Math.min(panelWidths.right, 360))
+          const over = (panels.leftOpen && layout.leftPanelWidth > 320) || (panels.rightOpen && layout.rightPanelWidth > 360)
+          if (over) expect(layout.free, label).toBeGreaterThanOrEqual(STAGE_MIN)
+          // Whatever a drag could reach from here is a width it draws at.
+          if (panels.leftOpen) expect(layout.leftPanelWidth, label).toBeLessThanOrEqual(panelDragMax('left', layout))
+          if (panels.rightOpen) expect(layout.rightPanelWidth, label).toBeLessThanOrEqual(panelDragMax('right', layout))
+        }
+      }
+    }
+  })
+
+  it('reports a closed panel at the width it would open at', () => {
+    const layout = computeShellLayout(1280, 800, { leftOpen: false, rightOpen: true, panelWidths: { left: 480, right: 360 } })
+    expect(layout.leftOccupancy).toBe(68)
+    expect(layout.leftPanelWidth).toBe(404)
+    expect(panelOpen('left', layout)).toBe(false)
+    expect(panelOpen('right', layout)).toBe(true)
+  })
+
+  it('keeps the player clear of a dragged details panel while the transport fits beside it', () => {
+    for (const right of [320, 400, 480, 560]) {
+      for (let width = 1100; width <= 2560; width += 2) {
+        const layout = computeShellLayout(width, 900, { leftOpen: true, rightOpen: true, panelWidths: { left: 320, right } })
+        const panelLeft = width - INSET - layout.rightPanelWidth
+        expect(layout.playerCx + layout.playerWidth / 2, `${width}, ${right}`).toBeLessThanOrEqual(panelLeft - 32)
+      }
+    }
   })
 })
