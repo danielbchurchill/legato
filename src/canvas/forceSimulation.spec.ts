@@ -266,3 +266,134 @@ describe('createForceSimulation — a saved layout (#274)', () => {
     for (const node of sim.nodesByKey.values()) expect(node.fx ?? null).toBeNull()
   })
 })
+
+// Legato v4 (#638): "Keep lines clear" and nodes someone placed.
+describe('createForceSimulation — lines keep clear and placed nodes (#638)', () => {
+  const settle = (sim: ReturnType<typeof createForceSimulation>) => {
+    while (sim.simulation.alpha() >= sim.simulation.alphaMin()) sim.simulation.tick()
+  }
+
+  it('has no clearance force while "Keep lines clear" is off, and has one while it is on', () => {
+    const sim = createForceSimulation(() => {})
+    expect(sim.simulation.force('clearance')).toBeUndefined()
+    sim.setLineClearance(true)
+    expect(sim.simulation.force('clearance')).toBeDefined()
+    sim.setLineClearance(false)
+    expect(sim.simulation.force('clearance')).toBeUndefined()
+  })
+
+  it('settles the map again when the switch moves, as a slider does, but not before anything is on it', () => {
+    const sim = createForceSimulation(() => {})
+    sim.simulation.stop()
+    sim.setLineClearance(true)
+    expect(sim.simulation.alpha()).toBe(1)
+    sim.simulation.alpha(0)
+    sim.sync(
+      [
+        { key: 'a', x: 0, y: 0, radius: 3, atRest: true },
+        { key: 'b', x: 50, y: 0, radius: 3, atRest: true },
+      ],
+      [{ source: 'a', target: 'b' }],
+    )
+    // A saved layout runs no physics, clearance or not.
+    expect(sim.simulation.alpha()).toBe(0)
+    sim.setLineClearance(false)
+    expect(sim.simulation.alpha()).toBeGreaterThan(0.3)
+    sim.simulation.stop()
+  })
+
+  it('moves an unrelated node off a line while it settles', () => {
+    const sim = createForceSimulation(() => {})
+    sim.simulation.stop()
+    sim.setParams({ centerStrength: 0, repelStrength: 0, linkStrength: 0, linkDistance: 80 })
+    sim.setClusters((key) => (key === 'track' || key === 'artist' ? 1 : null))
+    sim.setLineClearance(true)
+    sim.sync(
+      [
+        { key: 'artist', x: 0, y: 0, radius: 5 },
+        { key: 'track', x: 4, y: 30, radius: 3 },
+        { key: 'producer', x: 0, y: 0, radius: 3 },
+        { key: 'far', x: 300, y: 0, radius: 3 },
+        { key: 'stranger', x: 150, y: 0.5, radius: 3 },
+      ].map((n) => (n.key === 'producer' ? { ...n, x: -10 } : n)),
+      [
+        { source: 'track', target: 'artist' },
+        { source: 'producer', target: 'far' },
+      ],
+    )
+    sim.simulation.stop()
+    settle(sim)
+    const stranger = sim.nodesByKey.get('stranger')!
+    const producer = sim.nodesByKey.get('producer')!
+    const far = sim.nodesByKey.get('far')!
+    // Distance from the stranger to the producer's line, after the settle.
+    const dx = far.x! - producer.x!
+    const dy = far.y! - producer.y!
+    const off = Math.abs(dy * (stranger.x! - producer.x!) - dx * (stranger.y! - producer.y!)) / Math.hypot(dx, dy)
+    expect(off).toBeGreaterThan(3 + 6 - 1)
+  })
+
+  it('holds a placed node where it was dropped, through a settle and a tidy, until it is released', () => {
+    const sim = createForceSimulation(() => {})
+    sim.simulation.stop()
+    sim.sync(
+      [
+        { key: 'a', x: 0, y: 0, radius: 5, placed: true },
+        { key: 'b', x: 400, y: 0, radius: 5 },
+      ],
+      [{ source: 'a', target: 'b' }],
+    )
+    sim.simulation.stop()
+    settle(sim)
+    const a = sim.nodesByKey.get('a')!
+    expect([a.x, a.y]).toEqual([0, 0])
+
+    // Released: the link pulls it toward b.
+    sim.setPlaced(new Set(), 'local')
+    sim.simulation.stop()
+    expect(sim.simulation.alpha()).toBeGreaterThan(0.3)
+    settle(sim)
+    expect(a.x).toBeGreaterThan(20)
+  })
+
+  it('places a node from where it is, and a placed node still keeps others off it', () => {
+    const sim = createForceSimulation(() => {})
+    sim.simulation.stop()
+    sim.sync(
+      [
+        { key: 'a', x: 0, y: 0, radius: 5 },
+        { key: 'b', x: 1, y: 0, radius: 5 },
+      ],
+      [],
+    )
+    sim.simulation.stop()
+    sim.setPlaced(new Set(['a']), 'local')
+    settle(sim)
+    const a = sim.nodesByKey.get('a')!
+    const b = sim.nodesByKey.get('b')!
+    expect([a.x, a.y]).toEqual([0, 0])
+    expect(Math.hypot(b.x! - a.x!, b.y! - a.y!)).toBeGreaterThan(5 + 5)
+  })
+
+  it('a tidy lets every placed node go and settles the whole map once', () => {
+    const sim = createForceSimulation(() => {})
+    sim.simulation.stop()
+    sim.sync(
+      [
+        { key: 'a', x: 0, y: 0, radius: 5, placed: true, atRest: true },
+        { key: 'b', x: 400, y: 0, radius: 5, placed: true, atRest: true },
+        { key: 'c', x: 0, y: 400, radius: 5, atRest: true },
+      ],
+      [{ source: 'a', target: 'b' }],
+    )
+    expect(sim.simulation.alpha()).toBe(0)
+    sim.setPlaced(new Set(), 'all')
+    sim.simulation.stop()
+    expect(sim.nodesByKey.get('a')!.fx).toBeNull()
+    expect(sim.nodesByKey.get('b')!.fx).toBeNull()
+    // The whole map, not only the released nodes' neighbourhood: c, which
+    // neighbours neither, isn't held.
+    expect(sim.nodesByKey.get('c')!.fx).toBeUndefined()
+    expect(sim.simulation.alpha()).toBeGreaterThan(0.3)
+  })
+})
