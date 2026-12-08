@@ -1,9 +1,13 @@
+import { useContext, useState } from 'react'
 import { Chip } from '../ui/Chip'
 import { Slider } from '../ui/Slider'
 import { Switch } from '../ui/Switch'
 import { Tabs } from '../ui/Tabs'
 import { SectionLabel } from '../ui/SectionLabel'
 import { Button } from '../ui/Button'
+import { AlertDialog } from '../ui/Dialog'
+import { ToastContext } from '../ui/toastContext'
+import { tidyMap, usePlacements } from '../canvas/placed'
 import type { MapPresetId } from '../canvas/mapPresets'
 import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
@@ -25,7 +29,10 @@ import { MAP_LAYOUTS, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOptionDefault
  *
  * Under the switches is the key to the line colours (MAP_LINES): what a
  * track's lines lead to. It's the one place the app says what they mean,
- * and it names only the lines the map is drawing (useMapLines). */
+ * and it names only the lines the map is drawing (useMapLines).
+ *
+ * At the foot, beside Restore defaults, "Tidy map" (Legato v4, #638) gives
+ * every dot someone dragged into place back to the layout. */
 
 type MapOptionsProps = {
   settings: Settings
@@ -88,9 +95,43 @@ export function MapOptions({ settings, updateSettings, mapPresets }: MapOptionsP
         ))}
       </div>
 
-      <Button onClick={() => void updateSettings(mapOptionDefaults())} className="self-start">
-        Restore defaults
+      <div className="flex flex-wrap gap-[8px] self-start">
+        <Button onClick={() => void updateSettings(mapOptionDefaults())}>Restore defaults</Button>
+        <TidyMapButton />
+      </div>
+    </>
+  )
+}
+
+/* "Tidy map" (#638): releases every dot someone dragged into place and
+ * settles the whole map once, on every device showing it (placed.ts). It
+ * can't be undone, so it asks first, saying how many it lets go, with
+ * cancel focused. With nothing placed there's nothing to tidy. Rebuild map,
+ * in Settings, is still the fresh start; the handoff had this beside it,
+ * but the map options are where you watch the map change. */
+export function TidyMapButton() {
+  const { ids } = usePlacements()
+  const [confirming, setConfirming] = useState(false)
+  const toast = useContext(ToastContext)
+  const count = ids.size
+  const tidy = async () => {
+    setConfirming(false)
+    if (!(await tidyMap(ids))) toast?.show({ title: "couldn't tidy the map", description: "couldn't reach Legato's server." })
+  }
+  return (
+    <>
+      <Button onClick={() => setConfirming(true)} disabled={count === 0}>
+        Tidy map
       </Button>
+      <AlertDialog
+        open={confirming}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => void tidy()}
+        title={`Release ${count} placed ${count === 1 ? 'dot' : 'dots'}?`}
+        description={`${count === 1 ? 'The dot' : 'Each dot'} you dragged into place goes back to the layout, and the map settles once. This can't be undone.`}
+        confirmLabel="Tidy map"
+        destructive
+      />
     </>
   )
 }

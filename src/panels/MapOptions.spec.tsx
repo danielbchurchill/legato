@@ -9,6 +9,7 @@ import type { Settings } from '../hooks/useSettings'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
 import type { GraphEdge, GraphNode } from '../canvas/useGraphData'
 import { MapOptions } from './MapOptions'
+import { resetPlacementsForTest } from '../canvas/placed'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -57,8 +58,8 @@ const EDGES = [
   [12, 75, 'mixed_by'],
 ] as const
 
-function graph(): GraphData {
-  const nodes = NODES.map(([id, type]) => ({ id, type }) as GraphNode)
+function graph(placed: number[] = []): GraphData {
+  const nodes = NODES.map(([id, type]) => ({ id, type, placed: placed.includes(id) ? 1 : 0 }) as GraphNode)
   return {
     nodes,
     edges: EDGES.map(([from, to, type], i) => ({ id: i + 1, from_node: from, to_node: to, type }) as GraphEdge),
@@ -68,7 +69,7 @@ function graph(): GraphData {
   }
 }
 
-function render(settings: Settings) {
+function render(settings: Settings, placed: number[] = []) {
   const updateSettings = vi.fn(async (_partial: Settings) => undefined)
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -78,7 +79,7 @@ function render(settings: Settings) {
     root.render(
       createElement(
         GraphDataContext.Provider,
-        { value: graph() },
+        { value: graph(placed) },
         createElement(MapOptions, { settings, updateSettings, mapPresets: fakePresets(settings) }),
       ),
     ),
@@ -184,5 +185,37 @@ describe('the map options popover (#467)', () => {
       showOtherPeople: 'false',
       showTracks: 'true',
     })
+  })
+})
+
+// Legato v4 (#638): "Tidy map" releases every dot someone placed, beside
+// Restore defaults.
+describe('Tidy map (#638)', () => {
+  it('sits beside Restore defaults, and is off while nothing is placed', () => {
+    const { chip } = render({})
+    expect(chip('Tidy map').disabled).toBe(true)
+    expect(chip('Tidy map').parentElement).toBe(chip('Restore defaults').parentElement)
+  })
+
+  it('asks first, saying how many it releases, with cancel focused, and tidies when told to', async () => {
+    resetPlacementsForTest()
+    const fetch = vi.fn(async () => new Response('{"released":2}', { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0))
+    const { chip } = render({}, [1, 75])
+    expect(chip('Tidy map').disabled).toBe(false)
+
+    act(() => chip('Tidy map').click())
+    const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!
+    expect(dialog.textContent).toContain('Release 2 placed dots?')
+    expect(document.activeElement?.textContent).toBe('cancel')
+    expect(fetch).not.toHaveBeenCalled()
+
+    const confirm = [...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Tidy map')!
+    await act(async () => confirm.click())
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/layout\/tidy$/), expect.objectContaining({ method: 'POST' }))
+    // Nothing left to tidy.
+    expect(chip('Tidy map').disabled).toBe(true)
+    resetPlacementsForTest()
   })
 })

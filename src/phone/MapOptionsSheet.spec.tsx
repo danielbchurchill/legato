@@ -183,3 +183,13 @@ describe("the phone's map options sheet (#467)", () => {
     expect(button('Restore defaults').className).toContain('touch-target')
   })
 })
+
+// Legato v4 (#638): "Tidy map", as the desktop's popover has it.
+describe("Tidy map on the phone's sheet (#638)", () => {
+  it('sits beside Restore defaults, sized for a finger, and is off while nothing is placed', () => {
+    const { button } = render({})
+    expect(button('Tidy map').parentElement).toBe(button('Restore defaults').parentElement)
+    expect(button('Tidy map').className).toContain('touch-target')
+    expect(button('Tidy map').disabled).toBe(true)
+  })
+})

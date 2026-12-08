@@ -18,6 +18,10 @@ export type GraphNode = {
    * null until it has. See savedLayout.ts. */
   settled_x: number | null
   settled_y: number | null
+  /** 1 when someone dropped this node by hand and the map holds it there
+   * (Legato v4, #638). A server from before sends nothing: not placed.
+   * Read it through placed.ts, which lays this session's changes over it. */
+  placed?: number | boolean
   /** sha1 of the art this node displays — its own, or whatever it inherits
    * (a track's album, an artist's most-represented album). Null when there
    * is no art anywhere in that chain. Names the image rather than just
