@@ -1,37 +1,48 @@
 import add from '../assets/icons/add.svg?raw'
 import arrowLeft from '../assets/icons/arrow-left.svg?raw'
 import arrowSwap from '../assets/icons/arrow-swap.svg?raw'
+import branch from '../assets/icons/branch.svg?raw'
 import cancel from '../assets/icons/cancel.svg?raw'
 import checkmark from '../assets/icons/checkmark.svg?raw'
 import chevronDown from '../assets/icons/chevron-down.svg?raw'
+import chevronLeft from '../assets/icons/chevron-left.svg?raw'
+import chevronRight from '../assets/icons/chevron-right.svg?raw'
 import chevronUp from '../assets/icons/chevron-up.svg?raw'
 import cloud from '../assets/icons/cloud.svg?raw'
 import computer from '../assets/icons/computer.svg?raw'
 import copy from '../assets/icons/copy.svg?raw'
 import database from '../assets/icons/database.svg?raw'
 import deleteGlyph from '../assets/icons/delete.svg?raw'
+import directions from '../assets/icons/directions.svg?raw'
 import eye from '../assets/icons/eye.svg?raw'
 import fastForward from '../assets/icons/fast-forward.svg?raw'
 import filter from '../assets/icons/filter.svg?raw'
 import globe from '../assets/icons/globe.svg?raw'
 import heart from '../assets/icons/heart.svg?raw'
+import history from '../assets/icons/history.svg?raw'
 import home from '../assets/icons/home.svg?raw'
 import info from '../assets/icons/info.svg?raw'
 import library from '../assets/icons/library.svg?raw'
 import lightbulb from '../assets/icons/lightbulb.svg?raw'
 import list from '../assets/icons/list.svg?raw'
+import location from '../assets/icons/location.svg?raw'
 import map from '../assets/icons/map.svg?raw'
 import more from '../assets/icons/more.svg?raw'
 import panelLeftCollapse from '../assets/icons/panel-left-collapse.svg?raw'
+import panelRightContract from '../assets/icons/panel-right-contract.svg?raw'
 import pause from '../assets/icons/pause.svg?raw'
 import pencil from '../assets/icons/pencil.svg?raw'
+import person from '../assets/icons/person.svg?raw'
+import pin from '../assets/icons/pin.svg?raw'
 import play from '../assets/icons/play.svg?raw'
+import pulse from '../assets/icons/pulse.svg?raw'
 import repeat from '../assets/icons/repeat.svg?raw'
 import reverse from '../assets/icons/reverse.svg?raw'
 import search from '../assets/icons/search.svg?raw'
 import settings from '../assets/icons/settings.svg?raw'
 import sliders from '../assets/icons/sliders.svg?raw'
 import spinner from '../assets/icons/spinner.svg?raw'
+import squareDrag from '../assets/icons/square-drag.svg?raw'
 import subtract from '../assets/icons/subtract.svg?raw'
 import tag from '../assets/icons/tag.svg?raw'
 import target from '../assets/icons/target.svg?raw'
@@ -114,42 +125,65 @@ import volumeMute from '../assets/icons/volume-mute.svg?raw'
  * the details panel's metadata tab (#589).
  *
  * `delete` (proicons "Delete", a bin) deletes a track or an album from its
- * details, into the trash (#593). */
+ * details, into the trash (#593).
+ *
+ * Legato v4 (#633) adds eleven, taken from the proicons 4.13.7 package's
+ * own `dist/esm/icons/<Name>Icon.js` rather than redrawn: `history`
+ * (History: the rail's History and the listening trail), `location`
+ * (Location: follow along), `directions` (Directions: the queue as a route),
+ * `pulse` (Pulse: play outward), `branch` (Branch: the path between two),
+ * `square-drag` (SquareDrag: select several), `pin` (Pin: a node you
+ * placed), `chevron-left` and `chevron-right` (ChevronLeft, ChevronRight:
+ * back and forward, siblings, breadcrumb separators), `panel-right-contract`
+ * (PanelRightContract: close the details panel) and `person` (Person:
+ * people, where a glyph has to say it). New code uses the real chevrons;
+ * the places that rotate `chevron-down` today keep doing so. */
 const GLYPHS = {
   add,
   'arrow-left': arrowLeft,
   'arrow-swap': arrowSwap,
+  branch,
   cancel,
   checkmark,
   'chevron-down': chevronDown,
+  'chevron-left': chevronLeft,
+  'chevron-right': chevronRight,
   'chevron-up': chevronUp,
   cloud,
   computer,
   copy,
   database,
   delete: deleteGlyph,
+  directions,
   eye,
   'fast-forward': fastForward,
   filter,
   globe,
   heart,
+  history,
   home,
   info,
   library,
   lightbulb,
   list,
+  location,
   map,
   more,
   'panel-left-collapse': panelLeftCollapse,
+  'panel-right-contract': panelRightContract,
   pause,
   pencil,
+  person,
+  pin,
   play,
+  pulse,
   repeat,
   reverse,
   search,
   settings,
   sliders,
   spinner,
+  'square-drag': squareDrag,
   subtract,
   tag,
   target,
