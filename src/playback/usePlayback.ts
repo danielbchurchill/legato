@@ -56,6 +56,7 @@ export type QueueSource =
   | { kind: 'playlist'; playlistId: number }
   | { kind: 'artist'; nodeId: number; name: string }
   | { kind: 'library' }
+  | { kind: 'session'; sessionId: string }
 export type ReplayGainMode = 'track' | 'album' | 'off'
 // Issue #125: off -> all -> one, a persisted
 // player setting (App.tsx reads/writes it via useSettings, same as

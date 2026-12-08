@@ -26,6 +26,7 @@ import { isSharedMapSetting, mapSwitchOn } from './panels/mapOptionSettings'
 import { CollectionsPanel } from './panels/CollectionsPanel'
 import { HealthPanel } from './panels/HealthPanel'
 import { InsightsPanel } from './panels/InsightsPanel'
+import { HistoryPanel } from './panels/HistoryPanel'
 import { useMapDraws, useShownRoles } from './panels/mapShow'
 import { SettingsPanel } from './panels/SettingsPanel'
 import { AccountPanel } from './panels/AccountPanel'
@@ -82,6 +83,7 @@ const LIBRARY_ROOTS_RETRY_MS = 3000
 
 const PANEL_LABEL: Record<RailItem, string> = {
   collections: 'Collections',
+  history: 'History',
   health: 'Library health',
   insights: 'Insights',
   settings: 'Settings',
@@ -510,6 +512,8 @@ function Workspace({
       case 'health':
       case 'worklist':
         return <HealthPanel view={leftView} onNavigate={setLeftView} onFocusNode={focusNode} />
+      case 'history':
+        return <HistoryPanel playback={playback} onOpenNode={openDetails} onClose={() => setLeftView(null)} />
       case 'insights':
         return <InsightsPanel onOpenNode={openDetails} onShowOnMap={showOnMap} drawsNode={mapDraws} />
       case 'settings':
