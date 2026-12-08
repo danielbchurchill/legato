@@ -629,7 +629,9 @@ export function CreditsTab({
         <Section key={group} label={group}>
           <ul>
             {members.map((person) => {
-              const isCredit = person.type === 'credit'
+              // Legato v4 (#633): the name leads the row, so names line up
+              // whether or not there's a picture, and nobody gets an empty
+              // circle. A picture, when there is one, is 28px at the end.
               return (
                 <li key={`${person.id}-${person.role}`}>
                   <button
@@ -637,11 +639,6 @@ export function CreditsTab({
                     onClick={() => onFocusNode(person.id)}
                     className="flex h-[48px] w-full items-center gap-[10px] text-left"
                   >
-                    {isCredit ? (
-                      <span className="size-[36px] shrink-0 rounded-full bg-[var(--color-node-credit)] shadow-[var(--shadow-art-edge)]" />
-                    ) : (
-                      <CoverArt nodeId={person.id} size="thumb" radius="round" className="size-[36px]" />
-                    )}
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]">
                         {person.title || NO_VALUE}
@@ -651,6 +648,7 @@ export function CreditsTab({
                     {node.type !== 'recording' && (
                       <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-3)]">{plural(person.count, 'track')}</span>
                     )}
+                    <CoverArt nodeId={person.id} size="thumb" radius="round" absent="none" className="size-[28px]" />
                   </button>
                 </li>
               )

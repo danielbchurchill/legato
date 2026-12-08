@@ -431,10 +431,12 @@ function PagedRows<Row>({
   )
 }
 
-function RowLoading({ size, round = false }: { size: number; round?: boolean }) {
+/* A row still loading, shaped as it'll land: a track's cover, or for a
+ * person (size omitted) no picture at all, since their name leads the row. */
+function RowLoading({ size }: { size?: number }) {
   return (
     <div aria-hidden="true" className="flex h-full items-center gap-[12px] px-[4px]">
-      <Skeleton className={`shrink-0 ${round ? 'rounded-full' : 'rounded-[5px]'}`} style={{ width: size, height: size }} />
+      {size != null && <Skeleton className="shrink-0 rounded-[5px]" style={{ width: size, height: size }} />}
       <span className="flex flex-1 flex-col gap-[6px]">
         <Skeleton className="h-[12px] w-[56%] rounded-[6px]" />
         <Skeleton tone="faint" className="h-[10px] w-[36%] rounded-[6px]" />
@@ -443,12 +445,12 @@ function RowLoading({ size, round = false }: { size: number; round?: boolean }) 
   )
 }
 
-function RowsLoading({ height, size, round, label }: { height: number; size: number; round?: boolean; label: string }) {
+function RowsLoading({ height, size, label }: { height: number; size?: number; label: string }) {
   return (
     <div aria-busy="true" aria-label={label} className="flex flex-col">
       {Array.from({ length: 8 }, (_, i) => (
         <div key={i} style={{ height, opacity: Math.max(0.25, 1 - i * 0.1) }}>
-          <RowLoading size={size} round={round} />
+          <RowLoading size={size} />
         </div>
       ))}
     </div>
@@ -541,17 +543,14 @@ function Tracks({ playback, onOpenNode }: { playback: Playback; onOpenNode: (id:
   )
 }
 
-/* A person as the handoff's search results draw one: a round avatar in the
- * map's credit colour, the name over what they did, and their track count
- * in mono. What they did is every role they hold, in the Words table's
- * nouns, "producer · mixer" (#603). */
+/* A person: the name over what they did, and their track count in mono.
+ * What they did is every role they hold, in the Words table's nouns,
+ * "producer · mixer" (#603). Legato v4 (#633): the name leads the row, so
+ * names line up whether or not there's a picture, and nobody gets an empty
+ * circle; a picture, when there is one, is 28px at the row's end. */
 const PersonRow = memo(function PersonRow({ person, onOpen }: { person: CreditRow; onOpen: (id: number) => void }) {
   return (
     <button type="button" onClick={() => onOpen(person.id)} className="flex h-full w-full items-center gap-[12px] px-[4px] text-left">
-      <span
-        aria-hidden="true"
-        className="size-[48px] shrink-0 rounded-full bg-[var(--color-node-credit)] shadow-[var(--shadow-art-edge)]"
-      />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-[15px] leading-[20px] font-medium text-[var(--color-ink)]">{person.name}</span>
         <span className="truncate text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-ink-2)]">
@@ -559,6 +558,7 @@ const PersonRow = memo(function PersonRow({ person, onOpen }: { person: CreditRo
         </span>
       </span>
       <span className="mono shrink-0 text-mono text-[var(--color-ink-3)]">{plural(person.tracks, 'track')}</span>
+      <CoverArt nodeId={person.id} size="thumb" radius="round" absent="none" className="size-[28px]" />
     </button>
   )
 })
@@ -584,7 +584,7 @@ function Credits({ onOpen }: { onOpen: (id: number) => void }) {
       />
       <Scroller scrollRef={scrollRef} label="People">
         {loading ? (
-          waitVisible && <RowsLoading height={PERSON_ROW} size={48} round label="Loading people" />
+          waitVisible && <RowsLoading height={PERSON_ROW} label="Loading people" />
         ) : total === 0 ? (
           <LibraryEmpty
             title="No people yet"
@@ -598,7 +598,7 @@ function Credits({ onOpen }: { onOpen: (id: number) => void }) {
             total={total}
             ensureRange={ensureRange}
             rowHeight={PERSON_ROW}
-            pending={<RowLoading size={48} round />}
+            pending={<RowLoading />}
             renderRow={(person) => <PersonRow person={person} onOpen={onOpen} />}
           />
         )}

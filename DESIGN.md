@@ -102,6 +102,8 @@ The lyrics scroller shows no scrollbar unless the pointer is over the lyrics. `S
 
 Nobody gets an empty circle, and nobody gets a circle filled with the credit colour standing in for a face. In any list of people the **name leads the row**, so names line up whether or not there's a photo, and a photo, when there is one, is a 28px circle at the row's end. This holds in credits, search and both library layouts.
 
+As built (#633): the details panel's credits (on the desktop and in the phone's sheet), the palette's people, the phone's people list and the phone's search results. Nothing yet says whether someone has a picture, so `CoverArt absent="none"` asks for it and draws the circle only once it has loaded, and nothing at all for a 404; a list's loading rows draw no circle either. As on the board, the picture follows the count with no slot kept for it, so a count moves left when a picture arrives. A person who is search's top result keeps the picture where the top result always had it, or none. The phone's header for a person has no image slot. Artists keep their round covers, which borrow an album's when there's no photo.
+
 ### Lines keep clear
 
 > A line never passes through a dot or a label of another cluster, or of a person it doesn't connect to.

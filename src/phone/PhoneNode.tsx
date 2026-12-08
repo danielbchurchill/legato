@@ -121,12 +121,9 @@ function Header({ details, node, playback, onOpenNode }: NodeSheetProps & { deta
   return (
     <div className="relative flex flex-col px-[20px] pt-[2px]">
       <div className="flex items-end gap-[14px]">
-        {credit ? (
-          <span
-            aria-hidden="true"
-            className="size-[88px] shrink-0 rounded-full bg-[var(--color-node-credit)] shadow-[var(--shadow-art-edge)]"
-          />
-        ) : (
+        {/* Legato v4 (#633): a person has no image slot, so nothing blank
+         * stands in for one. */}
+        {!credit && (
           <CoverArt
             nodeId={detail.id}
             size="full"

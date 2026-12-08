@@ -229,9 +229,10 @@ function GroupLabel({ children, first = false }: { children: ReactNode; first?: 
   return <SectionLabel className={`px-[4px] ${first ? 'pt-[4px] pb-[6px]' : 'pt-[16px] pb-[4px]'}`}>{children}</SectionLabel>
 }
 
-/* A row: an album or a person at 60px with a 48px cover or avatar, a track
- * at 52px with a 40px cover and its duration. A track's title is regular
- * weight; everything else's is 500. */
+/* A row: an artist or an album at 60px with a 48px cover or photo, a track
+ * at 52px with a 40px cover and its duration, and a person at 60px, their
+ * name first, then their track count and a 28px picture when they have
+ * one. A track's title is regular weight; everything else's is 500. */
 function ResultRow({
   item,
   subtitle,
@@ -248,6 +249,7 @@ function ResultRow({
   onOpen: () => void
 }) {
   const track = item.kind === 'recording'
+  const person = item.kind === 'credit'
   return (
     <button
       type="button"
@@ -255,7 +257,9 @@ function ResultRow({
       {...holdProps}
       className={`flex w-full items-center gap-[12px] rounded-[var(--radius-control)] px-[4px] text-left transition-colors duration-[var(--motion-fast)] data-[held]:bg-[var(--color-wash-2)] ${track ? 'h-[52px]' : 'h-[60px]'}`}
     >
-      <Artwork item={item} size={track ? 40 : 48} />
+      {/* Legato v4 (#633): a person's name leads the row, so people's names
+       * line up whether or not they have a picture. */}
+      {!person && <Artwork item={item} size={track ? 40 : 48} />}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={`truncate text-[15px] leading-[20px] text-[var(--color-ink)] ${track ? '' : 'font-medium'}`}>{item.title}</span>
         <span className="truncate text-secondary text-[var(--color-ink-2)]">{subtitle}</span>
@@ -267,13 +271,14 @@ function ResultRow({
           {trailing}
         </span>
       )}
+      {person && <CoverArt nodeId={item.id} size="thumb" radius="round" absent="none" className="size-[28px]" />}
     </button>
   )
 }
 
-/* Covers are square with the art radius (5px on a track's 40px); people are
- * round: an artist's photo, a producer or engineer in the map's credit
- * colour, since they have no picture. */
+/* Covers are square with the art radius (5px on a track's 40px); an artist
+ * is round. A person is round too, and only when they have a picture: no
+ * circle stands in for one (Legato v4, #633). */
 function Artwork({ item, size }: { item: Item; size: number }) {
   if (item.kind === 'playlist') {
     return (
@@ -286,13 +291,7 @@ function Artwork({ item, size }: { item: Item; size: number }) {
     )
   }
   if (item.kind === 'credit') {
-    return (
-      <span
-        aria-hidden="true"
-        className="shrink-0 rounded-full bg-[var(--color-node-credit)] shadow-[var(--shadow-art-edge)]"
-        style={{ width: size, height: size }}
-      />
-    )
+    return <CoverArt nodeId={item.id} size="thumb" radius="round" absent="none" style={{ width: size, height: size }} />
   }
   return (
     <CoverArt

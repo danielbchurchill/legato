@@ -387,6 +387,8 @@ function Artwork({ item, size }: { item: Item; size: number }) {
       nodeId={item.id}
       size="thumb"
       radius={round ? 'round' : size <= 32 ? 'sm' : 'art'}
+      // Legato v4 (#633): a person without a picture gets no circle.
+      absent={item.kind === 'credit' ? 'none' : 'wash'}
       className="shrink-0"
       style={{ width: size, height: size }}
     />
@@ -485,7 +487,16 @@ function ResultRow({
   onMenu: (anchor: HTMLElement | { x: number; y: number }, focus: 'first' | 'menu') => void
 }) {
   const track = item.kind === 'recording'
+  // Legato v4 (#633): a person's name leads the row, so the people's names
+  // line up whether or not they have a picture, and a picture, when there
+  // is one, is 28px at the row's end.
+  const person = item.kind === 'credit'
   const menuable = musicTarget(item) != null
+  const end = selected ? (
+    <Kbd>↵</Kbd>
+  ) : duration ? (
+    <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{duration}</span>
+  ) : null
   return (
     <div
       onPointerMove={onHover}
@@ -502,22 +513,27 @@ function ResultRow({
         tabIndex={-1}
         onClick={onOpen}
         className={`grid min-w-0 flex-1 items-center gap-[10px] px-[8px] text-left ${
-          track ? 'h-[44px] grid-cols-[32px_minmax(0,1fr)_auto]' : 'h-[48px] grid-cols-[40px_minmax(0,1fr)_auto]'
+          track
+            ? 'h-[44px] grid-cols-[32px_minmax(0,1fr)_auto]'
+            : person
+              ? 'h-[48px] grid-cols-[minmax(0,1fr)_auto]'
+              : 'h-[48px] grid-cols-[40px_minmax(0,1fr)_auto]'
         }`}
       >
-        <Artwork item={item} size={track ? 32 : 40} />
+        {!person && <Artwork item={item} size={track ? 32 : 40} />}
         <span className="flex min-w-0 flex-col">
           <span title={item.title} className="truncate text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]">
             {item.title}
           </span>
           <span className="truncate text-small text-[var(--color-ink-2)]">{subtitle}</span>
         </span>
-        {selected ? (
-          <Kbd>↵</Kbd>
-        ) : duration ? (
-          <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{duration}</span>
+        {person ? (
+          <span className="flex items-center gap-[10px]">
+            {end}
+            <CoverArt nodeId={item.id} size="thumb" radius="round" absent="none" className="size-[28px]" />
+          </span>
         ) : (
-          <span />
+          (end ?? <span />)
         )}
       </button>
       {menuable && (selected || picking || menuOpen) && (
