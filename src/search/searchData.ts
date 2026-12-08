@@ -6,6 +6,7 @@ import { useReconnectEpoch } from '../connect/reconnect'
 import type { usePlayback } from '../playback/usePlayback'
 import type { MusicTarget } from '../panels/musicActions'
 import { CREDIT_ROLE_NOUNS } from '../library/types'
+import { parseCommandQuery } from './commands'
 
 /* What a search finds, for both of its surfaces: the desktop's palette and
  * the phone's search (#389). Both ask /search for the matches and take the
@@ -93,9 +94,11 @@ export type SearchResults = {
 }
 
 /** `enabled` false asks for nothing: the phone's search keeps this mounted
- * while it's closed. Opening it again lists the playlists afresh. */
+ * while it's closed. Opening it again lists the playlists afresh. A query
+ * with ">" first finds no music, as it asks for commands alone. */
 export function useSearchResults(query: string, enabled = true): SearchResults {
-  const { hits, pending } = useSearch(enabled ? query : '')
+  // A query with ">" first asks for commands alone (#641): no music.
+  const { hits, pending } = useSearch(enabled && !parseCommandQuery(query).commandsOnly ? query : '')
   const playlists = usePlaylists(enabled)
   const items = useMemo(() => {
     if (!hits) return []

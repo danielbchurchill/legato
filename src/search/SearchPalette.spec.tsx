@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react'
+import { act, createElement, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
@@ -7,6 +7,8 @@ import type { GraphEdge, GraphNode } from '../canvas/useGraphData'
 import type { usePlayback } from '../playback/usePlayback'
 import { ToastProvider } from '../ui/Toast'
 import { SearchPalette } from './SearchPalette'
+import { registerCommands, type CommandContext } from './commands'
+import { readRecentSearches } from './recents'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -47,6 +49,7 @@ const nodes = [
   node(4, 'recording', 'Highway Blues'),
   node(5, 'credit', 'Dylan Faders'),
   node(6, 'credit', 'Dylan Desk'),
+  node(7, 'artist', 'Dylan Quinn'),
 ]
 const edges = [
   edge(1, 3, 1, 'performed_by'),
@@ -62,12 +65,15 @@ const ARTIST_AND_ALBUM = [
   { id: 2, type: 'release', title: 'Dylan Moss Live' },
 ]
 let searchHits: { id: number; type: string; title: string }[] = ARTIST_AND_ALBUM
+let playlistList: { id: number; name: string; track_count: number }[] = []
 const graph: GraphData = { nodes, edges, loading: false, refetch: async () => undefined, byId: new Map(nodes.map((n) => [n.id, n])) }
 
 const roots: Root[] = []
 
 beforeEach(() => {
   searchHits = ARTIST_AND_ALBUM
+  playlistList = []
+  localStorage.clear()
   vi.stubGlobal(
     'matchMedia',
     vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })),
@@ -84,7 +90,7 @@ beforeEach(() => {
               { id: 4, title: 'Highway Blues', track_no: 2, canonical_duration_ms: 48_000 },
             ]
           : path.endsWith('/playlists')
-            ? []
+            ? playlistList
             : path.endsWith('/summary')
               ? { releaseDate: '1966-05-16' }
               : null
@@ -110,7 +116,60 @@ function fakePlayback(): Playback {
   } as unknown as Playback
 }
 
-async function search(query: string, playback: Playback, onClose = vi.fn()) {
+type Actions = CommandContext['actions']
+
+function fakeActions(): Actions {
+  return {
+    setViewMode: vi.fn(),
+    openLeft: vi.fn(),
+    shuffleLibrary: vi.fn(),
+    fitMap: vi.fn(),
+    openMapOptions: vi.fn(),
+    setTheme: vi.fn(),
+    setLayoutLocked: vi.fn(),
+  }
+}
+
+/* The palette as App.tsx holds it: Lock layout's state is the app's, and
+ * running the command changes it there. */
+function Harness({
+  playback,
+  onClose,
+  onOpen,
+  actions,
+}: {
+  playback: Playback
+  onClose: () => void
+  onOpen: (id: number) => void
+  actions: Actions
+}) {
+  const [locked, setLocked] = useState(false)
+  const commandContext: Omit<CommandContext, 'topResult'> = {
+    viewMode: 'map',
+    playingNode: graph.byId.get(4)!,
+    selectedNode: null,
+    theme: 'dark',
+    layoutLocked: locked,
+    actions: {
+      ...actions,
+      setLayoutLocked: (next) => {
+        actions.setLayoutLocked(next)
+        setLocked(next)
+      },
+    },
+  }
+  return createElement(SearchPalette, { onClose, onOpen, onOpenPlaylist: () => undefined, playback, commandContext })
+}
+
+function type(input: HTMLInputElement, query: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  act(() => {
+    setter.call(input, query)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function search(query: string, playback: Playback, onClose = vi.fn(), { onOpen = vi.fn(), actions = fakeActions() } = {}) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
@@ -120,25 +179,17 @@ async function search(query: string, playback: Playback, onClose = vi.fn()) {
       createElement(
         ToastProvider,
         null,
-        createElement(
-          GraphDataContext.Provider,
-          { value: graph },
-          createElement(SearchPalette, { onClose, onOpen: () => undefined, onOpenPlaylist: () => undefined, playback }),
-        ),
+        createElement(GraphDataContext.Provider, { value: graph }, createElement(Harness, { playback, onClose, onOpen, actions })),
       ),
     ),
   )
   const input = container.querySelector<HTMLInputElement>('input')!
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-  act(() => {
-    setter.call(input, query)
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  type(input, query)
   // Past the search's debounce, and its answer.
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 200))
   })
-  return { container, input, onClose }
+  return { container, input, onClose, onOpen, actions }
 }
 
 describe('playing an artist from the search palette', () => {
@@ -302,5 +353,124 @@ describe("a result's menu in the search palette", () => {
     expect([...document.querySelectorAll('[role="status"]')].map((t) => t.textContent)).toContain(
       'added to the queueDylan Moss Live · 2 tracks',
     )
+  })
+})
+
+// Legato v4 (#641): commands in the palette.
+describe('commands in the search palette', () => {
+  // A feature's command about the top result, as the outward path (W07)
+  // registers one.
+  registerCommands([
+    {
+      id: 'test.outward',
+      title: (ctx) => `Play outward from ${ctx.topResult!.title}`,
+      icon: 'pulse',
+      when: (ctx) => ctx.topResult != null,
+      run: () => undefined,
+    },
+  ])
+
+  const key = (target: Element, init: KeyboardEventInit) =>
+    act(() => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+    })
+  const labels = (container: Element) => [...container.querySelectorAll('h3')].map((h) => h.textContent)
+  const commandRows = (container: Element) => [...container.querySelectorAll<HTMLElement>('[id^="search-command-"]')]
+  const active = (input: HTMLInputElement) => document.getElementById(input.getAttribute('aria-activedescendant') ?? '')
+
+  it('lists the groups in order, commands last, with a command about the top result', async () => {
+    searchHits = [
+      { id: 1, type: 'artist', title: 'Dylan Moss' },
+      { id: 7, type: 'artist', title: 'Dylan Quinn' },
+      { id: 2, type: 'release', title: 'Dylan Moss Live' },
+      { id: 3, type: 'recording', title: "Dylan's Dream" },
+      { id: 5, type: 'credit', title: 'Dylan Faders' },
+    ]
+    playlistList = [{ id: 9, name: 'Dylan on Sundays', track_count: 4 }]
+    const { container } = await search('dyl', fakePlayback())
+    expect(labels(container)).toEqual(['top result', 'artists', 'albums', 'tracks', 'people', 'playlists', 'commands'])
+    expect(commandRows(container).map((row) => row.textContent)).toEqual(['Play outward from Dylan Moss'])
+  })
+
+  it('flips a toggle on Enter and stays open to show it', async () => {
+    searchHits = []
+    const { input, onClose, actions } = await search('lock', fakePlayback())
+    expect(active(input)?.textContent).toBe('Lock layoutoff')
+    key(input, { key: 'Enter' })
+    expect(actions.setLayoutLocked).toHaveBeenCalledWith(true)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(active(input)?.textContent).toBe('Lock layouton')
+    key(input, { key: 'Enter' })
+    expect(actions.setLayoutLocked).toHaveBeenLastCalledWith(false)
+    expect(active(input)?.textContent).toBe('Lock layoutoff')
+  })
+
+  it('runs any other command on Enter and closes', async () => {
+    searchHits = []
+    const { input, onClose, actions } = await search('settings', fakePlayback())
+    expect(active(input)?.textContent).toContain('Open Settings')
+    key(input, { key: 'Enter' })
+    expect(actions.openLeft).toHaveBeenCalledWith('settings')
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('runs a command on a click', async () => {
+    searchHits = []
+    const { container, onClose, actions } = await search('shuffle', fakePlayback())
+    act(() => commandRows(container)[0]!.click())
+    expect(actions.shuffleLibrary).toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('shows four, then all of them from "all commands"', async () => {
+    searchHits = []
+    const { container, input } = await search('open', fakePlayback())
+    expect(commandRows(container)).toHaveLength(4)
+    const more = document.getElementById('search-all-commands')!
+    expect(more.textContent).toBe('all commands5')
+    for (let i = 0; i < 4; i++) key(input, { key: 'ArrowDown' })
+    expect(active(input)).toBe(more)
+    key(input, { key: 'Enter' })
+    expect(commandRows(container)).toHaveLength(5)
+    expect(document.getElementById('search-all-commands')).toBeNull()
+    // The cursor goes on to the first one it showed.
+    expect(active(input)).toBe(commandRows(container)[4])
+  })
+
+  it('lists commands alone after ">", and asks the server nothing', async () => {
+    const { container } = await search('>', fakePlayback())
+    const asked = vi.mocked(fetch).mock.calls.map(([url]) => String(url))
+    expect(asked.some((url) => url.includes('/search'))).toBe(false)
+    expect(labels(container)).toEqual(['commands'])
+    // Every core command that applies on the map, and no command about a top
+    // result there isn't.
+    expect(commandRows(container).map((row) => row.textContent)).toContain('Go to the library')
+    expect(commandRows(container).map((row) => row.textContent)).not.toContain('Go to the map')
+    expect(commandRows(container).some((row) => row.textContent?.startsWith('Play outward'))).toBe(false)
+    expect(commandRows(container)).toHaveLength(11)
+    expect(container.textContent).toContain('commands only')
+  })
+
+  it('says when no command matches after ">"', async () => {
+    const { container } = await search('> zzz', fakePlayback())
+    expect(container.textContent).toContain('No commands match “zzz”')
+  })
+
+  it('lists recent searches, then four commands, for an empty query', async () => {
+    const { container, input, onOpen } = await search('dyl', fakePlayback())
+    key(input, { key: 'Enter' })
+    expect(onOpen).toHaveBeenCalledWith(1)
+    expect(readRecentSearches().map((item) => item.title)).toEqual(['Dylan Moss'])
+    type(input, '')
+    expect(labels(container)).toEqual(['recent', 'commands'])
+    expect(document.getElementById('search-n1')?.textContent).toContain('Dylan Moss')
+    expect(commandRows(container)).toHaveLength(4)
+    // Lock layout leads until a command has run on this device.
+    expect(commandRows(container)[0]?.textContent).toBe('Lock layoutoff')
+  })
+
+  it('names the new placeholder', async () => {
+    const { input } = await search('', fakePlayback())
+    expect(input.placeholder).toBe('Search, or run a command')
   })
 })

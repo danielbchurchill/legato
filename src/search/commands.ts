@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import type { GraphNode } from '../canvas/useGraphData'
 import type { ViewMode } from '../shell/Capsule'
 import { MOD_KEY_LABEL } from '../shell/keys'
@@ -83,6 +83,9 @@ export type CommandRow = {
   state: 'on' | 'off' | null
   detail: string | null
 }
+
+/** A command row's element id in a search list, for aria-activedescendant. */
+export const commandOptionId = (row: CommandRow) => `search-command-${row.command.id}`
 
 /* ---- The registry ---------------------------------------------------------- */
 
@@ -261,6 +264,21 @@ export function suggestedCommands(ctx: CommandContext, options: MatchOptions & {
 /** How many commands an empty query lists, and a query's group shows
  * before "all commands". */
 export const SUGGESTED_LIMIT = 4
+
+/** What a search surface lists for a query: every command that matches a
+ * query with words in it, or with ">" first; the suggestions for an empty
+ * one. Recency is read once per query, so a toggle run from the list
+ * doesn't move under the cursor; the rows themselves follow the context, so
+ * its state does change. */
+export function useCommandRows(query: string, ctx: CommandContext): { commandsOnly: boolean; text: string; rows: CommandRow[] } {
+  const commands = useRegisteredCommands()
+  const { commandsOnly, text } = parseCommandQuery(query)
+  const [read, setRead] = useState(() => ({ query, recency: readCommandRecency() }))
+  if (read.query !== query) setRead({ query, recency: readCommandRecency() })
+  const recency = read.recency
+  const rows = commandsOnly || text ? matchCommands(text, ctx, { commands, recency }) : suggestedCommands(ctx, { commands, recency })
+  return { commandsOnly, text, rows }
+}
 
 /* ---- The commands that need nothing from other features ---------------------------- */
 
