@@ -31,6 +31,8 @@ import { ServingGroup } from './ServingGroup'
 import { UpdatesGroup } from './UpdatesGroup'
 import { PanelsGroup } from './PanelsGroup'
 import { useRebuildMap } from './useRebuildMap'
+import { mapSwitchOn } from './mapOptionSettings'
+import { useMapModes } from '../canvas/mapModes'
 import { deviceForSaved, type AudioDevice } from '../playback/audioDevices'
 
 /* Settings, as v2's stack of cards: appearance, library, the server,
@@ -382,6 +384,9 @@ export function LegatoSettings({
   const audioDevice = deviceForSaved(settings.audioDevice || '', devices ?? [])?.id ?? (settings.audioDevice || '')
   const hoverDimEnabled = settings.hoverDimEnabled !== 'false'
   const reducedMotionForced = settings.reducedMotionForced === 'true'
+  // The map's modes (#639): this device's, beside the library's own
+  // "keep lines clear", which the map options show too.
+  const mapModes = useMapModes()
 
   return (
     <div className="flex flex-col gap-[10px]">
@@ -660,6 +665,32 @@ export function LegatoSettings({
        * player to drive it yet, so this slot keeps the hover setting that
        * does exist, under its real name. */}
       <SettingsGroup title="map & motion">
+        <SettingsRow label="Follow along when playback starts">
+          <Switch
+            checked={mapModes.prefs.followAlong}
+            onChange={mapModes.setFollowAlongAtStart}
+            accessibilityLabel="Follow along when playback starts: the map keeps the playing track in frame"
+          />
+        </SettingsRow>
+        <SettingsRow label="Show the queue as a route">
+          <Switch checked={mapModes.mode.route} onChange={(on) => mapModes.setMode({ ...mapModes.mode, route: on })} />
+        </SettingsRow>
+        <SettingsRow label="Show the listening trail">
+          <Switch
+            checked={mapModes.mode.trail != null}
+            onChange={(on) => mapModes.setMode({ ...mapModes.mode, trail: on ? (mapModes.mode.trail ?? 'session') : null })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Keep lines clear">
+          <Switch
+            checked={mapSwitchOn(settings, 'keepLinesClear')}
+            onChange={(v) => void updateSettings({ keepLinesClear: String(v) })}
+            accessibilityLabel="Keep lines clear of dots and labels they don't connect"
+          />
+        </SettingsRow>
+        <SettingsRow label="Show the mini-map">
+          <Switch checked={mapModes.prefs.miniMap} onChange={mapModes.setMiniMap} />
+        </SettingsRow>
         <SettingsRow label="Focus on hover">
           <Switch
             checked={hoverDimEnabled}
@@ -667,6 +698,9 @@ export function LegatoSettings({
             accessibilityLabel="Focus what's connected to whatever the pointer rests on, on the map"
           />
         </SettingsRow>
+        <p className="text-small [text-wrap:pretty] text-[var(--color-ink-2)]">
+          Lines bend around dots and labels they don’t connect to. A dot you placed yourself stays where you put it.
+        </p>
         <SettingsRow label="Reduce motion">
           <Switch
             checked={reducedMotionForced}
