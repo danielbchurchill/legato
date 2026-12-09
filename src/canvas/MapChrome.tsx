@@ -19,6 +19,8 @@ type MapToolbarProps = {
   onOpenChange: (open: boolean) => void
 }
 
+const PORTALED_FROM_POPOVER = '[role="listbox"], [role="alertdialog"], [role="dialog"][aria-modal="true"]'
+
 /* Zoom, fit, and the map options. Map settings used to be a whole rail
  * destination; they're about the map, so they live on it. */
 export function MapToolbar({ onZoomIn, onZoomOut, onFit, options, open, onOpenChange: setOpen }: MapToolbarProps) {
@@ -32,7 +34,9 @@ export function MapToolbar({ onZoomIn, onZoomOut, onFit, options, open, onOpenCh
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Element
       // A select's listbox is portaled to <body>; pressing it isn't outside.
-      if (rootRef.current?.contains(target) || target.closest?.('[role="listbox"]')) return
+      // Nor is a modal dialog the popover opened (Tidy map's confirmation,
+      // #638): closing the popover would take the dialog with it.
+      if (rootRef.current?.contains(target) || target.closest?.(PORTALED_FROM_POPOVER)) return
       setOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent) => {
