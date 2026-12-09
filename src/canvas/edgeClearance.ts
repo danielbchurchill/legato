@@ -12,7 +12,9 @@
  *
  * It's a d3-force force, run after collide. Like the link and repel forces
  * its push scales with the simulation's alpha, so it settles rather than
- * jitters. It runs only while the physics does, so the layout's promises
+ * jitters. A node within reach of more than CROWD_LIMIT unrelated lines is
+ * left where it is (see there for why). It runs only while the physics
+ * does, so the layout's promises
  * hold as they are: a saved layout that needs no physics runs none of it,
  * Lock layout stops it with everything else, and a node held still by a
  * small scan's local settle (fx/fy, forceSimulation.ts) isn't moved by it.
@@ -36,6 +38,15 @@ export const CLEARANCE_STRENGTH = 1
 export const END_SHARE = 0.25
 /** How often the clusters' radii are measured again, in ticks. */
 const RADIUS_EVERY_TICKS = 10
+/* A node within reach of more than this many unrelated lines isn't pushed,
+ * and doesn't push their ends: it can't clear them all. On a dense map,
+ * pushing it only moves it onto other lines, and the ends it moves sweep
+ * into more dots. On a real library of 2,465 dots and 7,049 lines, pushing
+ * every such node added a fifth more lines through unrelated dots at the
+ * overview and nearly a third more closer in, before any bend (#638). With
+ * the limit, the layout there is about as it is with the switch off, and a
+ * sparse map keeps nearly all of what the force clears. */
+export const CROWD_LIMIT = 2
 
 export type ClearanceLink = { source: SimNode | string | number; target: SimNode | string | number }
 
@@ -292,7 +303,11 @@ export function forceEdgeClearance(clearance = LINE_CLEARANCE, strength = CLEARA
     if (!prepared) prepared = prepare(nodes, options)
     if (ticks++ % RADIUS_EVERY_TICKS === 0) prepared.radiusOfCluster = clusterRadii(nodes, prepared.cluster)
     const k = strength * alpha
-    for (const { link, node, distance } of clearancePairs(nodes, links, options, clearance, prepared)) {
+    const pairs = clearancePairs(nodes, links, options, clearance, prepared)
+    const near = new Map<SimNode, number>()
+    for (const pair of pairs) near.set(pair.node, (near.get(pair.node) ?? 0) + 1)
+    for (const { link, node, distance } of pairs) {
+      if (near.get(node)! > CROWD_LIMIT) continue
       const a = endOf(links[link].source)!
       const b = endOf(links[link].target)!
       const hit = distanceToLine(node, a, b)!

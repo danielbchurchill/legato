@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { forceSimulation } from 'd3-force'
 import {
+  CROWD_LIMIT,
   LINE_CLEARANCE,
   bruteForcePairs,
   clearancePairs,
@@ -95,6 +96,42 @@ describe('forceEdgeClearance', () => {
     fl.initialize(late.nodes)
     fl(0.1)
     expect(early.stranger.vy).toBeCloseTo((late.stranger.vy ?? 0) * 10)
+  })
+})
+
+// #638, measured on a real library: a node within reach of more lines than
+// it can clear is left where it is, or pushing it only moves it onto others.
+describe('a crowded node', () => {
+  /* A stranger at the middle, on `count` lines that cross there, each
+   * between two people of no cluster. */
+  function crossing(count: number) {
+    const stranger = at('s', 0, 0.5)
+    const nodes: SimNode[] = [stranger]
+    const links: ClearanceLink[] = []
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * i) / count
+      const a = at(`a${i}`, -100 * Math.cos(angle), -100 * Math.sin(angle))
+      const b = at(`b${i}`, 100 * Math.cos(angle), 100 * Math.sin(angle))
+      nodes.push(a, b)
+      links.push({ source: a, target: b })
+    }
+    return { stranger, nodes, links }
+  }
+
+  it(`is pushed off up to ${CROWD_LIMIT} unrelated lines`, () => {
+    const { stranger, nodes, links } = crossing(CROWD_LIMIT)
+    run(nodes, links, options())
+    expect(Math.hypot(stranger.x!, stranger.y! - 0.5)).toBeGreaterThan(1)
+  })
+
+  it(`is left where it is, and so are the lines' ends, on more than ${CROWD_LIMIT}`, () => {
+    const { stranger, nodes, links } = crossing(CROWD_LIMIT + 1)
+    // + 0, so a -0 from the trigonometry reads as the 0 a tick leaves.
+    const where = () => nodes.map((n) => [n.x! + 0, n.y! + 0])
+    const before = where()
+    run(nodes, links, options())
+    expect([stranger.x, stranger.y]).toEqual([0, 0.5])
+    expect(where()).toEqual(before)
   })
 })
 
