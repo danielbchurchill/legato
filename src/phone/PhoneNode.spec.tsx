@@ -20,8 +20,7 @@ vi.mock('../panels/useNodeDetail', async (importOriginal) => {
   }
 })
 
-import { NodeBody, NodeControls, NodeHeader } from './PhoneNode'
-import { usePhoneNode } from './nodeDetail'
+import { DetailsPage, type DetailsPageProps } from './PhoneNode'
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -55,27 +54,44 @@ function detail(patch: Partial<NodeDetail> & Pick<NodeDetail, 'id' | 'type' | 't
 }
 
 const ALBUM = detail({ id: 2, type: 'release', title: 'Dylan Moss Live', edges: [edge(1, 'Dylan Moss', 'artist', 'performed_by', 'out')] })
-const TRACK = detail({
-  id: 3,
-  type: 'recording',
-  title: "Dylan's Dream",
-  recording: { canonical_duration_ms: 27_000 },
-  edges: [edge(1, 'Dylan Moss', 'artist', 'performed_by', 'out'), edge(2, 'Dylan Moss Live', 'release', 'appears_on', 'out')],
+const trackOf = (id: number, title: string) =>
+  detail({
+    id,
+    type: 'recording',
+    title,
+    recording: { canonical_duration_ms: 27_000 },
+    edges: [edge(1, 'Dylan Moss', 'artist', 'performed_by', 'out'), edge(2, 'Dylan Moss Live', 'release', 'appears_on', 'out')],
+  })
+const TRACK = trackOf(3, "Dylan's Dream")
+const NEXT = trackOf(4, 'Highway Blues')
+const ARTIST = detail({
+  id: 1,
+  type: 'artist',
+  title: 'Dylan Moss',
+  releases: [{ id: 2, title: 'Dylan Moss Live', yearMin: '1966', trackCount: 2, totalDurationMs: 75_000 } as unknown as NodeDetail['releases'][number]],
 })
-const ARTIST = detail({ id: 1, type: 'artist', title: 'Dylan Moss' })
-const CREDIT = detail({
+const PERSON = detail({
   id: 5,
   type: 'credit',
   title: 'Dylan Hart',
-  edges: [edge(3, "Dylan's Dream", 'recording', 'produced_by', 'in'), edge(4, 'Highway Blues', 'recording', 'produced_by', 'in')],
+  edges: [edge(3, "Dylan's Dream", 'recording', 'produced_by', 'in'), edge(4, 'Highway Blues', 'recording', 'performed_credit', 'in')],
 })
 
-const graph: GraphData = { nodes: [], edges: [], loading: false, refetch: async () => undefined, byId: new Map() }
+const graph: GraphData = {
+  nodes: [],
+  edges: [],
+  loading: false,
+  refetch: async () => undefined,
+  byId: new Map([
+    [3, { id: 3, title: "Dylan's Dream", canonical_duration_ms: 27_000 }],
+    [4, { id: 4, title: 'Highway Blues', canonical_duration_ms: 48_000 }],
+  ] as never),
+}
 
 const roots: Root[] = []
 
 beforeEach(() => {
-  details.byId = new Map([ALBUM, TRACK, ARTIST, CREDIT].map((n) => [n.id, n]))
+  details.byId = new Map([ALBUM, TRACK, NEXT, ARTIST, PERSON].map((n) => [n.id, n]))
   // jsdom lays nothing out: the tabs' indicator watches for nothing.
   vi.stubGlobal(
     'ResizeObserver',
@@ -92,24 +108,28 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string) => {
       const path = new URL(url, 'http://test').pathname
-      if (path.endsWith('/playlists')) return { ok: true, json: async () => [{ id: 7, name: 'Road trip', track_count: 0 }] }
-      if (path.endsWith('/playlists/7/tracks')) return { ok: true, json: async () => [] }
-      if (path.endsWith('/nodes/3')) return { ok: true, json: async () => TRACK }
+      const tracklist = [
+        { id: 3, title: "Dylan's Dream", track_no: 1, canonical_duration_ms: 27_000 },
+        { id: 4, title: 'Highway Blues', track_no: 2, canonical_duration_ms: 48_000 },
+      ]
       const body = path.endsWith('/2/summary')
         ? { kind: 'release', tracks: 2, totalDurationMs: 75_000, releaseDate: '1966-05-16' }
         : path.endsWith('/2/tracklist')
-          ? [
-              { id: 3, title: "Dylan's Dream", track_no: 1, canonical_duration_ms: 27_000 },
-              { id: 4, title: 'Highway Blues', track_no: 2, canonical_duration_ms: 48_000 },
-            ]
-          : path.endsWith('/1/credits')
-            ? { tracks: [3, 4], people: [] }
-            : path.endsWith('/credits')
-              ? { tracks: [], people: [] }
-            : path.endsWith('/summary')
-              ? { kind: 'other' }
-              : null
-      return { ok: true, json: async () => body }
+          ? tracklist
+          : /\/[34]\/summary$/.test(path)
+            ? { kind: 'recording', trackNo: 1, durationMs: 27_000, releaseDate: '1966-05-16' }
+            : path.endsWith('/1/credits') || path.endsWith('/2/credits')
+              ? { tracks: [3, 4], people: [] }
+              : path.endsWith('/credits')
+                ? { tracks: [], people: [] }
+                : path.endsWith('/summary')
+                  ? { kind: 'other' }
+                  : path.endsWith('/lyrics')
+                    ? { found: false, plainLyrics: null, syncedLyrics: null, instrumental: false }
+                    : path.endsWith('/playlists')
+                      ? []
+                      : null
+      return { ok: body != null, json: async () => body }
     }),
   )
 })
@@ -120,333 +140,201 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-function fakePlayback(): Playback {
+function fakePlayback(playing: number | null = null): Playback {
   return {
     queueBusy: false,
+    currentTitle: playing != null ? (details.byId.get(playing)?.title ?? 'Something') : null,
+    problem: null,
+    shuffled: false,
+    upNext: [],
+    queueSource: { kind: 'release', nodeId: 2 },
+    status: { currentRecordingNodeId: playing, playing: true, positionMs: 4_000, currentDurationMs: 27_000, currentFileId: null, streaming: false },
     playAlbum: vi.fn(async () => undefined),
     playNode: vi.fn(async () => undefined),
     playTracks: vi.fn(async () => undefined),
-    addToQueue: vi.fn(async () => undefined),
     queueTracks: vi.fn(async (tracks: readonly unknown[], where: 'next' | 'end') => ({ placed: where, count: tracks.length })),
+    seek: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+    next: vi.fn(async () => undefined),
+    previous: vi.fn(async () => undefined),
+    clearUpNext: vi.fn(async () => undefined),
+    toggleShuffle: vi.fn(async () => undefined),
   } as unknown as Playback
 }
 
-function Detail({ id, playback, onOpenNode }: { id: number; playback: Playback; onOpenNode: (id: number) => void }) {
-  const node = usePhoneNode(id, playback)
-  return (
-    <section>
-      <NodeHeader node={node} playback={playback} onOpenNode={onOpenNode} />
-      <NodeBody node={node} playback={playback} onOpenNode={onOpenNode} />
-    </section>
-  )
+type Props = Partial<DetailsPageProps> & { nodeId: number | null }
+
+function page(props: Props): DetailsPageProps {
+  return {
+    follows: false,
+    back: 'Library',
+    visible: true,
+    playback: fakePlayback(),
+    repeatMode: 'off',
+    onCycleRepeat: () => undefined,
+    onShuffleLibrary: () => undefined,
+    onShowOnMap: () => undefined,
+    onBack: () => undefined,
+    onOpenNode: () => undefined,
+    onVisit: () => undefined,
+    onTitle: () => undefined,
+    onOpenHistory: () => undefined,
+    ...props,
+  }
 }
 
-async function render(id: number, playback = fakePlayback(), onOpenNode: (id: number) => void = () => undefined) {
+const tree = (props: DetailsPageProps) =>
+  createElement(ToastProvider, null, createElement(GraphDataContext.Provider, { value: graph }, createElement(DetailsPage, props)))
+
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
+async function render(props: Props) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
   roots.push(root)
-  await act(async () => {
-    root.render(
-      createElement(ToastProvider, null, createElement(GraphDataContext.Provider, { value: graph }, createElement(Detail, { id, playback, onOpenNode }))),
-    )
-  })
-  // The summary, tracklist and credits.
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  })
-  return container
+  await act(async () => root.render(tree(page(props))))
+  await settle()
+  return {
+    container,
+    rerender: async (next: Props) => {
+      await act(async () => root.render(tree(page(next))))
+      await settle()
+    },
+  }
 }
 
 const button = (root: ParentNode, name: string) =>
   [...root.querySelectorAll<HTMLButtonElement>('button')].find(
     (b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name,
   )
+const tabs = (root: ParentNode) => [...root.querySelectorAll('[role="tab"]')].map((t) => t.textContent)
+const selectTab = (root: ParentNode, name: string) =>
+  act(() => [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent === name)!.click())
 
-describe("a node's detail on the phone", () => {
-  it('heads an album with its cover, kind and year, title and artist, then the actions and tabs', async () => {
-    const container = await render(2)
-    expect(container.querySelector('h2')?.textContent).toBe('Dylan Moss Live')
+describe('the details page on the phone', () => {
+  it('heads an album as PhoneAlbum draws it: crumbs, the 88px cover, kind, title, byline, the actions and the tabs', async () => {
+    const { container } = await render({ nodeId: 2 })
+    expect(container.querySelector('h1')?.textContent).toBe('Dylan Moss Live')
     expect(container.textContent).toContain('album · 1966')
-    expect(button(container, 'Dylan Moss')).toBeDefined()
+    // The artist is the album's one crumb, and its byline.
+    const crumbs = container.querySelector('nav[aria-label="Where this is"]')!
+    expect(crumbs.textContent).toBe('Dylan Moss')
+    expect(container.querySelector('.size-\\[88px\\]')).not.toBeNull()
     expect(button(container, 'play')!.className).toContain('h-[44px]')
+    expect(button(container, 'shuffle')).toBeDefined()
     expect(button(container, 'Add to favourites')).toBeDefined()
-    expect(button(container, 'More')).toBeDefined()
-    expect([...container.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['overview', 'tracks', 'credits', 'metadata'])
+    expect(button(container, 'Add album to playlist')).toBeDefined()
+    expect(button(container, 'Show on the map')).toBeDefined()
+    expect(button(container, 'Back to Library')).toBeDefined()
+    expect(tabs(container)).toEqual(['tracks', 'credits', 'details'])
   })
 
-  it('lists the tracks in 44px rows and plays the album', async () => {
+  it('lists the tracks in 48px rows under the mono summary, and plays the list from a row', async () => {
     const playback = fakePlayback()
-    const container = await render(2, playback)
-    const row = button(container, "1Dylan's Dream")!.closest('li')!
-    expect(row.className).toContain('h-[44px]')
-    expect(row.textContent).toBe("1Dylan's Dream0:27")
-    act(() => button(container, 'play')!.click())
-    expect(playback.playAlbum).toHaveBeenCalledWith(2)
+    const { container } = await render({ nodeId: 2, playback })
+    expect(container.textContent).toContain('2 tracks · 1:15')
+    const row = button(container, 'Play Highway Blues')!.closest('li')!
+    expect(row.className).toContain('min-h-[48px]')
+    expect(row.textContent).toBe('2Highway Blues0:48')
+    act(() => button(container, 'Play Highway Blues')!.click())
+    expect(playback.playTracks).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: 4 })]), 1, { kind: 'release', nodeId: 2 })
   })
 
-  it("opens the artist from the header, over this node's detail", async () => {
+  it('moves in place by a crumb or the byline, and pushes a page for a link in a list', async () => {
+    const visited: number[] = []
     const opened: number[] = []
-    const container = await render(2, fakePlayback(), (id) => opened.push(id))
-    act(() => button(container, 'Dylan Moss')!.click())
-    expect(opened).toEqual([1])
-  })
-
-  it('heads a track with "Artist · Album", each opening its node over this one (#451)', async () => {
-    const opened: number[] = []
-    const container = await render(3, fakePlayback(), (id) => opened.push(id))
-    const byline = container.querySelector('h2')!.nextElementSibling!
+    const { container } = await render({ nodeId: 3, onVisit: (id) => visited.push(id), onOpenNode: (id) => opened.push(id) })
+    expect(container.querySelector('nav[aria-label="Where this is"]')!.textContent).toBe('Dylan MossDylan Moss Live')
+    act(() => button(container.querySelector('nav')!, 'Dylan Moss Live')!.click())
+    const byline = container.querySelector('h1')!.nextElementSibling!
     expect(byline.textContent).toBe('Dylan Moss · Dylan Moss Live')
-    act(() => button(byline, 'Dylan Moss Live')!.click())
     act(() => button(byline, 'Dylan Moss')!.click())
-    expect(opened).toEqual([2, 1])
-    expect(button(byline, 'Dylan Moss Live')!.className).toContain('touch-target')
+    expect(visited).toEqual([2, 1])
+    expect(opened).toEqual([])
   })
 
-  it('offers play next, add to queue, add to playlist, edit tags and change cover for a record, and edit tags opens the metadata tab', async () => {
-    const playback = fakePlayback()
-    const container = await render(2, playback)
-    act(() => button(container, 'More')!.click())
-    const menu = document.querySelector('[role="menu"]')!
-    expect([...menu.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
-      'play next',
-      'add to queue',
-      'add to playlist',
-      'edit tags',
-      'change cover',
-    ])
-    act(() => button(menu, 'edit tags')!.click())
-    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('metadata')
+  it("gives a track that isn't playing its position, a stepper, play and play next, and the desktop's tabs", async () => {
+    const visited: number[] = []
+    const { container } = await render({ nodeId: 3, onVisit: (id) => visited.push(id) })
+    expect(container.textContent).toContain('track 1 of 2 · 1966')
+    expect(button(container, 'play next')).toBeDefined()
+    expect(tabs(container)).toEqual(['lyrics', 'credits', 'details'])
+    expect(button(container, 'Previous track on this album')!.disabled).toBe(true)
+    act(() => button(container, 'Next track on this album')!.click())
+    expect(visited).toEqual([4])
   })
 
-  it('offers add to playlist for a track, which turns the menu into the playlist picker', async () => {
-    const container = await render(3)
-    act(() => button(container, 'More')!.click())
-    const menu = () => document.querySelector('[role="menu"], [role="dialog"]')!
-    expect([...menu().querySelectorAll('button')].map((b) => b.textContent)).toEqual([
-      'play next',
-      'add to queue',
-      'add to playlist',
-      'edit tags',
-      'change cover',
-    ])
-    await act(async () => {
-      button(menu(), 'add to playlist')!.click()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    expect(menu().getAttribute('role')).toBe('dialog')
-    expect(menu().getAttribute('aria-label')).toBe('Add to playlist')
-    expect(menu().querySelector('input[aria-label="New playlist name"]')).not.toBeNull()
-  })
-
-  // #588: a record's whole tracklist goes in, in its order, and says so.
-  it('plays a record next from more, its tracks in order, and names it in a toast', async () => {
-    const playback = fakePlayback()
-    const container = await render(2, playback)
-    act(() => button(container, 'More')!.click())
-    await act(async () => {
-      button(document.querySelector('[role="menu"]')!, 'play next')!.click()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    expect(playback.queueTracks).toHaveBeenCalledWith(
-      [
-        { id: 3, title: "Dylan's Dream" },
-        { id: 4, title: 'Highway Blues' },
-      ],
-      'next',
-    )
-    expect(document.querySelector('[role="menu"]')).toBeNull()
-    expect([...document.querySelectorAll('[role="status"]')].map((t) => t.textContent)).toContain('playing nextDylan Moss Live · 2 tracks')
-  })
-
-  // #461: a track's "change cover" changes its album's.
-  it("opens the cover picker on a track's album from change cover", async () => {
-    const container = await render(3)
-    act(() => button(container, 'More')!.click())
-    await act(async () => {
-      button(document.querySelector('[role="menu"]')!, 'change cover')!.click()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    const picker = document.querySelector('[role="dialog"][aria-modal="true"]')
-    expect(picker?.querySelector('h2')?.textContent).toBe('Change cover')
-    expect(vi.mocked(fetch).mock.calls.some(([url]) => new URL(String(url), 'http://test').pathname.endsWith('/nodes/2/cover/picker'))).toBe(true)
-  })
-
-  it("adds a record's tracks to a playlist in its order, and says how many went in (#448)", async () => {
-    const container = await render(2)
-    act(() => button(container, 'More')!.click())
-    act(() => button(document.querySelector('[role="menu"]')!, 'add to playlist')!.click())
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    await act(async () => {
-      button(document.querySelector('[role="dialog"]')!, 'Road trip')!.click()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    const post = vi.mocked(fetch).mock.calls.find(([url, init]) => String(url).endsWith('/playlists/7/tracks') && init?.method === 'POST')
-    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ nodeIds: [3, 4] })
-    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('added 2 tracks')
-    expect(document.querySelector('[role="status"]')?.textContent).toBe('Added 2 tracks to Road trip')
-  })
-
-  it('gives an artist a round photo and the heart alone', async () => {
-    const container = await render(1)
-    expect(container.querySelector('h2')?.textContent).toBe('Dylan Moss')
-    expect(container.querySelector('.rounded-full img, .rounded-full')).not.toBeNull()
-    expect(button(container, 'More')).toBeUndefined()
-    expect(button(container, 'Add to favourites')).toBeDefined()
-  })
-
-  it("plays an artist's tracks, and shuffles them, as a queue named for the artist (#357)", async () => {
-    const playback = fakePlayback()
-    const container = await render(1, playback)
-    act(() => button(container, 'play')!.click())
-    act(() => button(container, 'shuffle')!.click())
-    const named = { kind: 'artist', nodeId: 1, name: 'Dylan Moss' }
-    const tracks = [expect.objectContaining({ id: 3 }), expect.objectContaining({ id: 4 })]
-    expect(playback.playTracks).toHaveBeenNthCalledWith(1, tracks, 0, named)
-    expect(playback.playTracks).toHaveBeenNthCalledWith(2, expect.arrayContaining([expect.objectContaining({ id: 3 })]), 0, named)
-  })
-
-  it("lists a producer's tracks and plays them, from the node's own credits", async () => {
-    const playback = fakePlayback()
-    const container = await render(5, playback)
-    expect(container.textContent).toContain('producer')
-    // Legato v4 (#633): no circle in the credit colour stands in for a
-    // person's picture.
-    expect(container.querySelector('.bg-\\[var\\(--color-node-credit\\)\\]')).toBeNull()
-    expect(container.textContent).toContain("Dylan's Dream")
-    expect(container.textContent).toContain('Highway Blues')
-    expect(button(container, 'More')).toBeUndefined()
-    act(() => button(container, 'play')!.click())
-    expect(playback.playTracks).toHaveBeenCalledWith(
-      [expect.objectContaining({ id: 3, title: "Dylan's Dream" }), expect.objectContaining({ id: 4, title: 'Highway Blues' })],
-      0,
-    )
-  })
-})
-
-describe('the controls over the map in node detail', () => {
-  it('goes back, centres the node, and takes the pill out of reach at large', () => {
-    const onBack = vi.fn()
-    const onCentre = vi.fn()
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    roots.push(root)
-    act(() => root.render(createElement(NodeControls, { onBack, onCentre, pillHidden: true })))
-    act(() => button(container, 'Back')!.click())
-    act(() => button(container, 'centre on map')!.click())
-    expect(onBack).toHaveBeenCalled()
-    expect(onCentre).toHaveBeenCalled()
-    expect(button(container, 'centre on map')!.parentElement!.hasAttribute('inert')).toBe(true)
-  })
-})
-
-// #447: a held track row opens a menu; a quick tap still plays.
-describe('holding a track row on the phone', () => {
-  type Point = { x: number; y: number }
-  const touch = (target: Element, type: string, at: Point) => {
-    const event = new Event(type, { bubbles: true, cancelable: true })
-    const touches = type === 'touchend' ? [] : [{ identifier: 0, clientX: at.x, clientY: at.y, target }]
-    Object.defineProperty(event, 'touches', { value: touches })
-    target.dispatchEvent(event)
-    return event
-  }
-  const hold = (target: Element, ms = 400) => {
-    touch(target, 'touchstart', { x: 10, y: 10 })
-    act(() => vi.advanceTimersByTime(ms))
-  }
-  const menuItems = () => [...(document.querySelector('[role="menu"]')?.querySelectorAll('button') ?? [])].map((b) => b.textContent)
-
-  afterEach(() => vi.useRealTimers())
-
-  it("opens the track's menu on a hold, without playing it, and washes the row", async () => {
-    const playback = fakePlayback()
-    const container = await render(2, playback)
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const title = button(container, "1Dylan's Dream")!
-    hold(title)
-    // On the album's own list, there's no other album to go to.
-    expect(menuItems()).toEqual(['play next', 'add to queue', 'add to playlist'])
-    expect(title.closest('li')!.hasAttribute('data-held')).toBe(true)
-    // The touch ends; the click it makes doesn't play the track.
-    const end = touch(title, 'touchend', { x: 10, y: 10 })
-    expect(end.defaultPrevented).toBe(true)
-    act(() => title.click())
-    expect(playback.playTracks).not.toHaveBeenCalled()
-
-    await act(async () => {
-      button(document.querySelector('[role="menu"]')!, 'add to queue')!.click()
-      await Promise.resolve()
-    })
-    expect(playback.queueTracks).toHaveBeenCalledWith([{ id: 3, title: "Dylan's Dream" }], 'end')
-    expect(document.querySelector('[role="menu"]')).toBeNull()
-    expect(title.closest('li')!.hasAttribute('data-held')).toBe(false)
-  })
-
-  it('plays on a quick tap, and leaves a touch that moves to the scroll', async () => {
-    const playback = fakePlayback()
-    const container = await render(2, playback)
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const title = button(container, "1Dylan's Dream")!
-
-    hold(title, 200)
-    touch(title, 'touchend', { x: 10, y: 10 })
-    act(() => title.click())
-    expect(menuItems()).toEqual([])
-    expect(playback.playTracks).toHaveBeenCalledTimes(1)
-
-    touch(title, 'touchstart', { x: 10, y: 10 })
-    touch(title, 'touchmove', { x: 10, y: 40 })
-    act(() => vi.advanceTimersByTime(600))
-    expect(menuItems()).toEqual([])
-  })
-
-  // #588: an artist's albums take a hold too, and offer the same three.
-  it("opens an album's menu on a hold in an artist's albums, and plays the album next", async () => {
-    details.byId.set(1, { ...ARTIST, releases: [{ id: 2, title: 'Dylan Moss Live', trackCount: 2, totalDurationMs: 75_000, yearMin: 1966 }] } as NodeDetail)
-    const playback = fakePlayback()
-    const container = await render(1, playback)
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const album = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.startsWith('Dylan Moss Live'))!
-    hold(album)
-    expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Album')
-    expect(menuItems()).toEqual(['play next', 'add to queue', 'add to playlist'])
-    expect(album.hasAttribute('data-held')).toBe(true)
-    vi.useRealTimers()
-    await act(async () => {
-      button(document.querySelector('[role="menu"]')!, 'play next')!.click()
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
-    expect(playback.queueTracks).toHaveBeenCalledWith(
-      [
-        { id: 3, title: "Dylan's Dream" },
-        { id: 4, title: 'Highway Blues' },
-      ],
-      'next',
-    )
-    expect(album.hasAttribute('data-held')).toBe(false)
-  })
-
-  it('turns into the playlist picker, and goes to the album a held track is on', async () => {
+  it("gives an artist its round photo and its albums as 52px rows with a 44px cover", async () => {
     const opened: number[] = []
-    const container = await render(5, fakePlayback(), (id) => opened.push(id))
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    hold(button(container, "1Dylan's Dream")!)
-    // A producer's list doesn't know the album: the track is asked.
-    await act(async () => {
-      await vi.dynamicImportSettled()
-    })
-    expect(menuItems()).toEqual(['play next', 'add to queue', 'add to playlist', 'go to album'])
-    act(() => button(document.querySelector('[role="menu"]')!, 'go to album')!.click())
+    const { container } = await render({ nodeId: 1, onOpenNode: (id) => opened.push(id) })
+    expect(tabs(container)).toEqual(['albums', 'tracks', 'credits', 'details'])
+    const album = button(container, 'Dylan Moss Live1966 · 2 tracks1:15')!
+    expect(album.className).toContain('min-h-[52px]')
+    expect(album.querySelector('.size-\\[44px\\]')).not.toBeNull()
+    act(() => album.click())
     expect(opened).toEqual([2])
+  })
 
-    hold(button(container, '2Highway Blues')!)
-    await act(async () => {
-      button(document.querySelector('[role="menu"]')!, 'add to playlist')!.click()
-      for (let i = 0; i < 20; i++) await Promise.resolve()
-    })
-    expect(document.querySelector('[role="dialog"] input[aria-label="New playlist name"]')).not.toBeNull()
+  it('heads a person with no image slot: the name in text-display over the mono totals', async () => {
+    const { container } = await render({ nodeId: 5 })
+    const name = container.querySelector('h1')!
+    expect(name.textContent).toBe('Dylan Hart')
+    expect(name.className).toContain('text-display')
+    expect(container.textContent).toContain('person · producer · player')
+    expect(container.textContent).toContain('2 tracks · 1:15')
+    expect(container.querySelector('img, .size-\\[88px\\]')).toBeNull()
+    expect(tabs(container)).toEqual(['tracks', 'details'])
+    expect(button(container, 'More')).toBeUndefined()
+  })
+
+  it('draws the playing track with the transport in its header, and up next first', async () => {
+    const { container } = await render({ nodeId: 3, follows: true, playback: fakePlayback(3) })
+    expect(tabs(container)).toEqual(['up next', 'lyrics', 'credits', 'details'])
+    expect(container.textContent).toContain('playing · track 1 of 2')
+    expect(container.querySelector('[role="slider"][aria-label="Seek"]')).not.toBeNull()
+    expect(button(container, 'Pause')).toBeDefined()
+    expect(button(container, 'Previous track')).toBeDefined()
+    // The collapsed strip, for the scroll to bring in (collapseProgress).
+    expect(container.querySelector('[role="region"][aria-label="Player"]')).not.toBeNull()
+    expect(container.textContent).toContain('playing from Dylan Moss Live')
+  })
+
+  it('keeps the playing page on its tab as the track changes', async () => {
+    const { container, rerender } = await render({ nodeId: 3, follows: true, playback: fakePlayback(3) })
+    selectTab(container, 'credits')
+    await rerender({ nodeId: 4, follows: true, playback: fakePlayback(4) })
+    expect(container.querySelector('h1')!.textContent).toBe('Highway Blues')
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe('credits')
+  })
+
+  it('keeps the tab through the stepper, and a pinned page shows its own node whatever plays', async () => {
+    const { container, rerender } = await render({ nodeId: 3 })
+    selectTab(container, 'credits')
+    act(() => button(container, 'Next track on this album')!.click())
+    await rerender({ nodeId: 4 })
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe('credits')
+    // A track starting doesn't move a pinned page; it only draws the
+    // transport while its own node is the one playing.
+    await rerender({ nodeId: 4, playback: fakePlayback(3) })
+    expect(container.querySelector('h1')!.textContent).toBe('Highway Blues')
+    expect(container.querySelector('[role="slider"]')).toBeNull()
+  })
+
+  it('opens the editor on the details tab from "edit tags" in more', async () => {
+    const { container } = await render({ nodeId: 2 })
+    act(() => button(container, 'More')!.click())
+    const edit = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === 'edit tags')
+    expect(edit).toBeDefined()
+    act(() => edit!.click())
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe('details')
   })
 })

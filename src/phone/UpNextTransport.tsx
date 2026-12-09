@@ -1,104 +1,71 @@
 import { CoverArt } from '../ui/CoverArt'
 import { IconButton } from '../ui/IconButton'
-import { useFavourite } from '../panels/useFavourite'
-import type { NodeDetail } from '../panels/useNodeDetail'
-import type { RepeatMode, usePlayback } from '../playback/usePlayback'
-import { Scrubber } from './Scrubber'
-import { Transport } from './Transport'
-import type { PlayingTrack } from './usePlayingTrack'
+import { PlayCircle } from '../ui/PlayCircle'
+import { formatDuration } from '../ui/format'
+import type { usePlayback } from '../playback/usePlayback'
 
-/* Up next's full controls (#389, Legato Mobile v2 screen 6): the sheet's
- * header in place of the mini player while the up next tab is open above
- * peek. A 64px cover with the title (17/500) over the artist (14) and the
- * heart, then the scrubber, then the transport at 44 / 52 / 64 / 52 / 44.
- *
- * The cover opens Now playing, as the mini player's does. The sheet behind
- * picks up the cover's colour (PhoneShell), as the handoff's frame does. */
+/* The playing track's page collapsed (Legato v4, #644; PhoneLyrics): once
+ * the page has scrolled the cover, the title block, the scrubber and the
+ * transport away, this strip holds the transport's place under the top bar,
+ * with the tabs stuck under it. 56px: a 44px cover, the title (16/500) over
+ * the artist (13, ink-2), a 40px ink play circle and next in a 44px target;
+ * then a 2px ink line of how far the track has played, which steps rather
+ * than eases, as live data does (DESIGN.md Motion). PhoneNode.tsx fades it
+ * in as the page scrolls. */
 
 type Playback = ReturnType<typeof usePlayback>
 
-type UpNextTransportProps = {
-  playback: Playback
-  track: PlayingTrack
-  repeatMode: RepeatMode
-  onCycleRepeat: () => void
-  onOpenNowPlaying: () => void
-}
+/** The strip, its progress line and the 6px over the tabs: where the
+ * tabs stick on the playing track's page. */
+export const PLAYING_STRIP_HEIGHT = 70
 
-export function UpNextTransport({ playback, track, repeatMode, onCycleRepeat, onOpenNowPlaying }: UpNextTransportProps) {
-  const { status, currentTitle, problem } = playback
+export function PlayingStrip({ playback, nodeId, artist }: { playback: Playback; nodeId: number; artist: string | null }) {
+  const { status, currentTitle, problem, queueBusy } = playback
+  const playing = status.playing
+  const length = status.currentDurationMs
+  const fraction = length != null && length > 0 ? Math.min(1, status.positionMs / length) : 0
   return (
-    <div role="region" aria-label="Player" className="px-[20px] pt-[2px]">
-      <div className="grid grid-cols-[64px_minmax(0,1fr)_44px] items-center gap-[14px]">
-        <button
-          type="button"
-          aria-label="Open now playing"
-          onClick={onOpenNowPlaying}
-          className="flex rounded-[8px] shadow-[var(--shadow-sm)]"
-        >
-          <CoverArt nodeId={track.nodeId} size="thumb" alt="" radius="none" className="size-[64px] rounded-[8px]" />
-        </button>
-        <div className="flex min-w-0 flex-col">
-          <span title={currentTitle ?? undefined} className="truncate text-[17px] leading-[22px] font-medium text-[var(--color-ink)]">
+    <div role="region" aria-label="Player" style={{ height: PLAYING_STRIP_HEIGHT }}>
+      <div className="flex h-[56px] items-center gap-[12px]">
+        <CoverArt nodeId={nodeId} size="thumb" alt="" radius="sm" className="size-[44px] shrink-0" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span title={currentTitle ?? undefined} className="truncate text-[16px] leading-[22px] font-medium text-[var(--color-ink)]">
             {currentTitle}
           </span>
-          {problem ? (
-            // Why the last start didn't play (#184), where the artist was,
-            // as the mini player says it.
-            <span role="alert" title={`${problem.headline}. ${problem.detail}`} className="truncate text-body text-[var(--color-ink-2)]">
-              {problem.headline}
-            </span>
-          ) : (
-            <span title={track.artist ?? undefined} className="truncate text-body text-[var(--color-ink-2)]">
-              {track.artist}
-            </span>
-          )}
+          <span className="truncate text-secondary text-[var(--color-ink-2)]">{problem ? problem.headline : artist}</span>
         </div>
-        <FavouriteButton detail={track.detail} />
+        <PlayCircle
+          size={40}
+          variant="ink"
+          playing={playing}
+          label={problem ? (problem.action === 'retry' ? 'Try again' : 'Skip track') : playing ? 'Pause' : 'Play'}
+          disabled={queueBusy}
+          onClick={problem ? () => void playback.resolveProblem() : playing ? playback.pause : playback.resume}
+          className="touch-target"
+        />
+        <IconButton
+          icon="fast-forward"
+          filled
+          label="Next track"
+          size={44}
+          iconSize={22}
+          tone="ink"
+          tooltip={false}
+          disabled={queueBusy}
+          onClick={() => void playback.next()}
+        />
       </div>
-      <Scrubber className="mt-[18px]" positionMs={status.positionMs} durationMs={status.currentDurationMs} onSeek={playback.seek} />
-      <Transport className="mt-[6px] px-[4px]" size="sheet" playback={playback} repeatMode={repeatMode} onCycleRepeat={onCycleRepeat} />
+      <div
+        role="progressbar"
+        aria-label="Playback position"
+        aria-valuemin={0}
+        aria-valuemax={length ?? 0}
+        aria-valuenow={status.positionMs}
+        aria-valuetext={`${formatDuration(status.positionMs)} of ${formatDuration(length)}`}
+        className="mt-[4px] h-[2px] overflow-hidden bg-[var(--color-wash-2)]"
+      >
+        <div className="h-full bg-[var(--color-ink)]" style={{ width: `${fraction * 100}%` }} />
+      </div>
     </div>
-  )
-}
-
-/** The heart for the track playing, 44px. Up next draws it as a ghost and
- * Now playing on a round wash. Until the track's details arrive there's
- * nothing to favourite, so it holds the place, disabled. */
-export function FavouriteButton({ detail, round = false }: { detail: NodeDetail | null; round?: boolean }) {
-  if (detail == null) {
-    return (
-      <IconButton
-        icon="heart"
-        label="Add to favourites"
-        size={44}
-        iconSize={21}
-        tone="ink"
-        round={round}
-        tooltip={false}
-        className={round ? 'bg-[var(--color-wash-2)]' : ''}
-        disabled
-      />
-    )
-  }
-  return <Heart key={detail.id} detail={detail} round={round} />
-}
-
-function Heart({ detail, round }: { detail: NodeDetail; round: boolean }) {
-  const [isFavourite, toggle] = useFavourite(detail.id, detail.is_favourite)
-  return (
-    <IconButton
-      icon="heart"
-      filled={isFavourite}
-      label={isFavourite ? 'Remove from favourites' : 'Add to favourites'}
-      aria-pressed={isFavourite}
-      size={44}
-      iconSize={21}
-      tone="ink"
-      round={round}
-      tooltip={false}
-      className={round ? 'bg-[var(--color-wash-2)]' : ''}
-      onClick={toggle}
-    />
   )
 }

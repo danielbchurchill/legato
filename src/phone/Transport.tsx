@@ -3,9 +3,10 @@ import { PlayCircle } from '../ui/PlayCircle'
 import type { RepeatMode, usePlayback } from '../playback/usePlayback'
 
 /* The phone's full transport (#389, Legato Mobile v2): shuffle, previous,
- * play/pause on the accent gradient, next, repeat, spread across the width.
- * Up next draws it at 44 / 52 / 64 / 52 / 44 and Now playing at 48 / 56 /
- * 76 / 56 / 48, with the handoff's glyph sizes in each.
+ * play/pause, next, repeat, spread across the width. The playing track's
+ * page draws it at 44 / 52 / 64 / 52 / 44 with the play circle in ink
+ * (Legato v4, #644); v2's Now playing drew it at 48 / 56 / 76 / 56 / 48 on
+ * the accent gradient. The handoff's glyph sizes in each.
  *
  * Shuffle and repeat sit in ink-2 and turn the accent while they're on.
  * Repeat-one adds a "1" to the glyph, as the desktop player's does: on or
@@ -31,10 +32,12 @@ type TransportProps = {
   repeatMode: RepeatMode
   onCycleRepeat: () => void
   size: keyof typeof SIZES
+  /** The play circle: the accent gradient, or ink (the playing page's). */
+  variant?: 'accent' | 'ink'
   className?: string
 }
 
-export function Transport({ playback, repeatMode, onCycleRepeat, size, className = '' }: TransportProps) {
+export function Transport({ playback, repeatMode, onCycleRepeat, size, variant = 'accent', className = '' }: TransportProps) {
   const s = SIZES[size]
   const { status, problem, queueBusy, shuffled } = playback
   const playing = status.playing
@@ -64,6 +67,7 @@ export function Transport({ playback, repeatMode, onCycleRepeat, size, className
       <PlayCircle
         size={s.play}
         iconSize={s.playIcon}
+        variant={variant}
         playing={playing}
         label={problem ? (problem.action === 'retry' ? 'Try again' : 'Skip track') : playing ? 'Pause' : 'Play'}
         disabled={queueBusy}

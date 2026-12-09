@@ -1,201 +1,267 @@
-import { useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
+import { ErrorBoundary, RenderError } from '../ui/ErrorBoundary'
 import { Icon } from '../ui/Icon'
-import { useMenu } from '../ui/useMenu'
+import { IconButton } from '../ui/IconButton'
+import { Menu } from '../ui/Menu'
+import { Popover } from '../ui/Popover'
 import { Skeleton } from '../ui/Skeleton'
 import { Tabs } from '../ui/Tabs'
 import { TouchLayoutContext } from '../ui/touchLayout'
+import { useMenu, type MenuAction } from '../ui/useMenu'
+import { useToast } from '../ui/toastContext'
 import { useCoverColor, withAlpha } from '../ui/coverColor'
+import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
+import { formatClock, plural } from '../ui/format'
+import { useGraph } from '../canvas/graphContext'
 import { CoverPicker } from '../panels/CoverPicker'
-import { CreditsTab, FavouriteButton, MetadataTab, Overview, TracksTab } from '../panels/NodeDetails'
-import { NodeByline } from '../panels/NodeByline'
-import { shuffle, type NodeDetailsData } from '../panels/nodeDetailsData'
+import { PlaylistPicker } from '../panels/AddToPlaylistButton'
 import { MusicMenu } from '../panels/MusicMenu'
-import type { usePlayback } from '../playback/usePlayback'
-import type { PhoneNodeState } from './nodeDetail'
-import { MenuItem } from './MenuItem'
+import { queueAndSay } from '../panels/musicActions'
+import { useJsonState, useNodeDetails, type NodeDetailsData, type TracklistEntry } from '../panels/nodeDetailsData'
+import { CreditsTab } from '../panels/details/CreditsTab'
+import { DetailsTab } from '../panels/details/DetailsTab'
+import { FavouriteButton } from '../panels/details/FavouriteButton'
+import { Lyrics } from '../panels/details/LyricsTab'
+import { TAB_LABEL, resolveTab, tabsFor } from '../panels/details/detailsTabs'
+import { TracksTab } from '../panels/details/TracksTab'
+import type { DetailsTabV4 } from '../shell/panels'
+import type { RepeatMode, usePlayback } from '../playback/usePlayback'
+import { PlayingHeader } from './NowPlayingScreen'
+import { PageScroller, PhonePage, UNDER_DOCK } from './PhonePage'
+import { collapseProgress, usePhoneNodeTab } from './nodeDetail'
 import type { HoldRef } from './trackHold'
+import { PLAYING_STRIP_HEIGHT, PlayingStrip } from './UpNextTransport'
+import { UpNextList } from './UpNextList'
 import { useTrackHoldMenu } from './useTrackHoldMenu'
 
-/* A node's detail on the phone (#389, Legato Mobile v2 screen 5): the
- * desktop's details panel, drawn in the sheet at the medium detent with the
- * node centred on the map above it.
+/* A node's details on the phone (Legato v4, #644; DESIGN.md "The phone
+ * layout"): one page for every node, pushed on the tab showing, and the
+ * playing track's page is the same page with a transport in its header.
  *
- * Over the map, a back button and "centre on map" take the search capsule's
- * place. In the sheet, the header (it stays put while the tab scrolls, and
- * drags the sheet) is the cover beside the kind and year, the title and the
- * artist (a track's reads "Artist · Album", #451), then play, shuffle, the
- * heart and "more", then the tabs. A wash
- * of the cover's colour fades down the top 260px, the colour the desktop's
- * panel takes its own wash from (ui/coverColor.ts). The tabs are the
- * desktop's own (panels/NodeDetails.tsx), from the same endpoints, in the
- * phone's touch layout.
+ *   - The top bar, 12px under the top inset, 44px controls: back, the node's
+ *     ancestry as crumbs (14px, ink-2, only the nearest parent truncating),
+ *     then "Show on the map" and more.
+ *   - The page takes the cover's colour at 22% down its top 300px, over the
+ *     canvas. A node without art, and a person, takes none.
+ *   - A node with art has an 88px cover beside its kind line, its title
+ *     (22/28 500) and its byline, then the actions at the sheet's 44px:
+ *     play, and play next for a track or shuffle for anything else, then
+ *     favourite and add to playlist. A person has no image slot: the name
+ *     in text-display over a mono line of totals.
+ *   - The tabs are the desktop's (details/detailsTabs.ts), and stick under
+ *     the top bar as the page scrolls. Their bodies are the panel's own,
+ *     drawn at the touch sizes (`sheet`).
  *
- * The handoff draws an album. An artist follows it with a round photo, and
- * lists its albums where an album lists its tracks; a track has its own one
- * row; a producer or engineer has no art, so its round avatar is the map's
- * credit colour, and its tracks are the ones it's credited on. Artists and
- * credits have nothing for "more" to offer, so they show the heart alone. */
+ * The page scrolls as one, header and all, so a long tracklist isn't stuck
+ * under a cover. A crumb, the stepper and the byline move the page in place
+ * (nodeDetail.ts): the cover holds still, the words change, and the visit is
+ * still in the history. Until the next node has everything its header shows,
+ * the last one stays up, whole, as W02's panel does.
+ *
+ * The playing track's page (`follows`) shows whatever is playing and moves
+ * on with it; a page opened on a node is pinned to it. Whenever the node
+ * shown is the playing track, the header is the transport's
+ * (NowPlayingScreen.tsx): a 232px cover, the title block, the scrubber and
+ * the transport. Scrolling collapses it to a 56px strip (UpNextTransport.tsx)
+ * with the tabs stuck under it, tracking the scroll, or switching at a
+ * threshold under reduced motion. */
 
 type Playback = ReturnType<typeof usePlayback>
 
-type NodeControlsProps = {
-  onBack: () => void
-  onCentre: () => void
-  /** The pill fades as the sheet comes up to large, with the dim. */
-  pillRef?: Ref<HTMLDivElement>
-  /** While the sheet is large the pill is gone. Back stays: it's above
-   * the dim, in the strip of map large leaves. */
-  pillHidden: boolean
+/** The top bar: 12px under the top inset, then 44px. */
+export const TOP_BAR_HEIGHT = 56
+/** The underline tabs at the phone's size, and the hairline under them. */
+const TABS_HEIGHT = 41
+/** The wash: the cover's colour at 22%, gone 300px down. */
+const WASH_ALPHA = 0.22
+const WASH_DEPTH = 300
+
+function washOf(color: string | null): string | undefined {
+  return color ? `linear-gradient(180deg, ${withAlpha(color, WASH_ALPHA)}, ${withAlpha(color, 0)} ${WASH_DEPTH}px)` : undefined
 }
 
-/* Glass with the small shadow, as the handoff draws both. */
-export function NodeControls({ onBack, onCentre, pillRef, pillHidden }: NodeControlsProps) {
-  return (
-    <>
-      <button
-        type="button"
-        aria-label="Back"
-        onClick={onBack}
-        className="glass absolute top-[calc(env(safe-area-inset-top)+6px)] left-[16px] z-[25] grid size-[44px] place-items-center rounded-full text-[var(--color-ink)]"
-        style={{ boxShadow: 'var(--shadow-sm)' }}
-      >
-        <span className="inline-flex rotate-90">
-          <Icon name="chevron-down" size={20} />
-        </span>
-      </button>
-      <div ref={pillRef} inert={pillHidden} className="absolute top-[calc(env(safe-area-inset-top)+6px)] right-[16px] z-10">
-        <button
-          type="button"
-          onClick={onCentre}
-          className="glass flex h-[44px] items-center gap-[8px] rounded-[22px] pr-[16px] pl-[12px] text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]"
-          style={{ boxShadow: 'var(--shadow-sm)' }}
-        >
-          <Icon name="target" size={18} className="text-[var(--color-accent)]" />
-          centre on map
-        </button>
-      </div>
-    </>
+/** What's behind something that sits `below` px under the top bar for good
+ * (a stuck row, the collapsed strip): the page's own wash at that depth,
+ * on the canvas, so it covers what scrolls under it and still matches the
+ * page around it. Read as CSS variables, so a class can put it on only
+ * while it's stuck. */
+function slice(wash: string | undefined, below: number): CSSProperties {
+  return {
+    '--slice-image': wash ?? 'none',
+    '--slice-position': `0 calc(-1 * (env(safe-area-inset-top) + ${TOP_BAR_HEIGHT + below}px))`,
+  } as CSSProperties
+}
+const SLICE =
+  'bg-[var(--color-canvas)] [background-image:var(--slice-image)] [background-position:var(--slice-position)] [background-size:100%_300px] bg-no-repeat'
+const SLICE_WHEN_STUCK =
+  'data-[stuck]:bg-[var(--color-canvas)] data-[stuck]:[background-image:var(--slice-image)] data-[stuck]:[background-position:var(--slice-position)] data-[stuck]:[background-size:100%_300px] data-[stuck]:bg-no-repeat'
+
+const PERSON_ROLE: Record<string, string> = {
+  produced_by: 'producer',
+  engineered_by: 'engineer',
+  mixed_by: 'mixer',
+  mastered_by: 'mastering',
+  performed_credit: 'player',
+  arranged_by: 'arranger',
+  conducted_by: 'conductor',
+  remixed_by: 'remixer',
+  dj_mixed_by: 'dj',
+}
+
+type Shown = { data: NodeDetailsData; albumTracks: TracklistEntry[] | null }
+
+/** The node the page draws: `id`'s once everything its header shows has
+ * come, and until then whatever it drew last. */
+function useShown(id: number | null, playback: Playback): Shown | null {
+  const fresh = useNodeDetails(id, playback)
+  const albumId = fresh?.node.type === 'recording' ? fresh.albumId : null
+  const albumTracks = useJsonState<TracklistEntry[]>(albumId != null ? `/nodes/${albumId}/tracklist` : null)
+  const last = useRef<Shown | null>(null)
+  if (fresh != null && fresh.node.id === id && fresh.settled && albumTracks.settled) last.current = { data: fresh, albumTracks: albumTracks.value }
+  return last.current
+}
+
+/** An album names its artist (the graph's subtitle) but has no edge to
+ * them, so the crumb and the byline find the artist's node by that name,
+ * as the desktop's panel does. */
+function useWithArtist(data: NodeDetailsData | null): NodeDetailsData | null {
+  const graph = useGraph()
+  const artistId = data?.artistId ?? null
+  const artistName = data?.artistName ?? null
+  const found = useMemo(
+    () => (artistId == null && artistName ? (graph.nodes.find((n) => n.type === 'artist' && n.title === artistName)?.id ?? null) : null),
+    [graph.nodes, artistId, artistName],
   )
+  return useMemo(() => (data == null || found == null ? data : { ...data, artistId: found }), [data, found])
 }
 
-type NodeSheetProps = {
-  node: PhoneNodeState
+export type DetailsPageProps = {
+  /** The node shown: a pushed page's, the in-place visit on top of it, or
+   * for the playing track's page, the playing track. */
+  nodeId: number | null
+  /** The playing track's page: it follows playback. */
+  follows: boolean
+  /** What's under the page, which back says it goes back to. */
+  back: string
+  visible: boolean
+  /** Shown, still out of reach, under the playing page while a swipe drags
+   * it down. */
+  peek?: boolean
   playback: Playback
-  /** A link inside the detail: its album, its artist, a credit. */
+  repeatMode: RepeatMode
+  onCycleRepeat: () => void
+  onShuffleLibrary: () => void
+  onShowOnMap: (id: number) => void
+  onBack: () => void
+  /** A link inside the page: a track, a credit, an album in a list. */
   onOpenNode: (id: number) => void
+  /** A crumb, the stepper, the byline: the node in place (nodeDetail.ts). */
+  onVisit: (id: number) => void
+  onTitle: (title: string) => void
+  /** A track's "all history". */
+  onOpenHistory: () => void
+  /** The playing page is being dragged down by its cover. */
+  onPeek?: (peeking: boolean) => void
 }
 
-/** The sheet's header while it shows a node. */
-export function NodeHeader({ node, playback, onOpenNode }: NodeSheetProps) {
-  const color = useCoverColor(node.id)
-  const details = node.details
+export function DetailsPage(props: DetailsPageProps) {
+  const { nodeId, playback, visible, peek, follows } = props
+  const shown = useShown(nodeId, playback)
+  const data = useWithArtist(shown?.data ?? null)
+  const node = data?.node ?? null
+  const coverId = node == null ? nodeId : node.type === 'recording' && data?.albumId != null ? data.albumId : node.id
+  const color = useCoverColor(node?.type === 'credit' ? null : coverId)
+  const wash = washOf(color)
+  const title = node?.title ?? null
+  const onTitleRef = useRef(props.onTitle)
+  onTitleRef.current = props.onTitle
+  useEffect(() => {
+    if (title) onTitleRef.current(title)
+  }, [title])
+
   return (
-    <TouchLayoutContext.Provider value={true}>
-      {color != null && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[260px] rounded-t-[var(--radius-sheet)]"
-          style={{ background: `linear-gradient(180deg, ${withAlpha(color, 0.22)}, ${withAlpha(color, 0)} 260px)` }}
-        />
-      )}
-      {details == null ? <HeaderSkeleton /> : <Header details={details} node={node} playback={playback} onOpenNode={onOpenNode} />}
-    </TouchLayoutContext.Provider>
+    <PhonePage label={title ?? (follows ? 'Now playing' : 'Details')} visible={visible} peek={peek} wash={wash}>
+      <TouchLayoutContext.Provider value={true}>
+        {shown == null || data == null ? (
+          <>
+            <TopBar back={props.back} onBack={props.onBack} crumbs={[]} onVisit={props.onVisit} />
+            <PageSkeleton />
+          </>
+        ) : (
+          <Loaded {...props} data={data} albumTracks={shown.albumTracks} wash={wash} />
+        )}
+      </TouchLayoutContext.Provider>
+    </PhonePage>
   )
 }
 
-function Header({ details, node, playback, onOpenNode }: NodeSheetProps & { details: NodeDetailsData }) {
-  const { node: detail, kindLine, artistName, artistId } = details
-  const credit = detail.type === 'credit'
-  // #461: "more" changes a record's cover, or a track's album's.
-  const [changingCover, setChangingCover] = useState(false)
-  const coverTarget = detail.type === 'release' ? detail.id : (details.albumId ?? detail.id)
-  // A producer or engineer plays the tracks they're credited on, which the
-  // sheet lists for them (nodeDetailsData.ts).
-  const creditTracks = credit ? (details.tracklist ?? []) : null
-  const canPlay = creditTracks ? creditTracks.length > 0 : details.canPlay
-  const canShuffle = creditTracks ? creditTracks.length > 1 : details.canShuffle
-  const play = creditTracks ? () => void playback.playTracks(creditTracks, 0) : details.play
-  const shuffleAll = creditTracks ? () => void playback.playTracks(shuffle(creditTracks), 0) : details.shuffle
+type Crumb = { label: string; id: number | null }
+
+function crumbsOf(data: NodeDetailsData): Crumb[] {
+  const { node } = data
+  const artist = data.artistName ? [{ label: data.artistName, id: data.artistId }] : []
+  if (node.type === 'release') return artist
+  if (node.type === 'recording') return [...artist, ...(data.albumName ? [{ label: data.albumName, id: data.albumId }] : [])]
+  return []
+}
+
+/* The top bar: back, the crumbs, and the page's own actions at its right.
+ * Back names what it goes back to for a screen reader; on screen it's the
+ * chevron alone, beside the crumbs. */
+function TopBar({
+  back,
+  onBack,
+  crumbs,
+  onVisit,
+  children,
+}: {
+  back: string
+  onBack: () => void
+  crumbs: Crumb[]
+  onVisit: (id: number) => void
+  children?: ReactNode
+}) {
   return (
-    <div className="relative flex flex-col px-[20px] pt-[2px]">
-      <div className="flex items-end gap-[14px]">
-        {/* Legato v4 (#633): a person has no image slot, so nothing blank
-         * stands in for one. */}
-        {!credit && (
-          <CoverArt
-            nodeId={detail.id}
-            size="full"
-            alt={`Cover art for ${detail.title}`}
-            radius={detail.type === 'artist' ? 'round' : 'none'}
-            className={`shadow-[var(--shadow-sm)] ${detail.type === 'artist' ? '' : 'rounded-[8px]'}`}
-            style={{ width: 88, height: 88 }}
-          />
-        )}
-        <div className="flex min-w-0 flex-col gap-[2px]">
-          <span className="text-small text-[var(--color-ink-2)]">{kindLine}</span>
-          <h2 className="line-clamp-2 text-[21px] leading-[26px] font-medium [overflow-wrap:anywhere] text-[var(--color-ink)]">
-            {detail.title}
-          </h2>
-          <NodeByline
-            artistName={artistName}
-            artistId={artistId}
-            albumName={details.albumName}
-            albumId={details.albumId}
-            onOpenNode={onOpenNode}
-            sheet
-          />
-        </div>
-      </div>
-
-      <div className="mt-[16px] flex items-center gap-[8px]">
-        {canPlay && (
-          <Button variant="primary" size="sheet" icon="play" onClick={play} disabled={playback.queueBusy}>
-            play
-          </Button>
-        )}
-        {canShuffle && (
-          <Button variant="secondary" size="sheet" icon="arrow-swap" onClick={shuffleAll} disabled={playback.queueBusy}>
-            shuffle
-          </Button>
-        )}
-        <span className="ml-auto flex">
-          <FavouriteButton node={detail} sheet />
-          {(detail.type === 'release' || detail.type === 'recording') && (
-            <MoreMenu
-              details={details}
-              playback={playback}
-              onEditTags={() => node.setTab('metadata')}
-              onChangeCover={() => setChangingCover(true)}
-            />
-          )}
-        </span>
-      </div>
-      {(detail.type === 'release' || detail.type === 'recording') && (
-        <CoverPicker open={changingCover} onClose={() => setChangingCover(false)} nodeId={coverTarget} sheet />
-      )}
-
-      <Tabs
-        label="details"
-        variant="underline"
-        size="md"
-        options={details.tabs}
-        value={node.tab}
-        onChange={node.setTab}
-        className="mt-[16px] w-full border-b border-[var(--color-line)]"
-      />
+    <div className="relative z-[3] flex h-[56px] shrink-0 items-center gap-[2px] px-[6px] pt-[12px]">
+      <IconButton icon="chevron-left" label={`Back to ${back}`} size={44} iconSize={24} tone="ink" tooltip={false} onClick={onBack} />
+      <nav aria-label="Where this is" className="flex min-w-0 flex-1 items-center gap-[2px]">
+        {crumbs.map((crumb, i) => {
+          // Only the nearest parent gives way.
+          const nearest = i === crumbs.length - 1
+          return (
+            <span key={`${i}:${crumb.label}`} className={`flex min-w-0 items-center gap-[2px] ${nearest ? 'shrink' : 'shrink-0'}`}>
+              {i > 0 && <Icon name="chevron-right" size={12} className="shrink-0 text-[var(--color-ink-3)]" />}
+              {crumb.id != null ? (
+                <button
+                  type="button"
+                  title={crumb.label}
+                  onClick={() => onVisit(crumb.id!)}
+                  className="flex h-[44px] min-w-0 items-center text-[14px] leading-[20px] text-[var(--color-ink-2)]"
+                >
+                  <span className="truncate">{crumb.label}</span>
+                </button>
+              ) : (
+                <span title={crumb.label} className="truncate text-[14px] leading-[20px] text-[var(--color-ink-2)]">
+                  {crumb.label}
+                </span>
+              )}
+            </span>
+          )
+        })}
+      </nav>
+      {children}
     </div>
   )
 }
 
-/* The 88px cover, the three lines and the actions, while the node loads. */
-function HeaderSkeleton() {
+function PageSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading" className="relative flex flex-col px-[20px] pt-[2px]">
-      <div className="flex items-end gap-[14px]">
-        <Skeleton className="size-[88px] rounded-[8px]" />
-        <div className="flex flex-1 flex-col gap-[8px] pb-[4px]">
+    <div aria-busy="true" aria-label="Loading" className="flex flex-col px-[16px] pt-[4px]">
+      <div className="flex items-center gap-[14px]">
+        <Skeleton className="size-[88px] rounded-[10px]" />
+        <div className="flex flex-1 flex-col gap-[8px]">
           <Skeleton tone="faint" className="h-[12px] w-[40%] rounded-[6px]" />
           <Skeleton className="h-[20px] w-[75%] rounded-[6px]" />
           <Skeleton tone="faint" className="h-[14px] w-[45%] rounded-[6px]" />
@@ -205,31 +271,460 @@ function HeaderSkeleton() {
         <Skeleton className="h-[44px] w-[92px] rounded-full" />
         <Skeleton tone="faint" className="h-[44px] w-[112px] rounded-full" />
       </div>
-      <div className="mt-[16px] h-[41px] border-b border-[var(--color-line)]" />
+      <div className="mt-[12px] h-[41px] border-b border-[var(--color-line)]" />
     </div>
   )
 }
 
-/* "more": what the desktop's panel has beside the heart, for a record or a
- * track. The row menu's items (#588, panels/musicActions.tsx): play next, add
- * to queue, add to playlist (the menu turns into the playlist picker; a
- * record's goes in whole, in its order, #448); then edit tags, which opens
- * the metadata tab where Edit is, as the desktop's pencil does, and change
- * cover (#461), the desktop's click on the cover. */
-function MoreMenu({
-  details,
+const tabError = (error: Error, reset: () => void) => (
+  <RenderError title="This tab couldn't be drawn." error={error} action={<Button onClick={reset}>try again</Button>} />
+)
+
+function Loaded({
+  data,
+  albumTracks,
+  wash,
+  follows,
+  back,
+  playback,
+  repeatMode,
+  onCycleRepeat,
+  onShuffleLibrary,
+  onShowOnMap,
+  onBack,
+  onOpenNode,
+  onVisit,
+  onOpenHistory,
+  onPeek,
+}: DetailsPageProps & { data: NodeDetailsData; albumTracks: TracklistEntry[] | null; wash: string | undefined }) {
+  const { node } = data
+  const playingId = playback.status.currentRecordingNodeId
+  const playing = playback.currentTitle != null && node.id === playingId
+  const tabs = tabsFor(node.type, playing)
+  // The playing page keeps its tab as the track changes; a pinned page
+  // keeps each node's, so going back in place finds the tab it had.
+  const pinned = usePhoneNodeTab(node.id)
+  const [followed, setFollowed] = useState<DetailsTabV4 | null>(null)
+  const chosen = follows ? followed : pinned.tab
+  const setChosen = follows ? setFollowed : pinned.setTab
+  const tab = resolveTab(tabs, chosen)
+  const [coverOpen, setCoverOpen] = useState(false)
+  const [editAsked, setEditAsked] = useState(false)
+  const reduced = usePrefersReducedMotion()
+
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const sentinelRef = useRef<HTMLDivElement>(null)
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const stripRef = useRef<HTMLDivElement>(null)
+  const stick = playing ? PLAYING_STRIP_HEIGHT : 0
+  useCollapse({ scrollerRef, sentinelRef, tabsRef, bodyRef, stripRef, stick, reduced, collapsing: playing })
+  useScrollPlaces(scrollerRef, sentinelRef, node.id, tab, stick)
+
+  const { holdRef, menu: holdMenu } = useTrackHoldMenu({
+    playback,
+    onOpenNode,
+    ownAlbumId: node.type === 'release' ? node.id : null,
+  })
+
+  const crumbs = crumbsOf(data)
+  // #461: a record's cover, or a track's album's.
+  const coverTarget = node.type === 'recording' ? (data.albumId ?? node.id) : node.id
+  const editTags = () => {
+    setChosen('details')
+    setEditAsked(true)
+  }
+  // The stepper keeps the tab: what the next track is set to before it
+  // shows.
+  const step = (id: number) => {
+    if (!follows) pinned.setTabOf(id, tab)
+    onVisit(id)
+  }
+
+  let body: ReactNode
+  switch (tab) {
+    case 'next':
+      body = <UpNextList playback={playback} albumTitle={data.albumName} onShuffleLibrary={onShuffleLibrary} />
+      break
+    case 'lyrics':
+      body = (
+        <Lyrics
+          panel
+          wide
+          follow={playing}
+          nodeId={node.id}
+          positionMs={playing ? playback.status.positionMs : 0}
+          scroller={scrollerRef as RefObject<HTMLElement | null>}
+        />
+      )
+      break
+    case 'tracks':
+    case 'albums':
+      body = (
+        <TracksTab
+          sheet
+          holdRef={holdRef as HoldRef}
+          node={node}
+          tracklist={data.tracklist}
+          playback={playback}
+          onFocusNode={onOpenNode}
+          list={tab}
+          artistTracks={data.credits.tracks}
+        />
+      )
+      break
+    case 'credits':
+      body = <CreditsTab sheet node={node} people={data.credits.people} reload={data.reload} onFocusNode={onOpenNode} />
+      break
+    case 'details':
+      body = (
+        <div className="-mx-[8px]">
+          <DetailsTab
+            key={node.id}
+            data={data}
+            editAsked={editAsked}
+            onEditStarted={() => setEditAsked(false)}
+            onOpenNode={onOpenNode}
+            onChangeCover={() => setCoverOpen(true)}
+            onOpenHistory={node.type === 'recording' ? onOpenHistory : undefined}
+          />
+        </div>
+      )
+      break
+    case 'works':
+      body = null
+      break
+  }
+
+  return (
+    <>
+      <TopBar back={back} onBack={onBack} crumbs={crumbs} onVisit={onVisit}>
+        <IconButton icon="target" label="Show on the map" size={44} iconSize={22} tone="ink" tooltip={false} onClick={() => onShowOnMap(node.id)} />
+        <More data={data} playback={playback} onEditTags={editTags} onChangeCover={() => setCoverOpen(true)} />
+      </TopBar>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {playing && (
+          <div
+            ref={stripRef}
+            className={`absolute inset-x-0 top-0 z-[2] px-[16px] ${SLICE}`}
+            style={{ ...slice(wash, 0), opacity: 0, visibility: 'hidden' }}
+          >
+            <PlayingStrip playback={playback} nodeId={coverId(data)} artist={data.artistName} />
+          </div>
+        )}
+        <PageScroller ref={scrollerRef} className={`px-[16px] ${tab === 'lyrics' ? 'scrollbar-none' : ''}`}>
+          {playing ? (
+            <PlayingHeader
+              data={data}
+              albumTracks={albumTracks}
+              coverId={coverId(data)}
+              playback={playback}
+              repeatMode={repeatMode}
+              onCycleRepeat={onCycleRepeat}
+              onVisit={onVisit}
+              onDismiss={onBack}
+              onPeek={onPeek}
+            />
+          ) : (
+            <NodeHeader data={data} albumTracks={albumTracks} playback={playback} onVisit={onVisit} onStep={step} />
+          )}
+          {/* The gap over the tabs, whose end is where the tabs sit until
+           * they stick. */}
+          <div ref={sentinelRef} aria-hidden="true" className={playing ? 'h-[6px]' : 'h-[12px]'} />
+          <div
+            ref={tabsRef}
+            className={`group/tabs sticky z-[1] -mx-[16px] px-[16px] ${SLICE_WHEN_STUCK}`}
+            style={{ ...slice(wash, stick), top: stick }}
+          >
+            <Tabs
+              label="Details"
+              variant="underline"
+              size="md"
+              options={tabs.map((value) => ({ value, label: TAB_LABEL[value] }))}
+              value={tab}
+              onChange={setChosen}
+              className="w-full border-b border-[var(--color-line)]"
+            />
+            {tab === 'lyrics' && (
+              // The lyrics' top fade, under the tabs once they've stuck:
+              // the page behind them, fading out over 28px.
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-x-0 top-full hidden h-[28px] [mask-image:linear-gradient(black,transparent)] group-data-[stuck]/tabs:block ${SLICE}`}
+                style={slice(wash, stick + TABS_HEIGHT)}
+              />
+            )}
+          </div>
+          <div ref={bodyRef} className={tab === 'next' || tab === 'lyrics' ? '-mx-[8px]' : ''}>
+            <ErrorBoundary key={`${node.id}:${tab}`} fallback={tabError}>
+              {body}
+            </ErrorBoundary>
+          </div>
+        </PageScroller>
+        {tab === 'lyrics' && (
+          // And the bottom one, ending where the dock starts.
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 h-[56px] bg-[var(--color-canvas)] [mask-image:linear-gradient(transparent,black)]"
+            style={{ bottom: `calc(${UNDER_DOCK} - 21px)` }}
+          />
+        )}
+      </div>
+      {holdMenu}
+      {(node.type === 'release' || node.type === 'recording') && (
+        <CoverPicker open={coverOpen} onClose={() => setCoverOpen(false)} nodeId={coverTarget} sheet />
+      )}
+    </>
+  )
+}
+
+/** A track's art is its album's: the same URL, so the same image. */
+function coverId(data: NodeDetailsData): number {
+  return data.node.type === 'recording' && data.albumId != null ? data.albumId : data.node.id
+}
+
+/* ---- The header for anything but the playing track ---------------------- */
+
+/** "track 9 of 9 · 1965" for a track on an album, and the node's own kind
+ * line for anything else; a person's roles. */
+function kindLine(data: NodeDetailsData, albumTracks: TracklistEntry[] | null): string {
+  const { node, summary } = data
+  if (node.type === 'credit') {
+    const roles = [...new Set(node.edges.filter((e) => e.direction === 'in').map((e) => PERSON_ROLE[e.type]))].filter(Boolean)
+    return ['person', ...roles].join(' · ')
+  }
+  if (node.type !== 'recording') return data.kindLine
+  const at = albumTracks?.findIndex((t) => t.id === node.id) ?? -1
+  const position = at >= 0 && albumTracks ? `track ${at + 1} of ${albumTracks.length}` : 'track'
+  const year = summary && summary.kind === 'recording' ? (summary.releaseDate?.slice(0, 4) ?? null) : null
+  return [position, year].filter(Boolean).join(' · ')
+}
+
+function NodeHeader({
+  data,
+  albumTracks,
+  playback,
+  onVisit,
+  onStep,
+}: {
+  data: NodeDetailsData
+  albumTracks: TracklistEntry[] | null
+  playback: Playback
+  onVisit: (id: number) => void
+  onStep: (id: number) => void
+}) {
+  const { node } = data
+  const words = useFadeWords(node.id)
+  if (node.type === 'credit') {
+    const tracks = data.tracklist ?? []
+    const length = tracks.reduce((n, t) => n + (t.canonical_duration_ms ?? 0), 0)
+    return (
+      <>
+        <div ref={words} className="mt-[4px] flex flex-col gap-[2px]">
+          <span className="text-secondary text-[var(--color-ink-2)]">{kindLine(data, albumTracks)}</span>
+          <h1 className="text-display [overflow-wrap:anywhere] text-[var(--color-ink)]">{node.title}</h1>
+          <span className="mono mt-[4px] text-mono text-[var(--color-ink-2)]">
+            {[plural(tracks.length, 'track'), length > 0 ? formatClock(length) : null].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+        <Actions data={data} playback={playback} />
+      </>
+    )
+  }
+  const track = node.type === 'recording'
+  const at = track && albumTracks ? albumTracks.findIndex((t) => t.id === node.id) : -1
+  const previous = at > 0 && albumTracks ? albumTracks[at - 1] : null
+  const next = at >= 0 && albumTracks && at < albumTracks.length - 1 ? albumTracks[at + 1] : null
+  return (
+    <>
+      <div className="mt-[4px] flex items-center gap-[14px]">
+        <CoverArt
+          nodeId={coverId(data)}
+          size="thumb"
+          radius={node.type === 'artist' ? 'round' : 'hero'}
+          alt={`Cover art for ${node.title}`}
+          className="size-[88px] shrink-0"
+        />
+        <div ref={words} className="flex min-w-0 flex-1 flex-col gap-[2px]">
+          <span className="flex min-h-[18px] items-center gap-[4px] text-secondary text-[var(--color-ink-2)]">
+            <span className="min-w-0 truncate">{kindLine(data, albumTracks)}</span>
+            {track && albumTracks && albumTracks.length > 1 && (
+              <span className="ml-auto flex shrink-0">
+                <IconButton
+                  icon="chevron-left"
+                  label="Previous track on this album"
+                  size={28}
+                  iconSize={16}
+                  tooltip={false}
+                  className="touch-target"
+                  disabled={previous == null}
+                  onClick={() => previous && onStep(previous.id)}
+                />
+                <IconButton
+                  icon="chevron-right"
+                  label="Next track on this album"
+                  size={28}
+                  iconSize={16}
+                  tooltip={false}
+                  className="touch-target"
+                  disabled={next == null}
+                  onClick={() => next && onStep(next.id)}
+                />
+              </span>
+            )}
+          </span>
+          <h1 className="line-clamp-2 text-[22px] leading-[28px] font-medium [overflow-wrap:anywhere] text-[var(--color-ink)]">
+            {node.title}
+          </h1>
+          <Byline data={data} onVisit={onVisit} />
+        </div>
+      </div>
+      <Actions data={data} playback={playback} />
+    </>
+  )
+}
+
+/* Who it's by, and for a track the album it's on: 15px in ink-2, each name
+ * moving the page in place. The album gives way first. */
+export function Byline({ data, onVisit, className = '' }: { data: NodeDetailsData; onVisit: (id: number) => void; className?: string }) {
+  const names = [
+    data.artistName ? { name: data.artistName, id: data.artistId } : null,
+    data.node.type === 'recording' && data.albumName ? { name: data.albumName, id: data.albumId } : null,
+  ].filter((n): n is { name: string; id: number | null } => n != null)
+  if (names.length === 0) return null
+  return (
+    <p className={`flex min-w-0 text-[15px] leading-[20px] text-[var(--color-ink-2)] ${className}`}>
+      {names.map((n, i) => (
+        <span key={i} className={`flex min-w-0 ${i === 0 && names.length > 1 ? 'max-w-[70%] shrink-0' : ''}`}>
+          {i > 0 && (
+            <span aria-hidden="true" className="shrink-0 whitespace-pre">
+              {' · '}
+            </span>
+          )}
+          {n.id != null ? (
+            <button type="button" title={n.name} onClick={() => onVisit(n.id!)} className="touch-target min-w-0 truncate text-left">
+              {n.name}
+            </button>
+          ) : (
+            <span title={n.name} className="min-w-0 truncate">
+              {n.name}
+            </span>
+          )}
+        </span>
+      ))}
+    </p>
+  )
+}
+
+/* The actions, 16px under the header: play, then play next for a track or
+ * shuffle for anything else, at the sheet's 44px; favourite and add to
+ * playlist at the right in 44px targets. */
+function Actions({ data, playback }: { data: NodeDetailsData; playback: Playback }) {
+  const { node } = data
+  const toast = useToast()
+  const busy = playback.queueBusy
+  // A person plays the tracks they're credited on, which their page lists.
+  const credited = node.type === 'credit' ? (data.tracklist ?? []) : null
+  const canPlay = credited ? credited.length > 0 : data.canPlay
+  const canShuffle = credited ? credited.length > 1 : data.canShuffle
+  const play = credited ? () => void playback.playTracks(credited, 0) : data.play
+  return (
+    <div className="mt-[16px] flex items-center gap-[8px]">
+      {canPlay && (
+        <Button variant="primary" size="sheet" icon="play" onClick={play} disabled={busy}>
+          play
+        </Button>
+      )}
+      {node.type === 'recording' ? (
+        <Button
+          variant="secondary"
+          size="sheet"
+          disabled={busy}
+          onClick={() => void queueAndSay({ kind: 'track', id: node.id, title: node.title }, 'next', playback.queueTracks, toast)}
+        >
+          play next
+        </Button>
+      ) : (
+        canShuffle && (
+          <Button
+            variant="secondary"
+            size="sheet"
+            icon="arrow-swap"
+            onClick={credited ? () => void playback.playTracks(shuffled(credited), 0) : data.shuffle}
+            disabled={busy}
+          >
+            shuffle
+          </Button>
+        )
+      )}
+      <span className="ml-auto flex">
+        <FavouriteButton node={node} sheet />
+        {(node.type === 'recording' || node.type === 'release') && (
+          <AddToPlaylist addition={node.type === 'release' ? { albumId: node.id } : { nodeId: node.id }} />
+        )}
+      </span>
+    </div>
+  )
+}
+
+function shuffled<T>(items: T[]): T[] {
+  const out = [...items]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[out[i], out[j]] = [out[j]!, out[i]!]
+  }
+  return out
+}
+
+/** Add to playlist in a 44px target: the playlist picker at the phone's
+ * size, hanging from it. */
+export function AddToPlaylist({ addition }: { addition: { albumId: number } | { nodeId: number } }) {
+  return (
+    <Popover
+      label="Add to playlist"
+      placement="bottom"
+      align="end"
+      className="w-[min(280px,calc(100vw-32px))] p-[8px]"
+      trigger={({ open, ...trigger }) => (
+        <IconButton
+          icon="add"
+          label={'albumId' in addition ? 'Add album to playlist' : 'Add to playlist'}
+          size={44}
+          iconSize={22}
+          tone="ink-2"
+          tooltip={false}
+          active={open}
+          {...trigger}
+        />
+      )}
+    >
+      {(close) => <PlaylistPicker {...addition} onDone={close} sheet />}
+    </Popover>
+  )
+}
+
+/* "more" in the top bar: the shared row menu at the phone's size (#588,
+ * musicActions.tsx), then edit tags, which opens the details tab's editor,
+ * and change cover. An artist's is edit tags alone; a person has none. */
+function More({
+  data,
   playback,
   onEditTags,
   onChangeCover,
 }: {
-  details: NodeDetailsData
+  data: NodeDetailsData
   playback: Playback
   onEditTags: () => void
   onChangeCover: () => void
 }) {
   const menu = useMenu()
-  const { node } = details
+  const { node } = data
   const { ref, ...trigger } = menu.triggerProps
+  if (node.type !== 'release' && node.type !== 'recording' && node.type !== 'artist') return null
+  const extra: MenuAction[] = [
+    { label: 'edit tags', onSelect: onEditTags },
+    ...(node.type !== 'artist' ? [{ label: 'change cover', onSelect: onChangeCover }] : []),
+  ]
   return (
     <>
       <button
@@ -237,89 +732,143 @@ function MoreMenu({
         ref={ref}
         {...trigger}
         aria-label="More"
-        className={`grid size-[44px] place-items-center rounded-[14px] transition-colors duration-[var(--motion-fast)] ${
-          menu.open ? 'bg-[var(--color-wash-2)] text-[var(--color-ink)]' : 'text-[var(--color-ink-2)]'
+        className={`grid size-[44px] shrink-0 place-items-center rounded-[14px] transition-colors duration-[var(--motion-fast)] ${
+          menu.open ? 'bg-[var(--color-wash-2)] text-[var(--color-ink)]' : 'text-[var(--color-ink)]'
         }`}
       >
-        <Icon name="more" size={21} />
+        <Icon name="more" size={22} />
       </button>
-      <MusicMenu
-        menu={menu}
-        target={{ kind: node.type === 'release' ? 'album' : 'track', id: node.id, title: node.title }}
-        queueTracks={playback.queueTracks}
-        size="sheet"
-        placement="bottom"
-        align="end"
-        extra={[
-          { label: 'edit tags', onSelect: onEditTags },
-          { label: 'change cover', onSelect: onChangeCover },
-        ]}
-      />
+      {node.type === 'artist' ? (
+        menu.open && <Menu menu={menu} label="Artist" items={extra} size="sheet" placement="bottom" align="end" />
+      ) : (
+        <MusicMenu
+          menu={menu}
+          target={{ kind: node.type === 'release' ? 'album' : 'track', id: node.id, title: node.title }}
+          queueTracks={playback.queueTracks}
+          size="sheet"
+          placement="bottom"
+          align="end"
+          extra={extra}
+        />
+      )}
     </>
   )
 }
 
-// Now playing's menu takes its rows from here.
-export { MenuItem }
+/* ---- Words that change in place ------------------------------------------ */
 
-/** The tab under the header, in the sheet's place for content. */
-export function NodeBody({ node, playback, onOpenNode }: NodeSheetProps) {
-  const details = node.details
-  if (details == null) return null
-  const { node: detail, summary, tracklist, credits, reload } = details
-  return (
-    <TouchLayoutContext.Provider value={true}>
-      <div className="px-[20px] pb-[20px]">
-        <TrackHold detail={detail} playback={playback} onOpenNode={onOpenNode}>
-          {(holdRef) => (
-            <>
-              {node.tab === 'overview' && (
-                <Overview
-                  sheet
-                  holdRef={holdRef}
-                  node={detail}
-                  summary={summary}
-                  tracklist={tracklist}
-                  people={credits.people}
-                  onShowTracks={() => node.setTab('tracks')}
-                  playback={playback}
-                  onFocusNode={onOpenNode}
-                />
-              )}
-              {node.tab === 'tracks' && (
-                <TracksTab sheet holdRef={holdRef} node={detail} tracklist={tracklist} playback={playback} onFocusNode={onOpenNode} />
-              )}
-            </>
-          )}
-        </TrackHold>
-        {node.tab === 'credits' && <CreditsTab sheet node={detail} people={credits.people} reload={reload} onFocusNode={onOpenNode} />}
-        {node.tab === 'metadata' && (
-          <MetadataTab sheet key={detail.id} node={detail} summary={summary} reload={reload} onOpenNode={onOpenNode} />
-        )}
-      </div>
-    </TouchLayoutContext.Provider>
-  )
+/** Fades the words in as the node changes, over --motion-fast, through the
+ * Web Animations API (W02's rule: one thing moves, and it's the words).
+ * Nothing under reduced motion. */
+function useFadeWords(key: number | string) {
+  const ref = useRef<HTMLDivElement>(null)
+  const reduced = usePrefersReducedMotion()
+  const first = useRef(true)
+  useLayoutEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    const el = ref.current
+    if (!el || reduced || typeof el.animate !== 'function') return
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'cubic-bezier(0.2, 0, 0, 1)' })
+  }, [key, reduced])
+  return ref
 }
 
-/* An album's or a person's tracks take a hold, which opens the track's
- * menu (TrackHoldMenu.tsx), and so do an artist's albums (#588). On an
- * album's own tracks there's no other album for go to album to open. */
-function TrackHold({
-  detail,
-  playback,
-  onOpenNode,
-  children,
-}: {
-  detail: NodeDetailsData['node']
-  playback: Playback
-  onOpenNode: (id: number) => void
-  children: (holdRef: HoldRef) => ReactNode
-}) {
-  const { holdRef, menu } = useTrackHoldMenu({ playback, onOpenNode, ownAlbumId: detail.type === 'release' ? detail.id : null })
-  return (
-    <>
-      {children(holdRef)}
-      {menu}
-    </>
-  )
+/* ---- Scrolling ------------------------------------------------------------ */
+
+type CollapseRefs = {
+  scrollerRef: RefObject<HTMLDivElement | null>
+  sentinelRef: RefObject<HTMLDivElement | null>
+  tabsRef: RefObject<HTMLDivElement | null>
+  bodyRef: RefObject<HTMLDivElement | null>
+  stripRef: RefObject<HTMLDivElement | null>
+  /** Where the tabs stick, under the top bar: under the strip on the
+   * playing track's page. */
+  stick: number
+  reduced: boolean
+  /** The playing track's header, which collapses into the strip. */
+  collapsing: boolean
+}
+
+/** Marks the tabs stuck (they take the page's colour behind them then),
+ * fades the collapsed strip in and out as the page scrolls, and keeps the
+ * body tall enough that the tabs can always stick, so switching tabs never
+ * opens the header again. Written to the DOM, so a scroll doesn't render. */
+function useCollapse({ scrollerRef, sentinelRef, tabsRef, bodyRef, stripRef, stick, reduced, collapsing }: CollapseRefs) {
+  useEffect(() => {
+    const scroller = scrollerRef.current
+    const sentinel = sentinelRef.current
+    const tabs = tabsRef.current
+    if (!scroller || !sentinel || !tabs) return
+    const update = () => {
+      const top = sentinel.offsetTop + sentinel.offsetHeight
+      const stuck = scroller.scrollTop >= top - stick - 0.5 && scroller.scrollTop > 0
+      if (stuck) tabs.setAttribute('data-stuck', '')
+      else tabs.removeAttribute('data-stuck')
+      const strip = stripRef.current
+      if (strip && collapsing) {
+        const p = collapseProgress(scroller.scrollTop, top, stick, reduced)
+        strip.style.opacity = String(p)
+        strip.style.visibility = p > 0 ? 'visible' : 'hidden'
+        if (p < 1) strip.setAttribute('inert', '')
+        else strip.removeAttribute('inert')
+      }
+    }
+    const fit = () => {
+      const body = bodyRef.current
+      if (body) {
+        const pad = Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0
+        body.style.minHeight = `${Math.max(0, scroller.clientHeight - stick - tabs.offsetHeight - pad)}px`
+      }
+      update()
+    }
+    fit()
+    scroller.addEventListener('scroll', update, { passive: true })
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit)
+    observer?.observe(scroller)
+    return () => {
+      scroller.removeEventListener('scroll', update)
+      observer?.disconnect()
+    }
+  }, [scrollerRef, sentinelRef, tabsRef, bodyRef, stripRef, stick, reduced, collapsing])
+}
+
+/** Where each node was scrolled to, kept as the page moves in place, and
+ * put back on the way back to it. A new tab shows its top, keeping a
+ * collapsed header collapsed. */
+function useScrollPlaces(
+  scrollerRef: RefObject<HTMLDivElement | null>,
+  sentinelRef: RefObject<HTMLDivElement | null>,
+  id: number,
+  tab: DetailsTabV4,
+  stick: number,
+) {
+  const places = useRef(new Map<number, number>())
+  const last = useRef<{ id: number; tab: DetailsTabV4; top: number } | null>(null)
+  useEffect(() => {
+    const scroller = scrollerRef.current
+    if (!scroller) return
+    const onScroll = () => {
+      if (last.current) last.current.top = scroller.scrollTop
+    }
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => scroller.removeEventListener('scroll', onScroll)
+  }, [scrollerRef])
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current
+    const before = last.current
+    last.current = { id, tab, top: scroller?.scrollTop ?? 0 }
+    if (!scroller || before == null) return
+    if (before.id !== id) {
+      places.current.set(before.id, before.top)
+      scroller.scrollTop = places.current.get(id) ?? 0
+    } else if (before.tab !== tab) {
+      const sentinel = sentinelRef.current
+      const stuckAt = (sentinel ? sentinel.offsetTop + sentinel.offsetHeight : 0) - stick
+      if (scroller.scrollTop > stuckAt) scroller.scrollTop = stuckAt
+    }
+    last.current.top = scroller.scrollTop
+  }, [scrollerRef, sentinelRef, id, tab, stick])
 }

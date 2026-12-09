@@ -2,10 +2,10 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { NodeDetailsData, TracklistEntry } from '../panels/nodeDetailsData'
 import type { NodeDetail } from '../panels/useNodeDetail'
 import type { usePlayback } from '../playback/usePlayback'
-import { NowPlayingScreen } from './NowPlayingScreen'
-import type { PlayingTrack } from './usePlayingTrack'
+import { PlayingHeader } from './NowPlayingScreen'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -14,26 +14,13 @@ type Playback = ReturnType<typeof usePlayback>
 const roots: Root[] = []
 
 beforeEach(() => {
-  // The more menu's popover watches its anchor.
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  )
   vi.stubGlobal(
     'matchMedia',
     vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })),
   )
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string) => {
-      const body = String(url).endsWith('/lyrics')
-        ? { found: true, instrumental: false, plainLyrics: 'out past the harbour wall\nthe ferry lights', syncedLyrics: null }
-        : []
-      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    }),
+    vi.fn(async () => new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })),
   )
   HTMLElement.prototype.setPointerCapture = vi.fn()
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(844)
@@ -47,27 +34,24 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-const TRACK: PlayingTrack = {
-  nodeId: 7,
-  detail: { id: 7, is_favourite: false, edges: [] } as unknown as NodeDetail,
-  artist: 'Harbour Lights',
+const DATA = {
+  node: { id: 7, type: 'recording', title: 'Tidewater part 1', is_favourite: false, edges: [] } as unknown as NodeDetail,
+  artistName: 'Harbour Lights',
   artistId: 1,
-  album: 'Tidewater',
+  albumName: 'Tidewater',
   albumId: 2,
-}
+} as NodeDetailsData
+
+const ALBUM: TracklistEntry[] = [
+  { id: 6, title: 'Overture', track_no: 1, canonical_duration_ms: 60_000 },
+  { id: 7, title: 'Tidewater part 1', track_no: 2, canonical_duration_ms: 120_000 },
+  { id: 8, title: 'Tidewater part 2', track_no: 3, canonical_duration_ms: 90_000 },
+]
 
 function fakePlayback(): Playback {
   return {
     currentTitle: 'Tidewater part 1',
-    status: {
-      playing: true,
-      positionMs: 30_000,
-      currentRecordingNodeId: 7,
-      currentFileId: 70,
-      currentDurationMs: 120_000,
-      streaming: false,
-      volume: 1,
-    },
+    status: { playing: true, positionMs: 30_000, currentRecordingNodeId: 7, currentFileId: 70, currentDurationMs: 120_000, streaming: false },
     shuffled: false,
     queueBusy: false,
     problem: null,
@@ -81,40 +65,22 @@ function fakePlayback(): Playback {
   } as unknown as Playback
 }
 
-function render(props: { from?: string | null; open?: boolean } = {}) {
-  const handlers = {
-    onClose: vi.fn(),
-    onClosed: vi.fn(),
-    onShowOnMap: vi.fn(),
-    onOpenNode: vi.fn(),
-    onOpenUpNext: vi.fn(),
-    onCycleRepeat: vi.fn(),
-  }
+function render() {
+  const handlers = { onVisit: vi.fn(), onDismiss: vi.fn(), onPeek: vi.fn(), onCycleRepeat: vi.fn() }
   const container = document.createElement('div')
   document.body.appendChild(container)
-  const root = createRoot(container)
+  // The page the header sits in, which the swipe moves.
+  const page = document.createElement('section')
+  container.appendChild(page)
+  const root = createRoot(page)
   roots.push(root)
-  const draw = (open: boolean) =>
-    act(() =>
-      root.render(
-        createElement(NowPlayingScreen, {
-          open,
-          playback: fakePlayback(),
-          track: TRACK,
-          from: props.from === undefined ? 'Tidewater' : props.from,
-          platform: 'ios',
-          repeatMode: 'off',
-          ...handlers,
-        }),
-      ),
-    )
-  draw(props.open ?? true)
-  const screen = () => container.querySelector<HTMLElement>('section[aria-label="Now playing"]')!
+  act(() =>
+    root.render(createElement(PlayingHeader, { data: DATA, albumTracks: ALBUM, coverId: 2, playback: fakePlayback(), repeatMode: 'off', ...handlers })),
+  )
   const button = (name: string) =>
-    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
-      (b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name,
-    )!
-  return { container, screen, button, handlers, draw }
+    [...page.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name)!
+  const cover = page.querySelector<HTMLElement>('img')!.parentElement!
+  return { page, cover, button, handlers }
 }
 
 function pointer(el: Element, type: string, clientX: number, clientY: number, timeStamp: number) {
@@ -125,116 +91,52 @@ function pointer(el: Element, type: string, clientX: number, clientY: number, ti
   act(() => el.dispatchEvent(event))
 }
 
-describe('NowPlayingScreen', () => {
-  it('says where the queue is playing from in its header, or just that it is playing', () => {
-    expect(render().screen().querySelector('header')!.textContent!.trim()).toBe('playing fromTidewater')
-    expect(render({ from: null }).screen().querySelector('header')!.textContent!.trim()).toBe('now playing')
+describe("the playing track's header", () => {
+  it('says where in the album the track is, its title and byline, the readouts and the transport', () => {
+    const { page, button, handlers } = render()
+    expect(page.textContent).toContain('playing · track 2 of 3')
+    expect(page.querySelector('h1')!.textContent).toBe('Tidewater part 1')
+    // Elapsed, the stream's quality and remaining, under the scrubber.
+    expect(page.querySelector('[role="slider"][aria-label="Seek"]')).not.toBeNull()
+    expect(page.textContent).toMatch(/0:30.*[-−]1:30/)
+    for (const name of ['Shuffle off', 'Previous track', 'Pause', 'Next track', 'Repeat off']) expect(button(name)).toBeDefined()
+    // The play circle is ink, as PhonePlaying draws it, at 64px.
+    expect(button('Pause').style.width).toBe('64px')
+    // The byline moves the page in place.
+    act(() => button('Tidewater').click())
+    expect(handlers.onVisit).toHaveBeenCalledWith(2)
   })
 
-  it('shows the title, the artist and the elapsed, quality and remaining readouts', () => {
-    const { screen } = render()
-    expect(screen().querySelector('h2')!.textContent).toBe('Tidewater part 1')
-    expect(screen().textContent).toContain('Harbour Lights')
-    const readouts = [...screen().querySelector('[role="slider"]')!.nextElementSibling!.children].map((el) => el.textContent)
-    expect(readouts).toHaveLength(3)
-    expect(readouts[0]).toBe('0:30')
-    expect(readouts[2]).toBe('−1:30')
-  })
-
-  it('closes from the collapse chevron and from Escape', () => {
-    const { screen, button, handlers } = render()
-    act(() => button('Close now playing').click())
-    act(() => screen().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    expect(handlers.onClose).toHaveBeenCalledTimes(2)
-  })
-
-  it('swaps the lyrics in for the cover, and back on a second tap', async () => {
-    const { screen, button } = render()
-    expect(screen().querySelector('img')).not.toBeNull()
-    await act(async () => button('lyrics').click())
-    await vi.waitFor(() => expect(screen().textContent).toContain('out past the harbour wall'))
-    expect(button('lyrics').getAttribute('aria-pressed')).toBe('true')
-    expect(screen().querySelector('img')).toBeNull()
-    act(() => button('lyrics').click())
-    expect(screen().textContent).not.toContain('out past the harbour wall')
-    expect(screen().querySelector('img')).not.toBeNull()
-  })
-
-  it('shows the track on the map, and opens up next', () => {
-    const { button, handlers } = render()
-    act(() => button('show on map').click())
-    expect(handlers.onShowOnMap).toHaveBeenCalledWith(7)
-    act(() => button('up next').click())
-    expect(handlers.onOpenUpNext).toHaveBeenCalledOnce()
-  })
-
-  it('opens the album or the artist from the more menu', () => {
-    const { button, handlers } = render()
-    act(() => button('More').click())
-    const items = [...document.querySelectorAll('[role="dialog"][aria-label="More"] button')].map((b) => b.textContent)
-    expect(items).toEqual(['add to playlist', 'go to album', 'go to artist'])
-    act(() => button('go to album').click())
-    expect(handlers.onOpenNode).toHaveBeenCalledWith(2)
-    act(() => button('More').click())
-    act(() => button('go to artist').click())
-    expect(handlers.onOpenNode).toHaveBeenLastCalledWith(1)
-  })
-
-  it('swaps the more menu for the playlist picker, at 44px', async () => {
-    const { button } = render()
-    act(() => button('More').click())
-    await act(async () => button('add to playlist').click())
-    const field = document.querySelector('[role="dialog"][aria-label="Add to playlist"] input[aria-label="New playlist name"]')!
-    expect(field.parentElement!.className).toContain('h-[44px]')
-    expect(button('Create playlist and add').style.height).toBe('44px')
-  })
-
-  it('closes on a swipe down, but not on a swipe sideways', () => {
-    const { screen, handlers } = render()
-    const title = screen().querySelector('h2')!
-    pointer(title, 'pointerdown', 200, 300, 1000)
-    pointer(title, 'pointermove', 260, 304, 1010)
-    pointer(title, 'pointermove', 320, 306, 1020)
-    pointer(screen(), 'pointerup', 320, 306, 1030)
-    expect(handlers.onClose).not.toHaveBeenCalled()
-
-    pointer(title, 'pointerdown', 200, 300, 2000)
-    pointer(title, 'pointermove', 200, 340, 2016)
-    pointer(screen(), 'pointermove', 200, 420, 2032)
-    pointer(screen(), 'pointerup', 200, 420, 2040)
-    expect(handlers.onClose).toHaveBeenCalledOnce()
-  })
-
-  it('springs back from a short slow pull', () => {
-    const { screen, handlers } = render()
-    const title = screen().querySelector('h2')!
-    pointer(title, 'pointerdown', 200, 300, 1000)
-    pointer(title, 'pointermove', 200, 320, 1100)
-    pointer(screen(), 'pointermove', 200, 340, 1300)
-    pointer(screen(), 'pointerup', 200, 340, 1500)
-    expect(handlers.onClose).not.toHaveBeenCalled()
-    expect(screen().style.transform).toBe('')
-  })
-
-  it('slides away once closed, then says it has', () => {
+  it('closes the page on a swipe down from the cover, showing what is under it as it goes', () => {
     vi.useFakeTimers()
-    const { screen, draw, handlers } = render()
-    draw(false)
-    expect(screen().style.transform).toBe('translate3d(0px, 100%, 0px)')
-    expect(handlers.onClosed).not.toHaveBeenCalled()
+    const { page, cover, handlers } = render()
+    pointer(cover, 'pointerdown', 200, 300, 2000)
+    pointer(cover, 'pointermove', 200, 340, 2016)
+    expect(handlers.onPeek).toHaveBeenLastCalledWith(true)
+    pointer(cover, 'pointermove', 200, 420, 2032)
+    expect(page.style.transform).toMatch(/translate3d\(0(px)?, 80px, 0(px)?\)/)
+    pointer(cover, 'pointerup', 200, 420, 2040)
+    expect(handlers.onDismiss).not.toHaveBeenCalled()
     act(() => vi.advanceTimersByTime(400))
-    expect(handlers.onClosed).toHaveBeenCalledOnce()
+    expect(handlers.onDismiss).toHaveBeenCalledOnce()
+    expect(handlers.onPeek).toHaveBeenLastCalledWith(false)
   })
 
-  it('makes every chip and button a 44px target', () => {
-    const { screen } = render()
-    for (const chip of ['lyrics', 'show on map', 'up next']) {
-      const el = [...screen().querySelectorAll('button')].find((b) => b.textContent?.trim() === chip)!
-      expect(el.className).toContain('touch-target')
-    }
-    for (const name of ['Close now playing', 'More', 'Add to favourites', 'Shuffle off', 'Repeat off']) {
-      const el = screen().querySelector<HTMLElement>(`button[aria-label="${name}"]`)!
-      expect(parseFloat(el.style.width || '44') >= 44 || el.className.includes('size-[44px]')).toBe(true)
-    }
+  it('leaves a sideways swipe to the page, and springs back from a short slow pull', () => {
+    vi.useFakeTimers()
+    const { page, cover, handlers } = render()
+    pointer(cover, 'pointerdown', 200, 300, 1000)
+    pointer(cover, 'pointermove', 260, 304, 1010)
+    pointer(cover, 'pointerup', 320, 306, 1030)
+    expect(handlers.onPeek).not.toHaveBeenCalled()
+
+    pointer(cover, 'pointerdown', 200, 300, 2000)
+    pointer(cover, 'pointermove', 200, 320, 2100)
+    pointer(cover, 'pointermove', 200, 340, 2300)
+    pointer(cover, 'pointerup', 200, 340, 2500)
+    act(() => vi.advanceTimersByTime(400))
+    expect(handlers.onDismiss).not.toHaveBeenCalled()
+    expect(page.style.transform).toBe('')
+    expect(handlers.onPeek).toHaveBeenLastCalledWith(false)
   })
 })

@@ -2,14 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
 import { IconButton } from '../ui/IconButton'
-import { formatDuration, NO_VALUE, plural } from '../ui/format'
+import { formatClock, formatDuration, NO_VALUE } from '../ui/format'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { useGraph } from '../canvas/graphContext'
-import { Empty } from '../panels/NowPlaying'
+import { Empty } from '../panels/details/Empty'
+import { sourceLine, usePlaylistName } from '../panels/queueSource'
 import type { QueueEntry, usePlayback } from '../playback/usePlayback'
 import {
   LONG_PRESS_MS,
-  ROW_HEIGHT,
   SWIPE_ACTION_WIDTH,
   edgeScrollSpeed,
   holdBroken,
@@ -21,9 +21,12 @@ import {
 } from './queueGestures'
 import { DRAG_SLOP, VELOCITY_WINDOW_MS, releaseVelocity, type Sample } from './sheetGeometry'
 
-/* The phone's up next list (#389, Legato Mobile v2 screen 6): "Playing from
- * …" with clear, then the queue as 58px rows of a 44px cover, the title
- * over the artist, and the mono duration.
+/* Up next on the phone: the playing track's page's first tab (Legato v4,
+ * #644). A 36px line names where the queue came from as the desktop's does
+ * (sourceLine: "playing from Highway 61 Revisited", or "replaying tonight"
+ * for a session from History), with the count and the length in mono and
+ * clear at the right. Then 52px rows: the position in an accent badge, a
+ * 40px cover, the title (16px) over the artist, the mono length.
  *
  * It does what the desktop's up next does. A tap on a row plays it,
  * stepping forward to it. A row held still lifts and drags to a new place,
@@ -42,11 +45,13 @@ import { DRAG_SLOP, VELOCITY_WINDOW_MS, releaseVelocity, type Sample } from './s
 
 type Playback = ReturnType<typeof usePlayback>
 
+/** A row: the handoff's 52px. Reordering measures by it. */
+export const UP_NEXT_ROW = 52
+
 type UpNextListProps = {
   playback: Playback
-  /** "Playing from …"'s source, or null when the queue came from nowhere
-   * in particular. */
-  from: string | null
+  /** The playing track's album, which an album's queue is named for. */
+  albumTitle: string | null
   onShuffleLibrary: () => void
 }
 
@@ -96,8 +101,11 @@ function rowKeys(entries: readonly QueueEntry[]): string[] {
   })
 }
 
-export function UpNextList({ playback, from, onShuffleLibrary }: UpNextListProps) {
+export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextListProps) {
   const graph = useGraph()
+  const playlistNames = usePlaylistName(playback.queueSource)
+  // "playing from Highway 61 Revisited", or "replaying tonight" (#642).
+  const line = sourceLine(playback.queueSource, albumTitle, playlistNames)
   const reduced = usePrefersReducedMotion()
   const [pending, setPending] = useState<Pending | null>(null)
   const [lifted, setLifted] = useState<number | null>(null)
@@ -170,13 +178,13 @@ export function UpNextList({ playback, from, onShuffleLibrary }: UpNextListProps
       if (!g || g.kind !== 'lift') return
       const dy = g.y - g.startY + (g.scroller ? g.scroller.scrollTop - g.startScroll : 0)
       g.row.style.transform = `translate3d(0, ${dy}px, 0)`
-      const target = reorderTarget(g.index, dy, state.current.entries.length)
+      const target = reorderTarget(g.index, dy, state.current.entries.length, UP_NEXT_ROW)
       if (target === g.target) return
       g.target = target
       for (const row of rows()) {
         const index = Number(row.dataset.index)
         if (index === g.index) continue
-        const shift = rowShift(index, g.index, target)
+        const shift = rowShift(index, g.index, target, UP_NEXT_ROW)
         row.style.transition = ease()
         row.style.transform = shift ? `translate3d(0, ${shift}px, 0)` : ''
       }
@@ -380,24 +388,26 @@ export function UpNextList({ playback, from, onShuffleLibrary }: UpNextListProps
   }
 
   const keys = rowKeys(entries)
+  const total = entries.reduce((n, entry) => n + (entry.durationMs ?? 0), 0)
 
   return (
-    <div className="px-[20px] pb-[20px]">
-      <div className="mt-[12px] flex items-center justify-between gap-[12px] text-small text-[var(--color-ink-2)]">
-        <span className="min-w-0 truncate">
-          {from ? (
-            <>
-              Playing from <span className="text-[var(--color-ink)]">{from}</span>
-            </>
-          ) : (
-            `${plural(entries.length, 'track')} up next`
+    <>
+      <div className="flex min-h-[36px] items-center justify-between gap-[12px] px-[8px]">
+        <span className="min-w-0 truncate text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]">
+          {line ?? 'up next'}
+        </span>
+        <span className="flex shrink-0 items-center gap-[10px]">
+          {entries.length > 0 && (
+            <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
+              {entries.length} · {formatClock(total)}
+            </span>
+          )}
+          {entries.length > 0 && (
+            <Button onClick={() => void playback.clearUpNext()} disabled={queueBusy} className="touch-target">
+              clear
+            </Button>
           )}
         </span>
-        {entries.length > 0 && (
-          <Button onClick={() => void playback.clearUpNext()} disabled={queueBusy} className="touch-target">
-            clear
-          </Button>
-        )}
       </div>
       {entries.length === 0 ? (
         <Empty title="Nothing after this track" body="Play an album or a playlist to fill it, or let the library choose.">
@@ -406,7 +416,7 @@ export function UpNextList({ playback, from, onShuffleLibrary }: UpNextListProps
           </Button>
         </Empty>
       ) : (
-        <ol ref={listRef} aria-label="Up next" className="-mx-[4px] mt-[6px] flex flex-col [-webkit-touch-callout:none]">
+        <ol ref={listRef} aria-label="Up next" className="flex flex-col [-webkit-touch-callout:none]">
           {entries.map((entry, i) => (
             <UpNextRow
               key={keys[i]}
@@ -424,7 +434,7 @@ export function UpNextList({ playback, from, onShuffleLibrary }: UpNextListProps
           ))}
         </ol>
       )}
-    </div>
+    </>
   )
 }
 
@@ -446,16 +456,30 @@ function UpNextRow({ entry, index, count, artist, busy, lifted, open, onPlay, on
     <li
       data-index={index}
       // The rows scroll the list up and down; sideways is the swipe's.
-      className={`relative touch-pan-y overflow-hidden select-none ${
-        lifted ? 'z-[1] rounded-[10px] bg-[var(--color-raised)] shadow-[var(--shadow-sm)]' : ''
+      className={`relative touch-pan-y overflow-hidden rounded-[var(--radius-control)] select-none ${
+        lifted ? 'z-[1] bg-[var(--color-raised)] shadow-[var(--shadow-sm)]' : ''
       }`}
-      style={{ height: ROW_HEIGHT }}
+      style={{ height: UP_NEXT_ROW }}
     >
       <div data-swipe className="relative h-full">
-        <div className="grid h-full grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-[12px] px-[4px]">
-          <CoverArt nodeId={entry.recordingNodeId} size="thumb" radius="none" className="size-[44px] rounded-[5px]" />
-          <button type="button" onClick={onPlay} disabled={busy} className="flex min-w-0 flex-col text-left">
-            <span title={entry.title} className="truncate text-[15px] leading-[20px] font-medium text-[var(--color-ink)]">
+        <div className="grid h-full grid-cols-[auto_40px_minmax(0,1fr)_auto] items-center gap-[12px] px-[8px]">
+          {/* The position, as the map's route badges number the stops. */}
+          <span
+            aria-hidden="true"
+            data-position
+            className="mono inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]"
+          >
+            {index + 1}
+          </span>
+          <CoverArt nodeId={entry.recordingNodeId} size="thumb" radius="sm" className="size-[40px]" />
+          <button
+            type="button"
+            onClick={onPlay}
+            disabled={busy}
+            aria-label={`Play ${entry.title}, ${index + 1} of ${count} up next`}
+            className="flex min-w-0 flex-col text-left"
+          >
+            <span title={entry.title} className="truncate text-[16px] leading-[22px] text-[var(--color-ink)]">
               {entry.title}
             </span>
             <span className="truncate text-secondary text-[var(--color-ink-2)]">{artist ?? NO_VALUE}</span>

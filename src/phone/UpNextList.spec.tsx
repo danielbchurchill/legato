@@ -49,18 +49,19 @@ function fakePlayback(patch: Partial<Playback> = {}): Playback {
     moveUpNext: vi.fn(async () => undefined),
     removeUpNext: vi.fn(async () => undefined),
     clearUpNext: vi.fn(async () => undefined),
+    queueSource: { kind: 'release', nodeId: 2 },
     ...patch,
   } as unknown as Playback
 }
 
-function render(playback: Playback, from: string | null = 'Tidewater', onShuffleLibrary = vi.fn()) {
+function render(playback: Playback, albumTitle: string | null = 'Tidewater', onShuffleLibrary = vi.fn()) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
   roots.push(root)
   act(() =>
     root.render(
-      createElement(GraphDataContext.Provider, { value: GRAPH }, createElement(UpNextList, { playback, from, onShuffleLibrary })),
+      createElement(GraphDataContext.Provider, { value: GRAPH }, createElement(UpNextList, { playback, albumTitle, onShuffleLibrary })),
     ),
   )
   const titles = () => [...container.querySelectorAll('ol > li span[title]')].map((el) => el.textContent)
@@ -72,24 +73,34 @@ function render(playback: Playback, from: string | null = 'Tidewater', onShuffle
 }
 
 describe('UpNextList', () => {
-  it('says where the queue is playing from, with clear', () => {
+  it('names where the queue came from as the desktop does, with the count and length in mono, and clear', () => {
     const playback = fakePlayback()
     const { container, button } = render(playback)
-    expect(container.textContent).toContain('Playing from Tidewater')
+    expect(container.textContent).toContain('playing from Tidewater')
+    expect(container.textContent).toContain('3 · 10:33')
     act(() => button('clear').click())
     expect(playback.clearUpNext).toHaveBeenCalledOnce()
   })
 
-  it('counts the tracks when the queue came from nowhere in particular', () => {
-    const { container } = render(fakePlayback(), null)
-    expect(container.textContent).toContain('3 tracks up next')
+  it("says a replayed session is replaying it (#642), and just up next when the queue came from nowhere", () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 8, 22, 0), toFake: ['Date'] })
+    const { container } = render(fakePlayback({ queueSource: { kind: 'session', sessionId: new Date(2026, 11, 8, 20, 30).toISOString() } }))
+    expect(container.textContent).toContain('replaying tonight')
+    vi.useRealTimers()
+    act(() => roots.splice(0).forEach((root) => root.unmount()))
+    document.body.innerHTML = ''
+    const { container: plain } = render(fakePlayback({ queueSource: null }), null)
+    expect(plain.textContent).toContain('up next')
   })
 
-  it('draws 58px rows of the cover, the title over the artist, and the duration', () => {
+  it('draws 52px rows of the position in an accent badge, a 40px cover, the title over the artist, and the length', () => {
     const { container, titles } = render(fakePlayback())
     expect(titles()).toEqual(['Low Tide', 'Harbour Wall', 'Night Ferry'])
     const row = container.querySelector<HTMLElement>('ol > li')!
-    expect(row.style.height).toBe('58px')
+    expect(row.style.height).toBe('52px')
+    expect(row.querySelector('[data-position]')!.textContent).toBe('1')
+    expect(row.querySelector('[data-position]')!.className).toContain('accent-fill')
+    expect(row.querySelector('.size-\\[40px\\]')).not.toBeNull()
     expect(row.textContent).toContain('Harbour Lights')
     expect(row.textContent).toContain('3:40')
   })
