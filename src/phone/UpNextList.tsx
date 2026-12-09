@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
 import { IconButton } from '../ui/IconButton'
 import { formatClock, formatDuration, NO_VALUE } from '../ui/format'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { useGraph } from '../canvas/graphContext'
+import { setOutwardReach, stopOutward, useOutward, type OutwardReach, type OutwardStep } from '../canvas/outward'
+import { Tabs } from '../ui/Tabs'
 import { Empty } from '../panels/details/Empty'
 import { sourceLine, usePlaylistName } from '../panels/queueSource'
 import type { QueueEntry, usePlayback } from '../playback/usePlayback'
@@ -14,12 +16,11 @@ import {
   edgeScrollSpeed,
   holdBroken,
   moveEntry,
-  reorderTarget,
-  rowShift,
   swipeOffset,
   swipeRelease,
 } from './queueGestures'
 import { DRAG_SLOP, VELOCITY_WINDOW_MS, releaseVelocity, type Sample } from './sheetGeometry'
+import { slotShift, stepHeads, targetAt } from './upNextSteps'
 
 /* Up next on the phone: the playing track's page's first tab (Legato v4,
  * #644). A 36px line names where the queue came from as the desktop's does
@@ -27,6 +28,14 @@ import { DRAG_SLOP, VELOCITY_WINDOW_MS, releaseVelocity, type Sample } from './s
  * for a session from History), with the count and the length in mono and
  * clear at the right. Then 52px rows: the position in an accent badge, a
  * 40px cover, the title (16px) over the artist, the mono length.
+ *
+ * While play outward fills the queue (#640), the line reads "outward from
+ * …" with "N so far" at the right; under it, its reach as an xs segmented
+ * control (album, artist, their links, everything) with a close that stops
+ * it topping up, the desktop's pill's controls, since a phone draws no pill
+ * over its map; and a 30px header starts each step, its number in the
+ * accent badge and what it is ("this album", "more from Bob Dylan"), as the
+ * desktop's up next has them (upNextSteps.ts).
  *
  * It does what the desktop's up next does. A tap on a row plays it,
  * stepping forward to it. A row held still lifts and drags to a new place,
@@ -45,7 +54,7 @@ import { DRAG_SLOP, VELOCITY_WINDOW_MS, releaseVelocity, type Sample } from './s
 
 type Playback = ReturnType<typeof usePlayback>
 
-/** A row: the handoff's 52px. Reordering measures by it. */
+/** A row: the handoff's 52px. */
 export const UP_NEXT_ROW = 52
 
 type UpNextListProps = {
@@ -75,6 +84,9 @@ type Gesture = {
   y: number
   target: number
   base: readonly QueueEntry[]
+  /** Each row's top when the lift began: a step's header can sit between
+   * two, so rows aren't evenly spaced. */
+  tops: number[]
   // A swipe.
   startOffset: number
   offset: number
@@ -106,6 +118,10 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
   const playlistNames = usePlaylistName(playback.queueSource)
   // "playing from Highway 61 Revisited", or "replaying tonight" (#642).
   const line = sourceLine(playback.queueSource, albumTitle, playlistNames)
+  // #640: the station filling this queue, while it's the queue's source.
+  const station = useOutward()
+  const source = playback.queueSource
+  const outward = source?.kind === 'outward' && station?.origin === source.nodeId ? station : null
   const reduced = usePrefersReducedMotion()
   const [pending, setPending] = useState<Pending | null>(null)
   const [lifted, setLifted] = useState<number | null>(null)
@@ -178,13 +194,13 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
       if (!g || g.kind !== 'lift') return
       const dy = g.y - g.startY + (g.scroller ? g.scroller.scrollTop - g.startScroll : 0)
       g.row.style.transform = `translate3d(0, ${dy}px, 0)`
-      const target = reorderTarget(g.index, dy, state.current.entries.length, UP_NEXT_ROW)
+      const target = targetAt(g.tops, g.index, dy)
       if (target === g.target) return
       g.target = target
       for (const row of rows()) {
         const index = Number(row.dataset.index)
         if (index === g.index) continue
-        const shift = rowShift(index, g.index, target, UP_NEXT_ROW)
+        const shift = slotShift(g.tops, index, g.index, target)
         row.style.transition = ease()
         row.style.transform = shift ? `translate3d(0, ${shift}px, 0)` : ''
       }
@@ -207,6 +223,7 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
       g.startScroll = g.scroller?.scrollTop ?? 0
       g.base = state.current.upNext
       g.target = g.index
+      g.tops = rows().map((row) => row.offsetTop)
       g.row.style.transition = 'none'
       setLifted(g.index)
       frame = requestAnimationFrame((time) => autoScroll(time, time))
@@ -269,6 +286,7 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
         y: touch.clientY,
         target: index,
         base: state.current.upNext,
+        tops: [],
         startOffset: 0,
         offset: 0,
         samples: [{ y: touch.clientX, t: e.timeStamp }],
@@ -389,6 +407,7 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
 
   const keys = rowKeys(entries)
   const total = entries.reduce((n, entry) => n + (entry.durationMs ?? 0), 0)
+  const heads = stepHeads(entries, outward?.stepOf ?? null)
 
   return (
     <>
@@ -399,7 +418,7 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
         <span className="flex shrink-0 items-center gap-[10px]">
           {entries.length > 0 && (
             <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
-              {entries.length} · {formatClock(total)}
+              {outward ? `${entries.length} so far` : `${entries.length} · ${formatClock(total)}`}
             </span>
           )}
           {entries.length > 0 && (
@@ -409,6 +428,7 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
           )}
         </span>
       </div>
+      {outward && !outward.stopped && <OutwardReach reach={outward.reach} />}
       {entries.length === 0 ? (
         <Empty title="Nothing after this track" body="Play an album or a playlist to fill it, or let the library choose.">
           <Button variant="secondary" icon="arrow-swap" size="lg" onClick={onShuffleLibrary} className="touch-target">
@@ -418,23 +438,65 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
       ) : (
         <ol ref={listRef} aria-label="Up next" className="flex flex-col [-webkit-touch-callout:none]">
           {entries.map((entry, i) => (
-            <UpNextRow
-              key={keys[i]}
-              entry={entry}
-              index={i}
-              count={entries.length}
-              artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
-              busy={queueBusy}
-              lifted={lifted === i}
-              open={open === i}
-              onPlay={() => void jumpTo(i)}
-              onMove={(to) => handlers.current.move(i, to)}
-              onRemove={() => handlers.current.remove(i)}
-            />
+            <Fragment key={keys[i]}>
+              {heads[i] && <StepHeader step={heads[i]} />}
+              <UpNextRow
+                entry={entry}
+                index={i}
+                count={entries.length}
+                artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
+                busy={queueBusy}
+                lifted={lifted === i}
+                open={open === i}
+                onPlay={() => void jumpTo(i)}
+                onMove={(to) => handlers.current.move(i, to)}
+                onRemove={() => handlers.current.remove(i)}
+              />
+            </Fragment>
           ))}
         </ol>
       )}
     </>
+  )
+}
+
+const REACH_OPTIONS = [
+  { value: 'album', label: 'album' },
+  { value: 'artist', label: 'artist' },
+  { value: 'links', label: 'their links' },
+  { value: 'everything', label: 'everything' },
+] as const satisfies readonly { value: OutwardReach; label: string }[]
+
+/* How far play outward walks, the desktop's pill's xs control, and its
+ * close, which stops it topping up and leaves the queue as it is. */
+function OutwardReach({ reach }: { reach: OutwardReach }) {
+  return (
+    <div className="flex min-h-[44px] items-center gap-[10px] px-[8px]">
+      <span className="shrink-0 text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]">reach</span>
+      <Tabs label="How far outward" options={REACH_OPTIONS} value={reach} onChange={(next) => void setOutwardReach(next)} size="xs" />
+      <span className="flex-1" />
+      <IconButton icon="cancel" label="Stop playing outward" size={44} iconSize={20} tone="ink-2" tooltip={false} onClick={stopOutward} />
+    </div>
+  )
+}
+
+/** A step's header: its number in the accent badge, then what it is. */
+function StepHeader({ step }: { step: OutwardStep }) {
+  return (
+    <li
+      aria-label={`Step ${step.step}: ${step.words}`}
+      className="flex h-[30px] items-center gap-[8px] px-[8px] text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]"
+    >
+      <span
+        aria-hidden="true"
+        className="mono inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]"
+      >
+        {step.step}
+      </span>
+      <span aria-hidden="true" className="truncate">
+        {step.words}
+      </span>
+    </li>
   )
 }
 
