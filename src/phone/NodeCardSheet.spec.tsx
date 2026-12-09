@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GraphDataContext, type GraphData } from '../canvas/graphContext'
+import { ToastProvider } from '../ui/Toast'
+import type { Edge, NodeDetail } from '../panels/useNodeDetail'
+import type { usePlayback } from '../playback/usePlayback'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const details = vi.hoisted(() => ({ byId: new Map<number, NodeDetail>() }))
+vi.mock('../panels/useNodeDetail', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../panels/useNodeDetail')>()),
+  useNodeDetail: (id: number | null) => ({ node: id == null ? null : (details.byId.get(id) ?? null), reload: () => undefined }),
+}))
+
+import { MapTools } from './MapTools'
+import { NodeCardSheet } from './NodeCardSheet'
+
+type Playback = ReturnType<typeof usePlayback>
+
+const edge = (other_id: number, other_title: string, other_type: string, type: string): Edge => ({
+  id: other_id * 100,
+  type,
+  source: 'tags',
+  label: null,
+  note: null,
+  direction: 'out',
+  other_id,
+  other_title,
+  other_type,
+})
+const node = (patch: Partial<NodeDetail> & Pick<NodeDetail, 'id' | 'type' | 'title'>): NodeDetail =>
+  ({ mbid: null, created_at: null, recording: null, files: [], edges: [], facts: [], releases: [], is_favourite: false, ...patch }) as NodeDetail
+
+const ALBUM = node({ id: 2, type: 'release', title: 'Night Ferry', edges: [edge(1, 'Harbour Lights', 'artist', 'performed_by')] })
+const TRACK = node({
+  id: 3,
+  type: 'recording',
+  title: 'Idle Wind',
+  edges: [edge(1, 'Harbour Lights', 'artist', 'performed_by'), edge(2, 'Night Ferry', 'release', 'appears_on')],
+})
+
+const graph: GraphData = { nodes: [], edges: [], loading: false, refetch: async () => undefined, byId: new Map() }
+const roots: Root[] = []
+
+beforeEach(() => {
+  details.byId = new Map([ALBUM, TRACK].map((n) => [n.id, n]))
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })),
+  )
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const path = new URL(url, 'http://test').pathname
+      const body = path.endsWith('/2/summary')
+        ? { kind: 'release', tracks: 6, totalDurationMs: 1_800_000, releaseDate: '2021-03-01' }
+        : path.endsWith('/2/tracklist')
+          ? [1, 2, 3, 4, 5, 6].map((n) => ({ id: 10 + n, title: `Track ${n}`, track_no: n, canonical_duration_ms: 200_000 }))
+          : path.endsWith('/credits')
+            ? { tracks: [], people: [] }
+            : { kind: 'other' }
+      return { ok: true, json: async () => body }
+    }),
+  )
+})
+
+afterEach(() => {
+  act(() => roots.splice(0).forEach((root) => root.unmount()))
+  vi.unstubAllGlobals()
+  document.body.innerHTML = ''
+})
+
+function fakePlayback(): Playback {
+  return {
+    queueBusy: false,
+    playAlbum: vi.fn(async () => undefined),
+    playNode: vi.fn(async () => undefined),
+    playTracks: vi.fn(async () => undefined),
+    queueTracks: vi.fn(async (tracks: readonly unknown[], where: 'next' | 'end') => ({ placed: where, count: tracks.length })),
+  } as unknown as Playback
+}
+
+async function render(element: ReturnType<typeof createElement>) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  roots.push(root)
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(GraphDataContext.Provider, { value: graph }, element))))
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  const button = (name: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name)
+  return { container, button }
+}
+
+describe("the map's card (PhoneMapCard)", () => {
+  it('sits 8px in from the sides at the bottom it is given, glass with 22px corners, and reports its height', async () => {
+    const onHeight = vi.fn()
+    const { container } = await render(
+      createElement(NodeCardSheet, { nodeId: 2, bottom: '132px', playback: fakePlayback(), onHeight, onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    const card = container.querySelector<HTMLElement>('[data-map-card]')!
+    expect(card.className).toContain('inset-x-[8px]')
+    expect(card.className).toContain('rounded-[22px]')
+    expect(card.className).toContain('glass')
+    expect(card.style.bottom).toBe('132px')
+    expect(onHeight).toHaveBeenCalled()
+  })
+
+  it('names the node by its kind line, title and artist, with play, favourite, add, close and details', async () => {
+    const playback = fakePlayback()
+    const onClose = vi.fn()
+    const onDetails = vi.fn()
+    const { container, button } = await render(
+      createElement(NodeCardSheet, { nodeId: 2, bottom: '132px', playback, onHeight: vi.fn(), onClose, onDetails }),
+    )
+    expect(container.textContent).toContain('album · 2021')
+    expect(container.textContent).toContain('Night Ferry')
+    expect(container.textContent).toContain('Harbour Lights')
+    expect(container.querySelector('.size-\\[64px\\]')).not.toBeNull()
+    act(() => button('play')!.click())
+    expect(playback.playAlbum).toHaveBeenCalledWith(2)
+    expect(button('Add to favourites')).toBeDefined()
+    expect(button('Add album to playlist')).toBeDefined()
+    act(() => button('Close')!.click())
+    act(() => button('details')!.click())
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onDetails).toHaveBeenCalledOnce()
+  })
+})
+
+describe("a node's map actions (PhoneMapTools)", () => {
+  it('heads them with a 44px cover and "album · Harbour Lights · 2021", then Play next and Details', async () => {
+    const { container } = await render(
+      createElement(MapTools, { nodeId: 2, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    expect(container.textContent).toContain('album · Harbour Lights · 2021')
+    expect(container.querySelector('.size-\\[44px\\]')).not.toBeNull()
+    const rows = [...container.querySelectorAll('li button')]
+    expect(rows.map((b) => b.textContent)).toEqual(['Play next6 tracks', 'Details'])
+    for (const row of rows) expect(row.className).toContain('min-h-[52px]')
+  })
+
+  it('queues an album to play next, says so, and closes; Details pushes the page', async () => {
+    const playback = fakePlayback()
+    const onClose = vi.fn()
+    const onDetails = vi.fn()
+    const { button } = await render(createElement(MapTools, { nodeId: 2, bottom: '132px', playback, onHeight: vi.fn(), onClose, onDetails }))
+    await act(async () => button('Play next6 tracks')!.click())
+    expect(onClose).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(playback.queueTracks).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ id: 11 })]), 'next'))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('playing next'))
+    act(() => button('Details')!.click())
+    expect(onDetails).toHaveBeenCalledOnce()
+  })
+
+  it("has no count for a single track's Play next", async () => {
+    const { container } = await render(
+      createElement(MapTools, { nodeId: 3, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    expect([...container.querySelectorAll('li button')].map((b) => b.textContent)).toEqual(['Play next', 'Details'])
+  })
+})

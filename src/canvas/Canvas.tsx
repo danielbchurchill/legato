@@ -30,7 +30,7 @@ import { choosePhoneLabelPlaces, labelSpots, phoneLabelSize, placeLabels as plac
 import { createEdgeRouter, type EdgeRouter } from './edgeRouting'
 import { placeNodes, usePlacementEvents, usePlacements } from './placed'
 import { PlacedPin } from './PlacedPin'
-import { TapGuard, isStylusTouch, isTouchEvent, pinchCameraState, type CameraState, type Point as ScreenPoint } from './touchGestures'
+import { HoldGuard, TapGuard, isStylusTouch, isTouchEvent, pinchCameraState, type CameraState, type Point as ScreenPoint } from './touchGestures'
 import { pickMouseTarget, pickTapTarget, type TapCandidate } from './tapPick'
 import { usePhoneLayout } from '../phone/phoneLayout'
 import type { usePlayback } from '../playback/usePlayback'
@@ -632,6 +632,9 @@ function syncGraph(
 type Props = {
   selectedNodeId: number | null
   onSelectNode: (id: number | null) => void
+  /** #644: a finger held still on a node, on a phone: its map actions. The
+   * release after it isn't a tap. Without it a hold does nothing. */
+  onHoldNode?: (id: number) => void
   /** "details ›" on the node card: opens the right-hand details panel. */
   onOpenDetails: () => void
   playback: Pick<ReturnType<typeof usePlayback>, 'playNode' | 'playAlbum' | 'playTracks' | 'status' | 'queueBusy'>
@@ -757,6 +760,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   {
     selectedNodeId,
     onSelectNode,
+    onHoldNode,
     onOpenDetails,
     playback,
     onStats,
@@ -986,6 +990,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   // Held in refs so effects below don't list them as dependencies — a parent
   // re-render must never tear down the renderer or reset the camera.
   const onSelectNodeRef = useRef(onSelectNode)
+  const onHoldNodeRef = useRef(onHoldNode)
   const onStatsRef = useRef(onStats)
   const flyToRef = useRef(flyTo)
   const selectedNodeIdRef = useRef(selectedNodeId)
@@ -1195,6 +1200,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
 
   useEffect(() => {
     onSelectNodeRef.current = onSelectNode
+    onHoldNodeRef.current = onHoldNode
     onStatsRef.current = onStats
     flyToRef.current = flyTo
     selectedNodeIdRef.current = selectedNodeId
@@ -2240,8 +2246,18 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
      * keep sigma's pick of the pixel under it: a tap takes the nearest drawn
      * node in reach (tapPick.ts), and clears the selection only when there's
      * none. A stylus is as precise as a mouse and keeps sigma's pick. */
+    /* #644: a finger held still on a node opens its map actions on a
+     * phone, picked as a tap picks. A hold off every node is nothing. */
+    const holdGuard = new HoldGuard((at) => {
+      const onHold = onHoldNodeRef.current
+      if (!onHold) return false
+      const node = pickTapTarget(at, drawnNodes(), renderer.getDimensions())
+      if (node == null) return false
+      onHold(Number(node))
+      return true
+    })
     const tapMap = (tap: ScreenPoint & { original: Event }, underTap: string | null) => {
-      if (!tapGuard.allowsTap()) return
+      if (!tapGuard.allowsTap() || holdGuard.held()) return
       const node = isStylusTouch(tap.original) ? underTap : pickTapTarget(tap, drawnNodes(), renderer.getDimensions())
       if (node != null) clickNode(node)
       else clickStage()
@@ -2251,11 +2267,14 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       if (!renderer.getCustomBBox()) renderer.setCustomBBox(renderer.getBBox())
       // Fresh when every finger on the glass just landed; sigma also
       // reports a touchdown for the finger left behind when one lifts.
-      tapGuard.down(e.touches, e.original.type === 'touchstart' && e.original.touches.length === e.original.changedTouches.length)
+      const fresh = e.original.type === 'touchstart' && e.original.touches.length === e.original.changedTouches.length
+      tapGuard.down(e.touches, fresh)
+      holdGuard.down(e.touches, fresh)
       pinch = e.touches.length === 2 ? { camera: renderer.getCamera().getState(), from: [e.touches[0], e.touches[1]] } : null
     })
     touchCaptor.on('touchmove', (e) => {
       tapGuard.move(e.touches)
+      holdGuard.move(e.touches)
       if (!pinch || e.touches.length !== 2) return
       e.preventSigmaDefault()
       const camera = renderer.getCamera()
@@ -2270,7 +2289,10 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       )
     })
 
+    touchCaptor.on('touchup', () => holdGuard.up())
+
     return () => {
+      holdGuard.up()
       if (dwellTimeout != null) clearTimeout(dwellTimeout)
       if (repickTimeout != null) clearTimeout(repickTimeout)
       if (cameraSettleTimer != null) clearTimeout(cameraSettleTimer)

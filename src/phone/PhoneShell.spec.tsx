@@ -42,13 +42,31 @@ vi.mock('./PhonePages', () => ({
     return null
   },
 }))
-vi.mock('./NowPlayingScreen', () => ({ NowPlayingScreen: () => null }))
+// The card and the map actions measure themselves for the camera.
+vi.mock('./NodeCardSheet', async () => {
+  const { useLayoutEffect } = await import('react')
+  return {
+    CARD_GAP: 8,
+    NodeCardSheet: ({ nodeId, onHeight, onDetails }: { nodeId: number; onHeight: (h: number) => void; onDetails: () => void }) => {
+      useLayoutEffect(() => onHeight(146), [onHeight])
+      return createElement('section', { 'data-map-card': '', 'aria-label': `card ${nodeId}` }, createElement('button', { onClick: onDetails }, 'details'))
+    },
+  }
+})
+vi.mock('./MapTools', async () => {
+  const { useLayoutEffect } = await import('react')
+  return {
+    MapTools: ({ nodeId, onHeight }: { nodeId: number; onHeight: (h: number) => void }) => {
+      useLayoutEffect(() => onHeight(230), [onHeight])
+      return createElement('section', { 'data-map-card': '', 'aria-label': `tools ${nodeId}` })
+    },
+  }
+})
 vi.mock('./AwayNoticeSheet', () => ({ AwayNoticeSheet: () => null }))
 vi.mock('../panels/DeleteMusic', () => ({ DeleteMusicHost: () => null }))
 vi.mock('./MapOptionsSheet', () => ({ MapOptionsHeader: () => null, MapOptionsBody: () => null }))
 vi.mock('./usePlayingTrack', () => ({
   usePlayingTrack: () => ({ nodeId: null, detail: null, artist: null, album: null }),
-  usePlayingFrom: () => null,
 }))
 vi.mock('./searchState', () => ({
   usePhoneSearch: () => ({ query: '', setQuery: () => undefined, results: { items: [], playlists: [] }, top: null, groups: [] }),
@@ -56,6 +74,7 @@ vi.mock('./searchState', () => ({
 
 import { PhoneShell } from './PhoneShell'
 import { pushPhonePage, selectPhoneTab } from './navigation'
+import { closePhoneNode, holdPhoneNode, openPhoneNode } from './nodeDetail'
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -64,7 +83,14 @@ const roots: Root[] = []
 function fakePlayback(currentTitle: string | null = null): Playback {
   return {
     currentTitle,
-    status: { playing: false, positionMs: 0, currentDurationMs: null, currentRecordingNodeId: null, currentFileId: null, streaming: false },
+    status: {
+      playing: false,
+      positionMs: 0,
+      currentDurationMs: null,
+      currentRecordingNodeId: currentTitle != null ? 7 : null,
+      currentFileId: null,
+      streaming: false,
+    },
     queueBusy: false,
     problem: null,
     pause: vi.fn(),
@@ -73,10 +99,10 @@ function fakePlayback(currentTitle: string | null = null): Playback {
   } as unknown as Playback
 }
 
-function render() {
+function render(playback = fakePlayback()) {
   const props = {
     stage: createElement('div', { 'data-testid': 'map' }, 'the map'),
-    playback: fakePlayback(),
+    playback,
     playingArtist: null,
     canShuffle: true,
     onShuffleLibrary: vi.fn(),
@@ -212,16 +238,31 @@ describe('the phone shell', () => {
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo
   })
 
-  it('is 116px with the mini player, and 58px with the tab row alone while up next shows; pages pad by it', () => {
-    const { container } = render()
+  it("is 116px with the mini player, and 58px with the tab row alone while the playing track's page shows; pages pad by it", () => {
+    const { container } = render(fakePlayback('Low Tide'))
     const dock = () => container.querySelector<HTMLElement>('[data-phone-dock]')!
     const shell = container.querySelector<HTMLElement>('[data-phone-shell]')!
     expect(dock().style.height).toBe('116px')
     expect(shell.style.getPropertyValue('--dock-height')).toBe('116px')
-    act(() => pushPhonePage('up-next'))
+    act(() => pushPhonePage('now-playing'))
     expect(dock().style.height).toBe('58px')
     expect(shell.style.getPropertyValue('--dock-height')).toBe('58px')
     expect(dock().querySelector('[role="region"][aria-label="Player"]')).toBeNull()
+    // Nothing else is out of reach under it: it's a page like any other.
+    expect(shell.hasAttribute('inert')).toBe(false)
+  })
+
+  it("opens the playing track's page from the mini player's cover and its words, on up next", () => {
+    const { container } = render(fakePlayback('Low Tide'))
+    act(() => container.querySelector<HTMLButtonElement>('[data-phone-dock] button[aria-label^="Open up next"]')!.click())
+    expect(history.state).toMatchObject({ legatoPhone: { stacks: { map: [{ kind: 'page', page: 'now-playing' }] } } })
+  })
+
+  it('folds the mini player away under the page of the track that plays, too', () => {
+    const { container } = render(fakePlayback('Low Tide'))
+    act(() => selectPhoneTab('library'))
+    act(() => openPhoneNode(7, { push: true }))
+    expect(container.querySelector<HTMLElement>('[data-phone-dock]')!.style.height).toBe('58px')
   })
 
   it("selects a node as its details open, and what's under them as they close; switching tabs selects nothing", async () => {
@@ -240,17 +281,64 @@ describe('the phone shell', () => {
     expect(props.onSelectNode).toHaveBeenLastCalledWith(null)
   })
 
-  it('shows a node on the map from a page: the map tab, flown there, the page left on its own tab', async () => {
-    const { tab, props } = render()
+  it("shows a node on the map from a page: the map tab with the node's card, the page left on its own tab", async () => {
+    const { container, tab, props } = render()
     act(() => selectPhoneTab('library'))
     act(() => pushPhonePage('you'))
     const landed = popped()
     act(() => pages.showOnMap!(42))
     expect(tab('map').getAttribute('aria-current')).toBe('page')
-    expect(props.onFocusNode).toHaveBeenCalledWith(42)
     await landed
+    expect(history.state).toMatchObject({ legatoPhone: { tab: 'map', stacks: { map: [{ kind: 'card', id: 42 }] } } })
+    expect(container.querySelector('section[aria-label="card 42"]')).not.toBeNull()
+    expect(props.onCentreNode).toHaveBeenCalledWith(42, expect.objectContaining({ bottomInset: 0 + 8 + 116 + 8 + 146 }))
+    // The card is the map tab's own, so leaving it rewinds past it first.
+    const left = popped()
     act(() => tab('library').click())
+    await left
     expect(history.state).toMatchObject({ legatoPhone: { tab: 'library', stacks: { library: [{ kind: 'page', page: 'you' }] } } })
+  })
+})
+
+describe('a node on the map (#644)', () => {
+  it('opens its card 8px above the dock, centres the node above it, selects it, and lifts the tool column clear', () => {
+    const { container, props } = render()
+    act(() => openPhoneNode(5))
+    expect(container.querySelector('section[aria-label="card 5"]')).not.toBeNull()
+    expect(props.onSelectNode).toHaveBeenLastCalledWith(5)
+    expect(props.onCentreNode).toHaveBeenCalledTimes(1)
+    expect(props.onCentreNode).toHaveBeenLastCalledWith(5, { bottomInset: 8 + 116 + 8 + 146, topInset: 72 })
+    const tools = container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Map"]')!
+    expect(tools.style.bottom).toContain(`${8 + 116 + 8 + 146}px`)
+    // The map stays in reach under it.
+    expect(container.querySelector('[data-testid="map"]')!.parentElement!.hasAttribute('inert')).toBe(false)
+  })
+
+  it('swaps the card for the map actions on a hold, centring again for their height', () => {
+    const { container, props } = render()
+    act(() => openPhoneNode(5))
+    act(() => holdPhoneNode(5))
+    expect(container.querySelector('section[aria-label="tools 5"]')).not.toBeNull()
+    expect(props.onCentreNode).toHaveBeenLastCalledWith(5, { bottomInset: 8 + 116 + 8 + 230, topInset: 72 })
+  })
+
+  it("opens the playing track's page from the card's details on the playing node", () => {
+    const { container } = render(fakePlayback('Low Tide'))
+    act(() => openPhoneNode(7))
+    act(() => container.querySelector<HTMLButtonElement>('section[aria-label="card 7"] button')!.click())
+    expect(history.state).toMatchObject({ legatoPhone: { stacks: { map: [{ kind: 'card', id: 7 }, { kind: 'page', page: 'now-playing' }] } } })
+  })
+
+  it('closes the card on a tap on the empty map, and selects nothing', async () => {
+    const { container, props } = render()
+    act(() => openPhoneNode(5))
+    const back = popped()
+    act(() => {
+      closePhoneNode()
+    })
+    await back
+    expect(container.querySelector('[data-map-card]')).toBeNull()
+    expect(props.onSelectNode).toHaveBeenLastCalledWith(null)
   })
 })
 
@@ -266,6 +354,15 @@ describe("the phone's commands", () => {
     act(() => actions.openLeft('settings'))
     expect(history.state).toMatchObject({ legatoPhone: { tab: 'search', stacks: { search: [{ kind: 'page', page: 'settings' }] } } })
     expect(props.commandContext.actions.openLeft).not.toHaveBeenCalled()
+    await act(async () => {
+      const landed = new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true }))
+      history.back()
+      await landed
+    })
+
+    // History, from You on a phone, is a page too.
+    act(() => actions.openLeft('history'))
+    expect(history.state).toMatchObject({ legatoPhone: { tab: 'search', stacks: { search: [{ kind: 'page', page: 'history' }] } } })
     await act(async () => {
       const landed = new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true }))
       history.back()

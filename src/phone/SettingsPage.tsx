@@ -33,9 +33,9 @@ import { TrashSettingsRow } from './TrashPage'
  * Account page. Appearance, library and playback are the handoff's; the rest
  * are the desktop Settings panel's groups that mean something on a phone. Left out: the output device, launch at login, keep awake and the
  * tray (the desktop app's own), shortcuts (no keyboard), focus on hover (no
- * hover), volume levelling (only the native player applies ReplayGain), and
- * folder management, which wants a pointer and the server's file system;
- * Library health's Rescan reads the folders again. The handoff's gapless,
+ * hover) and volume levelling (only the native player applies ReplayGain).
+ * The library's folders are You's "Folders and tags" (FoldersPage.tsx), and
+ * Insights is in You too (#644). The handoff's gapless,
  * crossfade, lyrics and "download over cellular" switches have nothing
  * behind them yet, and DESIGN.md rules out a switch that does nothing. */
 
@@ -79,7 +79,6 @@ export function SettingsPage({ settings, updateSettings, themePreference, onSetT
         <UpdateRow />
         <PageRow label="Change server" onClick={() => openConnectScreen()} chevron />
         <HealthRow />
-        <PageRow label="Insights" onClick={() => pushPhonePage('insights')} chevron />
         <TrashSettingsRow />
       </PageGroup>
 

@@ -5,23 +5,26 @@ import { RELAY_SERVER_ID, SERVER_ORIGIN } from '../config/serverHost'
 import { useAwayFromHome } from '../connect/awayFromHome'
 import { placeLabel } from '../connect/describeConnection'
 import { readLastSeen } from '../connect/lastSeen'
+import { useFetched } from '../panels/healthData'
+import { lowerName, sessionName, type HistorySession } from '../panels/historyData'
 import type { usePlayback } from '../playback/usePlayback'
 import { useStreamQuality } from '../playback/useStreamQuality'
 import { ConnectionDetails, PlaceIcon } from '../shell/ConnectionIndicator'
 import { Icon, type IconName } from '../ui/Icon'
 import { Popover } from '../ui/Popover'
 import { StatusDot } from '../ui/StatusDot'
+import { plural } from '../ui/format'
 import { useAttention, worstStatus } from './libraryHealth'
 import { PageScroller } from './PhonePage'
 
-/* You (Legato v4, #643): what the desktop's rail holds, behind the avatar
- * on every tab. A pushed page on the tab it was opened from.
+/* You (Legato v4, #643, #644): what the desktop's rail holds, behind the
+ * avatar on every tab. A pushed page on the tab it was opened from.
  *
  * A card with the account (the Account page) and the connection (the
  * desktop indicator's explanation, ConnectionDetails), then a card of
- * places: Library health, with a dot and how many lists need a look, and
- * Settings. The handoff's History, Insights and "Folders and tags" rows come
- * with their pages (#644); Insights is under Settings meanwhile. */
+ * places: History, with how many tracks the newest session has had;
+ * Library health, with a dot and how many lists need a look; Insights;
+ * Folders and tags; and Settings. Then what stays on a computer. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -30,9 +33,25 @@ type YouPageProps = {
   onOpenAccount: () => void
   onOpenHealth: () => void
   onOpenSettings: () => void
+  onOpenHistory: () => void
+  onOpenInsights: () => void
+  onOpenFolders: () => void
 }
 
-export function YouPage({ playback, onOpenAccount, onOpenHealth, onOpenSettings }: YouPageProps) {
+/** What the phone leaves to a computer, as DESIGN.md's "What stays on the
+ * desktop" lists it. */
+export const STAYS_ON_THE_DESKTOP =
+  'Only what belongs to a computer stays there: the output device, launch at login, keep awake, the tray, being found on the network, the app’s update check, keyboard shortcuts, focus on hover, the mini-map and volume levelling.'
+
+export function YouPage({
+  playback,
+  onOpenAccount,
+  onOpenHealth,
+  onOpenSettings,
+  onOpenHistory,
+  onOpenInsights,
+  onOpenFolders,
+}: YouPageProps) {
   return (
     <PageScroller className="px-[16px]">
       <h1 className="-mt-[10px] text-display text-[var(--color-ink)]">You</h1>
@@ -42,12 +61,13 @@ export function YouPage({ playback, onOpenAccount, onOpenHealth, onOpenSettings 
           <ConnectionRow playback={playback} onOpenSettings={onOpenSettings} />
         </Card>
         <Card>
+          <HistoryRow onOpen={onOpenHistory} />
           <HealthRow onOpen={onOpenHealth} />
+          <PlaceRow icon="lightbulb" title="Insights" onClick={onOpenInsights} />
+          <PlaceRow icon="tag" title="Folders and tags" onClick={onOpenFolders} />
           <PlaceRow icon="settings" title="Settings" onClick={onOpenSettings} />
         </Card>
-        <p className="text-small [text-wrap:pretty] text-[var(--color-ink-2)]">
-          Only what belongs to a computer stays there: the output device, launch at login, keep awake and the tray.
-        </p>
+        <p className="text-small [text-wrap:pretty] text-[var(--color-ink-2)]">{STAYS_ON_THE_DESKTOP}</p>
       </div>
     </PageScroller>
   )
@@ -131,6 +151,31 @@ function ConnectionRow({ playback, onOpenSettings }: { playback: Playback; onOpe
         />
       )}
     </Popover>
+  )
+}
+
+/* "10 tracks tonight": the newest session, while it's from today or
+ * yesterday, as History names it. Nothing before it's known, or for an
+ * older one. */
+function HistoryRow({ onOpen }: { onOpen: () => void }) {
+  const newest = useFetched<{ sessions: HistorySession[] }>('/plays/history?scope=session', ['plays:recorded', 'trash:changed'], { keep: true })
+    .data?.sessions?.[0]
+  const name = newest ? sessionName(newest.startedAt) : null
+  const recent = name != null && /^(Tonight|This |Yesterday )/.test(name)
+  return (
+    <PlaceRow
+      icon="history"
+      title="History"
+      onClick={onOpen}
+      status={
+        newest &&
+        recent && (
+          <span className="truncate text-secondary text-[var(--color-ink-2)]">
+            {plural(newest.plays.length, 'track')} {lowerName(name!)}
+          </span>
+        )
+      }
+    />
   )
 }
 

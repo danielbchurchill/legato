@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import type { WorklistKind } from '../shell/panels'
 
-/* Where the phone is (#389, Legato v4 "The phone layout", #643): which of the
- * four tabs is showing, and each tab's own stack of pushed pages. A page is
- * a node's details, a playlist, You, Settings and its children, up next or
- * Now playing; the map options are an entry too, the map tab's sheet.
+/* Where the phone is (#389, Legato v4 "The phone layout", #643, #644): which
+ * of the four tabs is showing, and each tab's own stack of pushed pages. A
+ * page is a node's details, the playing track's page, a playlist, You,
+ * Settings and its children, History, Insights, or Folders and tags; the map
+ * options are an entry too, the map tab's sheet, and so is the card a tap on
+ * a node opens over the dock (#644), so back closes it.
  *
  * It lives in the browser's history, so Android's back gesture, iOS's edge
  * swipe, the browser's back button and a page's own back all go back the
@@ -27,16 +29,33 @@ export const PHONE_TABS: readonly PhoneTab[] = ['map', 'library', 'search', 'col
 export const PHONE_TAB_TITLE: Record<PhoneTab, string> = { map: 'Map', library: 'Library', search: 'Search', collections: 'Collections' }
 
 /* Library health's lists each push as a page of their own. Account pushes
- * from You and from the row at the top of Settings (#470), Insights from
- * Settings (#468), the trash from its row under library (#593). Up next is
- * the playing track's queue, until the playing track's page holds it. */
+ * from You and from the row at the top of Settings (#470), the trash from its
+ * row under library (#593). History, Insights and Folders and tags push from
+ * You (#644). "now-playing" is the playing track's details page, which
+ * follows playback and holds up next as its first tab; v2's separate up next
+ * page is gone, and an entry for it read back from an older history is
+ * dropped as anything unknown is. */
 export type PhonePage =
-  'you' | 'settings' | 'account' | 'health' | 'insights' | 'trash' | `worklist:${WorklistKind}` | 'up-next' | 'now-playing'
+  | 'you'
+  | 'settings'
+  | 'account'
+  | 'health'
+  | 'insights'
+  | 'history'
+  | 'folders'
+  | 'trash'
+  | `worklist:${WorklistKind}`
+  | 'now-playing'
 
-/** One entry on a tab's stack. */
+/** One entry on a tab's stack. A node's details reached in place (a crumb,
+ * the stepper, a byline, #644) are `inPlace`: the visit is in the history,
+ * so back returns, but it's drawn in the page under it rather than a page
+ * of its own. A card is the map tab's: a node's card over the dock, or with
+ * `tools`, its map actions (a hold). */
 export type PhoneEntry =
   | { kind: 'page'; page: PhonePage }
-  | { kind: 'node'; id: number }
+  | { kind: 'node'; id: number; inPlace?: boolean }
+  | { kind: 'card'; id: number; tools?: boolean }
   | { kind: 'favourites' }
   | { kind: 'playlist'; playlistId: number }
   | { kind: 'import' }
@@ -53,9 +72,10 @@ const PAGES: readonly PhonePage[] = [
   'account',
   'health',
   'insights',
+  'history',
+  'folders',
   'trash',
   ...WORKLISTS.map((list) => `worklist:${list}` as const),
-  'up-next',
   'now-playing',
 ]
 
@@ -72,6 +92,8 @@ export function sameEntry(a: PhoneEntry | undefined, b: PhoneEntry): boolean {
       return a.page === (b as typeof a).page
     case 'node':
       return a.id === (b as typeof a).id
+    case 'card':
+      return a.id === (b as typeof a).id && Boolean(a.tools) === Boolean((b as typeof a).tools)
     case 'playlist':
       return a.playlistId === (b as typeof a).playlistId
     default:
@@ -92,6 +114,7 @@ function isEntry(value: unknown): value is PhoneEntry {
     case 'page':
       return PAGES.includes(entry.page as PhonePage)
     case 'node':
+    case 'card':
       return typeof entry.id === 'number'
     case 'playlist':
       return typeof entry.playlistId === 'number'
@@ -300,6 +323,26 @@ function subscribe(listener: () => void): () => void {
     listeners.delete(listener)
     if (listeners.size === 0) window.removeEventListener('popstate', onPopState)
   }
+}
+
+/** Whether an entry is drawn by the page under it: a node visited in place
+ * over a node's details or the playing track's page. */
+function drawnBelow(stack: readonly PhoneEntry[], index: number): boolean {
+  const entry = stack[index]
+  if (entry?.kind !== 'node' || !entry.inPlace || index === 0) return false
+  const below = stack[index - 1]!
+  return below.kind === 'node' || (below.kind === 'page' && below.page === 'now-playing')
+}
+
+/** The pages a stack draws: each entry that isn't drawn by the one under
+ * it, with the entry it shows, the top of its run of in-place visits. */
+export function pagesOf(stack: readonly PhoneEntry[]): { base: number; top: number }[] {
+  const pages: { base: number; top: number }[] = []
+  stack.forEach((_, index) => {
+    if (drawnBelow(stack, index)) pages[pages.length - 1]!.top = index
+    else pages.push({ base: index, top: index })
+  })
+  return pages
 }
 
 /** The tab showing and every tab's stack, bottom first. */

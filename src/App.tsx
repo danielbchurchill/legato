@@ -68,7 +68,7 @@ import { useInstallOffer } from './pwa/installOffer'
 import { useCoverChanges } from './ui/coverVersion'
 import { usePhoneLayout } from './phone/phoneLayout'
 import { PhoneShell } from './phone/PhoneShell'
-import { closePhoneNode, openPhoneNode } from './phone/nodeDetail'
+import { closePhoneNode, holdPhoneNode, openPhoneNode } from './phone/nodeDetail'
 import { useAwayNotice, useNoticeAnnouncement, useWhereaboutsFeed } from './connect/useAwayNotice'
 import { AwayNoticeDialog } from './connect/AwayNoticeDialog'
 import { ImportMusic } from './library/importMusic/ImportMusic'
@@ -420,8 +420,8 @@ function Workspace({
     return () => cancelAnimationFrame(handle)
   }, [viewMode])
 
-  // #389: on the phone a tap on a node opens its detail in the sheet, which
-  // selects it (PhoneShell), and a tap on the empty map goes back from it.
+  // #389, #644: on the phone a tap on a node opens its card over the dock,
+  // which selects it (PhoneShell), and a tap on the empty map closes it.
   const selectOnPhoneMap = (id: number | null) => {
     if (id != null) openPhoneNode(id)
     else if (!closePhoneNode()) selectNode(null)
@@ -584,6 +584,7 @@ function Workspace({
       ref={canvasRef}
       selectedNodeId={selectedNodeId}
       onSelectNode={phone ? selectOnPhoneMap : selectNode}
+      onHoldNode={phone ? holdPhoneNode : undefined}
       onOpenDetails={() => selectedNodeId != null && openDetails(selectedNodeId)}
       playback={playback}
       dimOnHoverEnabled={dimOnHoverEnabled}

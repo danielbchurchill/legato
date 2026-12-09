@@ -22,20 +22,23 @@ type FrameProps = {
   label: string
   /** On top of the tab showing. Otherwise hidden, but kept. */
   visible: boolean
+  /** Shown but out of reach: what's under the playing track's page while a
+   * swipe drags it down (#644). */
+  peek?: boolean
   children: ReactNode
   /** Over the canvas, from the top of the screen: a cover's colour. */
   wash?: string
 }
 
 /** A tab's root: the map's lies under it. */
-export function TabRoot({ label, visible, children }: FrameProps) {
+export function TabRoot({ label, visible, peek = false, children }: FrameProps) {
   return (
     <section
       aria-label={label}
       data-phone-visible={visible || undefined}
       inert={!visible}
       className="absolute inset-0 z-[25] flex flex-col bg-[var(--color-canvas)]"
-      style={frameStyle(visible)}
+      style={frameStyle(visible || peek)}
     >
       {children}
     </section>
@@ -44,7 +47,7 @@ export function TabRoot({ label, visible, children }: FrameProps) {
 
 /** A page pushed over a tab's root. It takes the focus as it comes to the
  * top, so a screen reader starts there. */
-export function PhonePage({ label, visible, wash, children }: FrameProps) {
+export function PhonePage({ label, visible, peek = false, wash, children }: FrameProps) {
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
     if (visible) ref.current?.focus({ preventScroll: true })
@@ -57,7 +60,7 @@ export function PhonePage({ label, visible, wash, children }: FrameProps) {
       data-phone-visible={visible || undefined}
       inert={!visible}
       className="absolute inset-0 z-30 flex flex-col bg-[var(--color-canvas)] outline-none"
-      style={{ ...frameStyle(visible), backgroundImage: wash }}
+      style={{ ...frameStyle(visible || peek), backgroundImage: wash }}
     >
       {children}
     </section>
