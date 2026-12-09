@@ -7,6 +7,7 @@ import { ToastProvider } from './ui/Toast'
 import { useWsEvent } from './hooks/useWs'
 import Canvas, { type CanvasHandle } from './canvas/Canvas'
 import { GraphDataProvider } from './canvas/graphData'
+import { useMapModeKeys, useMapModes } from './canvas/mapModes'
 import { useGraph } from './canvas/graphContext'
 import { resolveEdgeColorOverrides } from './canvas/edgeTypes'
 import { resolveNodeSizeMultipliers } from './canvas/nodeTypes'
@@ -265,6 +266,11 @@ function Workspace({
   const windowSize = useWindowSize()
   // #389: at phone width the same workspace draws the phone layout instead.
   const phone = usePhoneLayout()
+  // Legato v4 (#639): follow along, the queue as a route and the listening
+  // trail, the device's (canvas/mapModes.ts). The desktop's map has them;
+  // the phone's gets them with its tool column (the follow-up to #644).
+  const mapModes = useMapModes()
+  const mapMode = phone ? undefined : mapModes.mode
   const playerVisible = playback.currentTitle != null
   // #634: the widths the side panels were dragged to, on this device.
   const panelWidths = usePanelWidths()
@@ -428,7 +434,9 @@ function Workspace({
   }
 
   // #641: what search's commands read and run against. The palette adds
-  // its top result.
+  // its top result. The map's modes (#639) are there where the map has
+  // them, so their commands show on the desktop alone for now.
+  const setMapMode = mapModes.setMode
   const commandContext = useMemo(
     (): Omit<CommandContext, 'topResult'> => ({
       viewMode,
@@ -436,6 +444,7 @@ function Workspace({
       selectedNode: selectedNodeId != null ? (graph.byId.get(selectedNodeId) ?? null) : null,
       theme: resolvedTheme,
       layoutLocked: nodesLocked,
+      ...(mapMode ? { mapMode } : {}),
       actions: {
         setViewMode: (mode) => void updateSettings({ viewMode: mode }),
         openLeft: (item) => setLeftView({ kind: item }),
@@ -444,10 +453,26 @@ function Workspace({
         openMapOptions: () => canvasRef.current?.openMapOptions(),
         setTheme: onSetThemePreference,
         setLayoutLocked: (locked) => void updateSettings({ nodePositionsLocked: String(locked) }),
+        ...(mapMode ? { setMapMode } : {}),
       },
     }),
-    [viewMode, playingNodeId, selectedNodeId, graph.byId, resolvedTheme, nodesLocked, updateSettings, shuffleLibrary, onSetThemePreference],
+    [
+      viewMode,
+      playingNodeId,
+      selectedNodeId,
+      graph.byId,
+      resolvedTheme,
+      nodesLocked,
+      mapMode,
+      setMapMode,
+      updateSettings,
+      shuffleLibrary,
+      onSetThemePreference,
+    ],
   )
+
+  // F, R and T on the desktop's map, while no field has the focus.
+  useMapModeKeys(mapModes.mode, setMapMode, !phone && viewMode === 'map' && hasLibrary && !searchOpen)
 
   // Escape unwinds one layer at a time: the right panel, then the
   // selection, then the left panel. The search palette and dialogs own
@@ -609,6 +634,9 @@ function Workspace({
       mapOptions={mapOptions}
       toolbar={toolbar}
       theme={resolvedTheme}
+      mapMode={mapMode}
+      onMapModeChange={setMapMode}
+      miniMap={mapModes.prefs.miniMap}
     />
   )
 

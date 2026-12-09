@@ -21,7 +21,12 @@ import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from './nodeCardGeometry'
 import { NodeHoverPlate } from './NodeHoverPlate'
 import { NodePlayingHalo } from './NodePlayingHalo'
 import { SelectionRing } from './SelectionRing'
-import { MapToolbar } from './MapChrome'
+import { MapPills, MapToolbar } from './MapChrome'
+import { createFollowAlong, followAfter, type FollowTarget } from './followAlong'
+import { badgeAt, createOverlayCanvas, drawRouteLine, drawRouteMarks, getRouteHover, playUpNext, routeStops, setRouteHover, setRouteShown, subscribeRouteHover, type DrawnStop } from './MapRoute'
+import { LINES_UNDER_TRAIL, drawTrailLine, drawTrailRings, trailNodes, trailSummary, useTrailSessions, type TrailPoint } from './MapTrail'
+import { MiniMap } from './MiniMap'
+import { sigmaMiniMapSource } from './mapChromeGeometry'
 import { FirstScanCard, MapNotice } from './MapStates'
 import { averageColors, hashCoverUrl, sampleCoverColor } from '../ui/coverColor'
 import { ErrorBoundary, RenderError } from '../ui/ErrorBoundary'
@@ -35,6 +40,7 @@ import { pickMouseTarget, pickTapTarget, type TapCandidate } from './tapPick'
 import { usePhoneLayout } from '../phone/phoneLayout'
 import type { usePlayback } from '../playback/usePlayback'
 import type { ResolvedTheme } from '../hooks/useTheme'
+import type { MapMode } from '../shell/panels'
 
 /* Node radii, in sigma's screen-referenced units (a size of 4 is a 4px
  * radius at camera ratio 1, growing with the square root of zoom).
@@ -97,6 +103,8 @@ type ThemeColors = {
   ink3: string
   halo: string
   glowAlpha: number
+  accent: string
+  onAccent: string
 }
 
 const DEFAULT_THEME_COLORS: ThemeColors = {
@@ -110,6 +118,8 @@ const DEFAULT_THEME_COLORS: ThemeColors = {
   ink3: '#7e8386',
   halo: '#0f1214',
   glowAlpha: 0.16,
+  accent: '#bf68eb',
+  onAccent: '#15111c',
 }
 
 /* Sigma's colour parser reads hex and comma rgb()/rgba(), not CSS4's
@@ -151,6 +161,8 @@ function resolveThemeColors(): ThemeColors {
     ink3: read('--color-ink-3', DEFAULT_THEME_COLORS.ink3),
     halo: read('--color-halo', DEFAULT_THEME_COLORS.halo),
     glowAlpha: Number.isFinite(glow) ? glow : DEFAULT_THEME_COLORS.glowAlpha,
+    accent: read('--color-accent', DEFAULT_THEME_COLORS.accent),
+    onAccent: read('--color-on-accent', DEFAULT_THEME_COLORS.onAccent),
   }
 }
 
@@ -637,7 +649,7 @@ type Props = {
   onHoldNode?: (id: number) => void
   /** "details ›" on the node card: opens the right-hand details panel. */
   onOpenDetails: () => void
-  playback: Pick<ReturnType<typeof usePlayback>, 'playNode' | 'playAlbum' | 'playTracks' | 'status' | 'queueBusy'>
+  playback: Pick<ReturnType<typeof usePlayback>, 'playNode' | 'playAlbum' | 'playTracks' | 'status' | 'queueBusy' | 'upNext' | 'next'>
   onStats?: (stats: { nodes: number; edges: number }) => void
   /** Settings "hover-dim": a held hover focuses the hovered node's
    * neighbourhood the way a selection focuses a cluster. */
@@ -698,6 +710,14 @@ type Props = {
    * them, and a label under them doesn't count towards the dozen. Defaults
    * to what the phone shell's layout says: its mapTop and floatingBottom. */
   mapInsets?: MapInsets
+  /** Legato v4 (#639): what the map shows about what's playing: follow
+   * along, the queue as a route and the listening trail (mapModes.ts). The
+   * phone's map has none of them until its tool column does (the phone's
+   * follow-up to #644). */
+  mapMode?: MapMode
+  onMapModeChange?: (mode: MapMode) => void
+  /** Settings' "show the mini-map" (#639). */
+  miniMap?: boolean
 }
 
 export type CanvasHandle = {
@@ -733,7 +753,9 @@ export type CanvasHandle = {
   openMapOptions: () => void
 }
 
-type LabelKind = 'artist' | 'release' | 'credit'
+/* 'playing' is the playing track's own label while the map follows it
+ * along (#639). */
+type LabelKind = 'artist' | 'release' | 'credit' | 'playing'
 
 /* What a selection or a held hover brings forward: a set of node keys, and
  * — for a selection — the cluster whose glow stays at full strength.
@@ -755,6 +777,14 @@ function focusFor(nodeId: number, graph: Graph | null, clusterOf: Map<number, nu
 /* Physics keeps nodes apart by their drawn radius plus this much, so dots in
  * a cluster sit close without overlapping. */
 const COLLIDE_PADDING = 1.5
+
+/* How much further out the followed track's label sits than a dot's own,
+ * so it clears the playing halo (NodePlayingHalo's clearance). */
+const PLAYING_LABEL_CLEARANCE = 7
+
+/* How long the free space has to hold still, after a panel opens or the
+ * window resizes, before a following camera glides to its new middle. */
+const FOLLOW_LAYOUT_REST_MS = 200
 
 export default forwardRef<CanvasHandle, Props>(function Canvas(
   {
@@ -788,6 +818,9 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     theme,
     phone: phoneProp,
     mapInsets,
+    mapMode,
+    onMapModeChange,
+    miniMap = true,
   },
   ref,
 ) {
@@ -815,6 +848,19 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   const mapInsetsRef = useRef(mapInsets)
   // The node centreNodeAbove last centred: on a phone its label draws first.
   const centredKeyRef = useRef<string | null>(null)
+
+  // Legato v4 (#639): the map's modes, read by the renderer effect.
+  const mapModeRef = useRef(mapMode)
+  mapModeRef.current = mapMode
+  const onMapModeChangeRef = useRef(onMapModeChange)
+  onMapModeChangeRef.current = onMapModeChange
+  // A hand on the camera: a pan, a zoom, a drag, a selection, "show on the
+  // map", the toolbar's zoom and fit, the mini-map. Follow along pauses
+  // (followAlong.ts); following never fights the hand.
+  const userMoved = useCallback(() => {
+    const mode = mapModeRef.current
+    if (mode?.follow === 'following') onMapModeChangeRef.current?.({ ...mode, follow: followAfter(mode.follow, 'userMoved') })
+  }, [])
 
   // The part of the map the shell leaves uncovered, by layout.
   const visibleArea = useCallback((renderer: Sigma): Area => {
@@ -864,6 +910,21 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     labelWeightsRef.current = labelWeights
   }, [labelWeights])
   const selectionFocusRef = useRef<Focus | null>(null)
+  // #639: while the map follows along with nothing selected, the playing
+  // node's cluster is the focused one, under any other focus.
+  const followFocusRef = useRef<Focus | null>(null)
+  // The playing node's key while the map follows it: its label draws first.
+  const followLabelKeyRef = useRef<string | null>(null)
+  // What the route and the trail draw (#639), read on every frame: the
+  // route's playing node and queue, and the trail's tracks, oldest first.
+  const modesDrawRef = useRef<{ route: { playing: string | null; queue: string[] } | null; trail: number[] | null; playing: string | null }>({
+    route: null,
+    trail: null,
+    playing: null,
+  })
+  const playbackRef = useRef(playback)
+  playbackRef.current = playback
+  const followRef = useRef<ReturnType<typeof createFollowAlong> | null>(null)
   // #468: a set shown by focusNodes, under a selection and over a hover.
   const groupFocusRef = useRef<Focus | null>(null)
   // Set by the renderer effect: re-evaluates which focus applies after the
@@ -872,13 +933,15 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   // Artist id → its cluster's glow colour, filled in as covers are sampled.
   const glowColorsRef = useRef(new Map<number, string>())
 
-  // Frames a node's cluster in `area`, the node landing at `landing`.
-  // False when the node isn't on the map.
-  const frameNode = useCallback((nodeId: number, area: Area, landing: { x: number; y: number }): boolean => {
+  // Where the camera goes to frame a node's cluster in `area`, the node
+  // landing at `landing`, and how far the node is on screen from there.
+  // Null when the node isn't on the map. Follow along (#639) frames the
+  // playing node this way too.
+  const frameTarget = useCallback((nodeId: number, area: Area, landing: { x: number; y: number }): FollowTarget | null => {
     const graph = graphRef.current
     const renderer = rendererRef.current
     const key = nodeKey(nodeId)
-    if (!graph || !renderer || !graph.hasNode(key)) return false
+    if (!graph || !renderer || !graph.hasNode(key)) return null
 
     const attrs = graph.getNodeAttributes(key)
     const bbox = renderer.getCustomBBox() ?? renderer.getBBox()
@@ -890,7 +953,6 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     // Distance in on-screen pixels, so a fly means the same at every zoom.
     const currentViewport = renderer.graphToViewport({ x: attrs.x as number, y: attrs.y as number })
     const distancePx = Math.hypot(currentViewport.x - landing.x, currentViewport.y - landing.y)
-    const duration = osPrefersReducedMotion() || reducedMotionForcedRef.current ? 0 : flyToDurationForDistance(distancePx)
 
     // The camera centres whatever it points at, and the node isn't going to
     // the centre. Ask sigma which framed point would sit at the landing spot
@@ -898,9 +960,22 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     // the node by that much.
     const camera = renderer.getCamera()
     const atLanding = renderer.viewportToFramedGraph(landing, { cameraState: { x, y, ratio, angle: camera.angle } })
-    void camera.animate({ x: 2 * x - atLanding.x, y: 2 * y - atLanding.y, ratio }, { duration })
-    return true
+    return { state: { x: 2 * x - atLanding.x, y: 2 * y - atLanding.y, ratio, angle: camera.angle }, distancePx }
   }, [])
+
+  // Frames a node's cluster in `area`, the node landing at `landing`.
+  // False when the node isn't on the map.
+  const frameNode = useCallback(
+    (nodeId: number, area: Area, landing: { x: number; y: number }): boolean => {
+      const target = frameTarget(nodeId, area, landing)
+      const camera = rendererRef.current?.getCamera()
+      if (!target || !camera) return false
+      const duration = osPrefersReducedMotion() || reducedMotionForcedRef.current ? 0 : flyToDurationForDistance(target.distancePx)
+      void camera.animate({ x: target.state.x, y: target.state.y, ratio: target.state.ratio }, { duration })
+      return true
+    },
+    [frameTarget],
+  )
 
   // Shared by the imperative handle and a click on the map — both mean "go
   // look at this", and must land in the same place at the same zoom. A
@@ -977,14 +1052,26 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   useImperativeHandle(
     ref,
     () => ({
-      flyToNode: flyTo,
+      // Search, a worklist, "show on the map": a selection, which pauses
+      // follow along (#639) as a click on the map does.
+      flyToNode: (nodeId) => {
+        userMoved()
+        flyTo(nodeId)
+      },
       centreNodeAbove,
-      focusNodes,
+      focusNodes: (nodeIds) => {
+        const shown = focusNodes(nodeIds)
+        if (shown) userMoved()
+        return shown
+      },
       revealNode,
-      fitMap: () => fitMapRef.current(),
+      fitMap: () => {
+        userMoved()
+        fitMapRef.current()
+      },
       openMapOptions: () => setMapOptionsOpen(true),
     }),
-    [flyTo, centreNodeAbove, focusNodes, revealNode],
+    [flyTo, centreNodeAbove, focusNodes, revealNode, userMoved],
   )
 
   // Held in refs so effects below don't list them as dependencies — a parent
@@ -1299,11 +1386,14 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
      * the labels it placed ride along with their nodes, which costs nothing
      * while a finger pans. */
     const LABEL_STYLE: Record<LabelKind, { size: number; weight: number; rank: number }> = {
+      // The track being followed (#639): 12/500 ink, placed before any other.
+      playing: { size: 12, weight: 500, rank: -1 },
       artist: { size: 13, weight: 500, rank: 0 },
       credit: { size: 11, weight: 400, rank: 1 },
       release: { size: 11, weight: 400, rank: 2 },
     }
     const PHONE_LABEL_STYLE: Record<LabelKind, { size: number; weight: number; rank: number }> = {
+      playing: { ...LABEL_STYLE.playing, size: phoneLabelSize(LABEL_STYLE.playing.size) },
       artist: { ...LABEL_STYLE.artist, size: phoneLabelSize(LABEL_STYLE.artist.size) },
       credit: { ...LABEL_STYLE.credit, size: phoneLabelSize(LABEL_STYLE.credit.size) },
       release: { ...LABEL_STYLE.release, size: phoneLabelSize(LABEL_STYLE.release.size) },
@@ -1327,11 +1417,12 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     const labelBox = (context: CanvasRenderingContext2D, kind: LabelKind, label: string, x: number, y: number, size: number, place = 0) => {
       const style = styleOf(kind)
       const width = measure(context, kind, label)
-      const gap = size + 6
+      // The playing track's label clears its halo (NodePlayingHalo).
+      const gap = size + 6 + (kind === 'playing' ? PLAYING_LABEL_CLEARANCE : 0)
       let preferLeft = false
       // A phone's screen is narrow enough that a record's label runs off
       // the edge too, so there every label flips.
-      if (kind === 'artist' || phoneRef.current) {
+      if (kind === 'artist' || kind === 'playing' || phoneRef.current) {
         const limit = renderer.getDimensions().width - (phoneRef.current ? 0 : layoutRef.current.rightOccupancy) - 16
         preferLeft = x + gap + width > limit
       }
@@ -1369,7 +1460,13 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         if (x < -200 || x > width + 200 || y < -20 || y > height + 20) return
         candidates.push({ key, kind: display.labelKind, label: display.label, x, y, size: renderer.scaleSize(display.size), focused: display.zIndex > 0 && currentFocus != null && focusProgress > 0 })
       })
-      candidates.sort((a, b) => Number(b.focused) - Number(a.focused) || LABEL_STYLE[a.kind].rank - LABEL_STYLE[b.kind].rank || b.size - a.size)
+      candidates.sort(
+        (a, b) =>
+          Number(b.kind === 'playing') - Number(a.kind === 'playing') ||
+          Number(b.focused) - Number(a.focused) ||
+          LABEL_STYLE[a.kind].rank - LABEL_STYLE[b.kind].rank ||
+          b.size - a.size,
+      )
       const stepAside = edgeRouter.stepsAside()
       return placeLabelsInSpots(
         candidates.map((c) => ({
@@ -1468,7 +1565,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       context.lineWidth = 4
       context.strokeStyle = colors.halo
       context.strokeText(data.label, box.left, box.baseline)
-      context.fillStyle = kind === 'artist' ? colors.ink : kind === 'release' ? colors.ink2 : colors.ink3
+      context.fillStyle = kind === 'artist' || kind === 'playing' ? colors.ink : kind === 'release' ? colors.ink2 : colors.ink3
       context.fillText(data.label, box.left, box.baseline)
       context.globalAlpha = 1
     }
@@ -1528,6 +1625,32 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     sim.setLineClearance(keepLinesClearRef.current)
     // Routed once per settle, once it has come to rest (#638).
     sim.simulation.on('end.route', () => edgeRouter.schedule())
+
+    /* Follow along (#639, followAlong.ts): the playing node at the middle
+     * of the map the shell leaves showing, at the zoom a selection lands
+     * at. Any camera move it didn't make pauses it. A settle moves the
+     * playing node under a following camera; once the settle-time refit
+     * has had its turn, it glides back into frame. */
+    const follow = createFollowAlong({
+      camera: renderer.getCamera(),
+      target: (nodeId) => {
+        const area = visibleArea(renderer)
+        return frameTarget(nodeId, area, centreOf(area))
+      },
+      clusterOf: (nodeId) => clustersRef.current.clusterOf.get(nodeId) ?? null,
+      reducedMotion: () => osPrefersReducedMotion() || reducedMotionForcedRef.current,
+      flyDuration: flyToDurationForDistance,
+      onUserMove: userMoved,
+    })
+    followRef.current = follow
+    let followSettleTimer: ReturnType<typeof setTimeout> | null = null
+    sim.simulation.on('end.follow', () => {
+      if (followSettleTimer != null) clearTimeout(followSettleTimer)
+      followSettleTimer = setTimeout(() => {
+        followSettleTimer = null
+        follow.update(mapModeRef.current?.follow ?? 'off', playbackRef.current.status.currentRecordingNodeId, 'settle')
+      }, SETTLE_REFIT_DURATION_MS + 40)
+    })
     sim.setParams({
       centerStrength: forceCenterStrength,
       repelStrength: forceRepelStrength,
@@ -1650,7 +1773,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       // A selection wins: it was a click, a hover is a passing glance — and
       // the pointer is still resting on the node the moment after it's
       // clicked, so a hover that won would undo the selection's focus.
-      const next = selectionFocusRef.current ?? groupFocusRef.current ?? (hoverActive ? hoverFocus : null)
+      const next = selectionFocusRef.current ?? groupFocusRef.current ?? (hoverActive ? hoverFocus : null) ?? followFocusRef.current
       if (next) {
         currentFocus = next
         // Progress alone can't say focus is settled. Deselecting and
@@ -1684,7 +1807,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       const selectedId = selectedNodeIdRef.current
       let labelKind: LabelKind | null = null
       if (selectedId == null || node !== nodeKey(selectedId)) {
-        if (type === 'artist') labelKind = live.showArtistLabels ? 'artist' : null
+        if (node === followLabelKeyRef.current) labelKind = 'playing'
+        else if (type === 'artist') labelKind = live.showArtistLabels ? 'artist' : null
         else if (type === 'credit') labelKind = live.showCreditLabels ? 'credit' : null
         else if (type === 'release' && currentFocus != null && focusProgress > 0 && currentFocus.keys.has(node)) labelKind = 'release'
       } else if (phoneRef.current) {
@@ -1703,6 +1827,19 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       }
     })
 
+    // A line's colour under the trail, kept per colour: a zoom refreshes
+    // every line on every frame, and there are only a few colours.
+    const trailColors = new Map<string, string>()
+    const underTrail = (color: string) => {
+      let dimmed = trailColors.get(color)
+      if (dimmed == null) {
+        if (trailColors.size > 256) trailColors.clear()
+        dimmed = withAlphaFactor(color, LINES_UNDER_TRAIL)
+        trailColors.set(color, dimmed)
+      }
+      return dimmed
+    }
+
     renderer.setSetting('edgeReducer', (edge, data) => {
       const live = liveRef.current
       const [source, target] = graph.extremities(edge)
@@ -1719,13 +1856,23 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       const colors = themeColorsRef.current
       const focusing = currentFocus != null && focusProgress > 0
 
+      // With the listening trail on, every line draws at 60% so it reads (#639).
+      const trail = modesDrawRef.current.trail != null ? LINES_UNDER_TRAIL : 1
       const keys = currentFocus?.keys
       if (focusing && (currentFocus!.among ? keys!.has(source) && keys!.has(target) : keys!.has(source) || keys!.has(target))) {
         const hue = edgeHue(relType, live.edgeColorOverrides, colors)
-        return edgeRouter.style(edge, { ...data, size: width * FOCUSED_EDGE_WIDTH, color: premultiplied(withAlphaFactor(hue, 1, FOCUSED_EDGE_ALPHA * focusProgress)) })
+        return edgeRouter.style(edge, {
+          ...data,
+          size: width * FOCUSED_EDGE_WIDTH,
+          color: premultiplied(withAlphaFactor(hue, 1, FOCUSED_EDGE_ALPHA * focusProgress * trail)),
+        })
       }
       const base = live.colourEdgesByType ? withAlphaFactor(edgeHue(relType, live.edgeColorOverrides, colors), 1, TYPED_EDGE_ALPHA) : colors.edge
-      const color = focusing ? withAlphaFactor(base, 1 - (1 - UNFOCUSED_EDGE_ALPHA) * focusProgress) : base
+      const color = focusing
+        ? withAlphaFactor(base, (1 - (1 - UNFOCUSED_EDGE_ALPHA) * focusProgress) * trail)
+        : trail !== 1
+          ? underTrail(base)
+          : base
       return edgeRouter.style(edge, { ...data, size: width, color: premultiplied(color) })
     })
 
@@ -1803,6 +1950,60 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     }
     renderer.on('afterRender', drawGlows)
 
+    /* The queue as a route and the listening trail (#639, MapRoute.tsx,
+     * MapTrail.tsx): their lines on a layer under the dots, their badges,
+     * dots and rings on one over them and under the labels. Drawn on every
+     * frame sigma draws, from where it drew each node; with neither on, the
+     * layers are emptied once and cost nothing after. */
+    const modesUnder = createOverlayCanvas(renderer, 'modesUnder', { beforeLayer: 'nodes' })
+    const modesOver = createOverlayCanvas(renderer, 'modesOver', { afterLayer: 'nodes' })
+    // The stops the last frame drew, for a pointer over a badge.
+    let routeDrawn: DrawnStop[] = []
+    const drawnAt = (key: string): TrailPoint | null => {
+      const display = renderer.getNodeDisplayData(key)
+      if (!display || display.hidden) return null
+      const { x, y } = renderer.framedGraphToViewport(display)
+      return { x, y, radius: renderer.scaleSize(display.size) }
+    }
+    const drawModes = () => {
+      const modes = modesDrawRef.current
+      routeDrawn = []
+      if (!modes.route && !modes.trail) {
+        modesUnder.clear()
+        modesOver.clear()
+        setRouteShown([])
+        return
+      }
+      const under = modesUnder.begin()
+      const over = modesOver.begin()
+      if (!under || !over) return
+      const colors = themeColorsRef.current
+      if (modes.trail) {
+        const points: TrailPoint[] = []
+        const visited = new Map<string, TrailPoint>()
+        for (const id of modes.trail) {
+          const key = nodeKey(id)
+          const point = drawnAt(key)
+          if (!point) continue
+          points.push(point)
+          if (key !== modes.playing) visited.set(key, point)
+        }
+        drawTrailLine(under, points, colors.ink, renderer.getDimensions())
+        drawTrailRings(over, [...visited.values()], colors.ink2)
+      }
+      if (modes.route) {
+        const { line, stops } = routeStops(modes.route.playing, modes.route.queue, (key) => drawnAt(key) != null)
+        drawRouteLine(under, line.map((key) => drawnAt(key)!), colors, renderer.getDimensions())
+        routeDrawn = stops.map((stop) => ({ ...stop, ...drawnAt(stop.key)! }))
+        const hover = getRouteHover()
+        drawRouteMarks(over, routeDrawn, colors, hover?.from === 'list' ? hover.index : null)
+      }
+      setRouteShown(routeDrawn.map((stop) => stop.index))
+    }
+    renderer.on('afterRender', drawModes)
+    // A row hovered in up next rings its stop.
+    const offRouteHover = subscribeRouteHover(() => renderer.scheduleRender())
+
     /* Every node as the last frame drew it, in viewport px: what the mouse's
      * and a finger's picks measure against (tapPick.ts). Built on the first
      * pick after a frame and kept until the next, so a pointer moving over a
@@ -1820,10 +2021,20 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       drawn = nodes
       return nodes
     }
-    // The node the mouse at `point` means, if it's still on the map.
+    // The node the mouse at `point` means, if it's still on the map. A
+    // route's badge (#639) is wider than the dot under it, and means its
+    // track.
     const mousePick = (point: ScreenPoint): string | null => {
+      const badge = badgeAt(point, routeDrawn)
+      if (badge && graph.hasNode(badge.key)) return badge.key
       const key = pickMouseTarget(point, drawnNodes(), renderer.getDimensions())
       return key != null && graph.hasNode(key) ? key : null
+    }
+    // Hovering a badge washes its row in up next.
+    const hoverBadge = (point: ScreenPoint | null) => {
+      const badge = point ? badgeAt(point, routeDrawn) : null
+      if (badge) setRouteHover({ index: badge.index, from: 'map' })
+      else if (getRouteHover()?.from === 'map') setRouteHover(null)
     }
 
     /* Hover is the mouse's, and follows its pick (#450): the cursor, the
@@ -1880,11 +2091,15 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       pointer = { x: e.x, y: e.y }
       // While the button is down this is a drag or a pan, and what's hovered
       // stays put until it ends.
-      if (!mouseCaptor.isMouseDown) setHover(mousePick(pointer))
+      if (!mouseCaptor.isMouseDown) {
+        setHover(mousePick(pointer))
+        hoverBadge(pointer)
+      }
     })
     mouseCaptor.on('mouseleave', () => {
       pointer = null
       setHover(null)
+      hoverBadge(null)
     })
     // The map can move under a still pointer: a wheel zoom, a fly, the layout
     // settling. The hover is picked again once it stops, so it never goes on
@@ -1895,7 +2110,10 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       if (repickTimeout != null) clearTimeout(repickTimeout)
       repickTimeout = setTimeout(() => {
         repickTimeout = null
-        if (pointer != null && !mouseCaptor.isMouseDown) setHover(mousePick(pointer))
+        if (pointer != null && !mouseCaptor.isMouseDown) {
+          setHover(mousePick(pointer))
+          hoverBadge(pointer)
+        }
       }, HOVER_REPICK_MS)
     })
 
@@ -2009,6 +2227,12 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       // A pan that ended over a node. Sigma drops the click after three
       // moves, but a quick flick can arrive in fewer.
       if (pressAt != null && Math.hypot(event.x - pressAt.x, event.y - pressAt.y) >= DRAG_THRESHOLD_PX) return
+      // A route's badge plays its place in the queue (#639).
+      const badge = badgeAt(pressAt ?? event, routeDrawn)
+      if (badge) {
+        void playUpNext(playbackRef.current.next, badge.index)
+        return
+      }
       // The node its press picked, which hover has shown since. Picking again
       // here could disagree: a layout still settling moves the map between
       // press and release.
@@ -2123,6 +2347,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       if (!didDrag) {
         if (Math.hypot(e.x - downAt.x, e.y - downAt.y) < DRAG_THRESHOLD_PX) return
         didDrag = true
+        // A drag doesn't move the camera, but it's a hand on the map (#639).
+        userMoved()
         // Flagged only once this is a real drag, so an ordinary click never
         // routes the node through the hover canvas on its way to selecting.
         if (groupDragOrigins) {
@@ -2296,6 +2522,11 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       if (dwellTimeout != null) clearTimeout(dwellTimeout)
       if (repickTimeout != null) clearTimeout(repickTimeout)
       if (cameraSettleTimer != null) clearTimeout(cameraSettleTimer)
+      if (followSettleTimer != null) clearTimeout(followSettleTimer)
+      follow.kill()
+      followRef.current = null
+      offRouteHover()
+      setRouteShown([])
       renderer.getContainer().style.cursor = ''
       cancelFocusAnim?.()
       cancelSettleFitAnimRef.current?.()
@@ -2380,6 +2611,67 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     }
   }, [nodes, edges, loading, shownRoles, clusters, visibleArea])
 
+  /* Legato v4 (#639): the map's modes. */
+  const following = mapMode?.follow ?? 'off'
+  const playingId = playback.status.currentRecordingNodeId
+  const trailSessions = useTrailSessions(mapMode?.trail ?? null)
+
+  // Follow along brings the playing node into frame when it starts, when
+  // the track changes, and when the node first reaches the map. After the
+  // data sync above, so a node it just added is there.
+  useEffect(() => {
+    followRef.current?.update(following, playingId)
+  }, [following, playingId, nodes, loading])
+
+  // The free space moving (a panel opening or closing, a drag on its edge,
+  // the window resizing) moves the middle it follows to: once it has held
+  // still for a moment, the camera glides there.
+  const layoutSeenRef = useRef(false)
+  useEffect(() => {
+    if (!layoutSeenRef.current) {
+      layoutSeenRef.current = true
+      return
+    }
+    const timer = setTimeout(() => {
+      if (mapModeRef.current?.follow === 'following') followRef.current?.update('following', playbackRef.current.status.currentRecordingNodeId, 'settle')
+    }, FOLLOW_LAYOUT_REST_MS)
+    return () => clearTimeout(timer)
+  }, [layout.leftOccupancy, layout.rightOccupancy, layout.width, layout.height])
+
+  // Selecting a node pauses it, from the map or from anywhere else.
+  const lastSelectedRef = useRef(selectedNodeId)
+  useEffect(() => {
+    if (selectedNodeId != null && selectedNodeId !== lastSelectedRef.current) userMoved()
+    lastSelectedRef.current = selectedNodeId
+  }, [selectedNodeId, userMoved])
+
+  // Following with nothing selected focuses the playing node's cluster,
+  // and the playing track keeps its label.
+  useEffect(() => {
+    const follows = following === 'following' && playingId != null
+    followFocusRef.current = follows ? focusFor(playingId, graphRef.current, clusters.clusterOf, clusterMembers) : null
+    followLabelKeyRef.current = follows ? nodeKey(playingId) : null
+    applyFocusRef.current()
+    rendererRef.current?.refresh()
+  }, [following, playingId, clusters, clusterMembers, nodes])
+
+  // What the route and the trail draw. The route redraws as the queue
+  // changes and never animates in; the trail's lines dim the map's.
+  const routeOn = mapMode?.route ?? false
+  const trailOn = mapMode?.trail != null
+  const upNext = playback.upNext
+  useEffect(() => {
+    const playingKey = playingId != null ? nodeKey(playingId) : null
+    const dimmed = modesDrawRef.current.trail != null
+    modesDrawRef.current = {
+      route: routeOn ? { playing: playingKey, queue: upNext.map((entry) => nodeKey(entry.recordingNodeId)) } : null,
+      trail: trailOn ? trailNodes(trailSessions, playingId) : null,
+      playing: playingKey,
+    }
+    if (dimmed !== trailOn) rendererRef.current?.refresh()
+    else rendererRef.current?.scheduleRender()
+  }, [routeOn, trailOn, upNext, playingId, trailSessions])
+
   // Each artist's glow colour: the average of its records' cover colours
   // (eight at most — enough to find the mean), or its own photo's for an
   // artist with no records on the map. Sampled a few artists at a time and
@@ -2453,6 +2745,26 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   // between the map is empty with nothing running: true of a library with
   // nothing readable in it, and for an instant of every first scan.
   const foundNothing = useLoadingWait(showEmptyState && !scanStatus.scanning && !scanStatus.error).visible
+  // The mini-map (#639) reads the live map through this.
+  const miniMapSource = useMemo(
+    () =>
+      activeRenderer
+        ? sigmaMiniMapSource(activeRenderer, {
+            visibleArea: () => visibleArea(activeRenderer),
+            viewArea: () => {
+              const { width, height } = activeRenderer.getDimensions()
+              return { left: layoutRef.current.leftOccupancy, right: width - layoutRef.current.rightOccupancy, top: 0, bottom: height }
+            },
+            bounds: () => (graphRef.current ? robustBBox(graphRef.current) : null),
+            glowColors: () => glowColorsRef.current,
+            clusterMembers: () => clusterMembersRef.current,
+            playingKey: () => modesDrawRef.current.playing,
+          })
+        : null,
+    [activeRenderer, visibleArea],
+  )
+  const trail = mapMode?.trail != null ? trailSummary(mapMode.trail, trailSessions) : null
+
   // On a phone, the map's cards centre in the map the shell leaves showing.
   const insets = mapInsets ?? phoneInsets(layout)
   const noticePlacement = phone ? { top: `calc(50% + ${(insets.top - insets.bottom) / 2}px)` } : undefined
@@ -2524,12 +2836,37 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
 
       {!showEmptyState && toolbar && (
         <MapToolbar
-          onZoomIn={() => zoomBy('in')}
-          onZoomOut={() => zoomBy('out')}
-          onFit={fitMap}
+          onZoomIn={() => {
+            userMoved()
+            zoomBy('in')
+          }}
+          onZoomOut={() => {
+            userMoved()
+            zoomBy('out')
+          }}
+          onFit={() => {
+            userMoved()
+            fitMap()
+          }}
           options={mapOptions}
           open={mapOptionsOpen}
           onOpenChange={setMapOptionsOpen}
+          mode={mapMode}
+          onModeChange={onMapModeChange}
+        />
+      )}
+      {!showEmptyState && toolbar && mapMode && onMapModeChange && (
+        <MapPills mode={mapMode} onModeChange={onMapModeChange} playing={playingNodeId != null} trail={trail} />
+      )}
+      {!showEmptyState && toolbar && mapMode && (
+        <MiniMap
+          source={miniMapSource}
+          layout={layout}
+          enabled={miniMap}
+          phone={phone}
+          playingKey={playingNodeId != null ? nodeKey(playingNodeId) : null}
+          theme={theme}
+          onUserMove={userMoved}
         />
       )}
 

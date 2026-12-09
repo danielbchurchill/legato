@@ -7,7 +7,10 @@
 import { act, createElement, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MapToolbar } from './MapChrome'
+import { MapPills, MapToolbar } from './MapChrome'
+import { PILL_TOP, playerGaps, toolbarBottom } from './mapChromeGeometry'
+import { ShellLayoutContext, computeShellLayout } from '../shell/layout'
+import type { MapMode } from '../shell/panels'
 import { GraphDataContext, type GraphData } from './graphContext'
 import { resetPlacementsForTest } from './placed'
 import type { GraphNode } from './useGraphData'
@@ -24,6 +27,15 @@ beforeEach(() => {
   resetPlacementsForTest()
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0))
+  // The trail pill's segmented control measures itself.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
   fetch = vi.fn(async () => new Response('{"released":1}', { status: 200 }))
   vi.stubGlobal('fetch', fetch)
 })
@@ -92,5 +104,133 @@ describe('the map options popover', () => {
     press(document.body)
     expect(onOpenChange).toHaveBeenCalledWith(false)
     expect(popover()).toBeNull()
+  })
+})
+
+/* ---- The map modes (#639) ------------------------------------------------------------ */
+
+const mode = (patch: Partial<MapMode> = {}): MapMode => ({ follow: 'following', route: false, trail: null, selecting: false, ...patch })
+
+function renderChrome(element: ReturnType<typeof createElement>, layout = computeShellLayout(1440, 900, { leftOpen: false, rightOpen: false })) {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  act(() =>
+    root!.render(
+      createElement(ShellLayoutContext.Provider, { value: layout }, createElement(GraphDataContext.Provider, { value: graph }, element)),
+    ),
+  )
+  return container
+}
+
+const toolbarOf = (current: MapMode, onModeChange = vi.fn()) =>
+  createElement(MapToolbar, {
+    onZoomIn: () => undefined,
+    onZoomOut: () => undefined,
+    onFit: () => undefined,
+    options: null,
+    open: false,
+    onOpenChange: () => undefined,
+    mode: current,
+    onModeChange,
+  })
+
+const byLabel = (scope: ParentNode, label: string) => scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+
+describe('the toolbar', () => {
+  it('puts the four modes over a hairline, over the map’s own four', () => {
+    const container = renderChrome(toolbarOf(mode()))
+    const labels = [...container.querySelectorAll('[role="toolbar"] button')].map((b) => b.getAttribute('aria-label'))
+    expect(labels).toEqual([
+      'Follow along',
+      'Show the queue as a route',
+      'Show the listening trail',
+      'Select several',
+      'Zoom in',
+      'Zoom out',
+      'Fit the map',
+      'Map options',
+    ])
+    expect(byLabel(container, 'Select several').disabled).toBe(true)
+  })
+
+  it('lights following in the accent, paused in ink on the wash, and off plain', () => {
+    let container = renderChrome(toolbarOf(mode()))
+    const following = byLabel(container, 'Follow along')
+    expect(following.className).toContain('text-[var(--color-accent)]!')
+    expect(following.className).toContain('bg-[var(--color-wash-2)]')
+    expect(following.getAttribute('aria-pressed')).toBe('true')
+    act(() => root!.unmount())
+
+    container = renderChrome(toolbarOf(mode({ follow: 'paused' })))
+    const paused = byLabel(container, 'Resume follow along')
+    expect(paused.className).not.toContain('color-accent')
+    expect(paused.className).toContain('bg-[var(--color-wash-2)]')
+    act(() => root!.unmount())
+
+    container = renderChrome(toolbarOf(mode({ follow: 'off', route: true })))
+    expect(byLabel(container, 'Follow along').className).not.toContain('bg-[var(--color-wash-2)]')
+    expect(byLabel(container, 'Show the queue as a route').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('toggles each mode', () => {
+    const onModeChange = vi.fn()
+    const container = renderChrome(toolbarOf(mode({ follow: 'paused' }), onModeChange))
+    act(() => byLabel(container, 'Resume follow along').click())
+    act(() => byLabel(container, 'Show the queue as a route').click())
+    act(() => byLabel(container, 'Show the listening trail').click())
+    expect(onModeChange.mock.calls.map(([m]) => m)).toEqual([mode(), mode({ follow: 'paused', route: true }), mode({ follow: 'paused', trail: 'session' })])
+  })
+
+  it('sits 12px in, and lifts clear of the player when the gap beside it is under 68px', () => {
+    const roomy = computeShellLayout(1440, 900, { leftOpen: false, rightOpen: true })
+    expect(playerGaps(roomy).right).toBeGreaterThanOrEqual(68)
+    expect(toolbarBottom(roomy)).toBe(12)
+    const tight = computeShellLayout(1440, 900, { leftOpen: true, rightOpen: true })
+    expect(playerGaps(tight).right).toBeLessThan(68)
+    expect(toolbarBottom(tight)).toBe(tight.floatingBottom)
+    const container = renderChrome(toolbarOf(mode()), tight)
+    expect(container.querySelector<HTMLElement>('[role="toolbar"]')!.style.bottom).toBe(`${tight.floatingBottom}px`)
+  })
+})
+
+describe('the pills', () => {
+  const pills = (current: MapMode, { playing = true, onModeChange = vi.fn(), trail = { name: 'Tonight’s trail', count: '10 tracks · 44:18' } } = {}) =>
+    createElement(MapPills, { mode: current, onModeChange, playing, trail })
+
+  it('says follow along is paused, 72px down, and resumes it', () => {
+    const onModeChange = vi.fn()
+    const container = renderChrome(pills(mode({ follow: 'paused' }), { onModeChange }))
+    const pill = container.querySelector('[role="status"]')!
+    expect(pill.textContent).toContain('Follow along is paused')
+    expect(container.querySelector<HTMLElement>('[role="status"]')!.parentElement!.style.top).toBe(`${PILL_TOP}px`)
+    expect(PILL_TOP).toBe(72)
+    act(() => button(pill, 'resume').click())
+    expect(onModeChange).toHaveBeenCalledWith(mode())
+  })
+
+  it('says nothing with nothing playing, or while following', () => {
+    expect(renderChrome(pills(mode({ follow: 'paused' }), { playing: false })).textContent).toBe('')
+    act(() => root!.unmount())
+    expect(renderChrome(pills(mode())).textContent).toBe('')
+  })
+
+  it('names the trail with its count, changes its scope and hides it', () => {
+    const onModeChange = vi.fn()
+    const container = renderChrome(pills(mode({ trail: 'session' }), { onModeChange }))
+    const pill = container.querySelector('[aria-label="Listening trail"]')!
+    expect(pill.textContent).toContain('Tonight’s trail')
+    expect(pill.textContent).toContain('10 tracks · 44:18')
+    act(() => [...pill.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent === '7 days')!.click())
+    expect(onModeChange).toHaveBeenLastCalledWith(mode({ trail: 'week' }))
+    act(() => byLabel(pill, 'Hide the trail').click())
+    expect(onModeChange).toHaveBeenLastCalledWith(mode({ trail: null }))
+  })
+
+  it('stacks the trail under the paused pill', () => {
+    const container = renderChrome(pills(mode({ follow: 'paused', trail: 'today' })))
+    const column = container.querySelector('[role="status"]')!.parentElement!
+    expect([...column.children].map((c) => c.getAttribute('role'))).toEqual(['status', 'group'])
+    expect(column.className).toContain('gap-[8px]')
   })
 })

@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react'
+import { useEffect, useState, type DragEvent } from 'react'
 import { Button } from '../../ui/Button'
 import { CoverArt } from '../../ui/CoverArt'
 import { Icon } from '../../ui/Icon'
@@ -6,6 +6,7 @@ import { Kbd } from '../../ui/Kbd'
 import { MOD_KEY_LABEL } from '../../shell/keys'
 import { formatClock, formatDuration, NO_VALUE } from '../../ui/format'
 import { useGraph } from '../../canvas/graphContext'
+import { getRouteHover, playUpNext, rowLit, setRouteHover, useRouteHover, useRouteShown } from '../../canvas/MapRoute'
 import type { QueueEntry, usePlayback } from '../../playback/usePlayback'
 import { sourceLine, usePlaylistName } from '../queueSource'
 import { Empty } from './Empty'
@@ -19,7 +20,10 @@ import { Empty } from './Empty'
  * reorder: arrow keys move the track, Delete takes it out. A click on a row
  * plays it. With nothing queued, Shuffle library.
  *
- * The badges are plain here; the queue as a route (W06) lights them. */
+ * While the queue shows as a route on the map (#639), a row whose stop the
+ * map numbers carries its number in an accent badge, as the map's badge
+ * does. Pointing at a row rings its stop on the map; pointing at a badge on
+ * the map washes its row. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -39,6 +43,15 @@ export function UpNextTab({
   const line = sourceLine(playback.queueSource, albumTitle, playlistNames)
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<number | null>(null)
+  const routeShown = useRouteShown()
+  const routeHover = useRouteHover()
+  // A row hovered as the tab goes doesn't leave its stop ringed.
+  useEffect(
+    () => () => {
+      if (getRouteHover()?.from === 'list') setRouteHover(null)
+    },
+    [],
+  )
 
   if (playback.upNext.length === 0) {
     return (
@@ -58,10 +71,9 @@ export function UpNextTab({
   }
 
   // There's no "jump to index" in the player, so a row click steps forward
-  // that many times; each step is serialized behind the last.
-  const jumpTo = async (index: number) => {
-    for (let i = 0; i <= index; i++) await playback.next()
-  }
+  // that many times; each step is serialized behind the last. A badge on
+  // the map does the same (MapRoute.tsx).
+  const jumpTo = (index: number) => playUpNext(playback.next, index)
 
   const onDrop = (e: DragEvent, index: number) => {
     e.preventDefault()
@@ -96,6 +108,8 @@ export function UpNextTab({
             count={playback.upNext.length}
             artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
             busy={playback.queueBusy}
+            lit={rowLit(i, routeShown)}
+            pointed={routeHover?.from === 'map' && routeHover.index === i}
             dropTarget={dropAt === i && dragFrom !== i}
             onPlay={() => void jumpTo(i)}
             onMove={(to) => void playback.moveUpNext(i, to)}
@@ -117,12 +131,23 @@ export function UpNextTab({
   )
 }
 
+/** A row the pointer or the focus left stops ringing its stop, unless
+ * another has taken over. */
+function leaveRow(index: number) {
+  const hover = getRouteHover()
+  if (hover?.from === 'list' && hover.index === index) setRouteHover(null)
+}
+
 type UpNextRowProps = {
   entry: QueueEntry
   index: number
   count: number
   artist: string | null
   busy: boolean
+  /** The map numbers this row's stop: its badge is the accent's. */
+  lit: boolean
+  /** Its badge on the map is under the pointer. */
+  pointed: boolean
   dropTarget: boolean
   onPlay: () => void
   onMove: (to: number) => void
@@ -139,6 +164,8 @@ function UpNextRow({
   count,
   artist,
   busy,
+  lit,
+  pointed,
   dropTarget,
   onPlay,
   onMove,
@@ -158,14 +185,22 @@ function UpNextRow({
       onDragOver={onDragOver}
       onDrop={onDrop}
       onDragEnd={onDragEnd}
+      // The row under the pointer or the focus rings its stop on the map.
+      onMouseEnter={() => setRouteHover({ index, from: 'list' })}
+      onMouseLeave={() => leaveRow(index)}
+      onFocus={() => setRouteHover({ index, from: 'list' })}
+      onBlur={() => leaveRow(index)}
       className={`group relative flex min-h-[44px] items-center gap-[10px] rounded-[var(--radius-control)] px-[8px] transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)] ${
-        dropTarget ? 'shadow-[inset_0_2px_0_var(--color-accent)]' : ''
-      }`}
+        pointed ? 'bg-[var(--color-wash)]' : ''
+      } ${dropTarget ? 'shadow-[inset_0_2px_0_var(--color-accent)]' : ''}`}
     >
       <span
         aria-hidden="true"
         data-position
-        className="mono inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--color-wash-2)] px-[5px] text-[11px] leading-none text-[var(--color-ink-2)]"
+        data-lit={lit || undefined}
+        className={`mono inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-[5px] text-[11px] leading-none ${
+          lit ? 'bg-[image:var(--accent-fill)] text-[var(--color-on-accent)]' : 'bg-[var(--color-wash-2)] text-[var(--color-ink-2)]'
+        }`}
       >
         {index + 1}
       </span>
