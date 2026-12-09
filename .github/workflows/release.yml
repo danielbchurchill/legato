@@ -264,6 +264,11 @@ jobs:
 
       # v1.2.3 -> :1.2.3, :1.2 and :latest. docs/install/docker-compose.yml
       # pulls :latest; pinning a version means editing that one tag.
+      # A pre-release (v1.2.3-rc.1) gets only its own :1.2.3-rc.1: metadata-
+      # action already leaves out :1.2 for one, and :latest is held back for
+      # the same reason the homebrew job skips it, since every compose file
+      # pulling :latest would otherwise hand the rc to everyone on its next
+      # pull.
       - name: image tags
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -272,7 +277,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       # Two to three minutes: both platforms built with no layer cache, the
       # arm64 runtime stage's apt-get under QEMU, then pushed to GHCR.
