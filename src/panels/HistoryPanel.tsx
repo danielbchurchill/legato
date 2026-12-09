@@ -4,7 +4,9 @@ import { CoverArt } from '../ui/CoverArt'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
 import { MoreButton, WithMenu } from '../ui/Menu'
+import { Switch } from '../ui/Switch'
 import { Tabs } from '../ui/Tabs'
+import { useMapModes } from '../canvas/mapModes'
 import { formatCount, NO_VALUE } from '../ui/format'
 import { PanelHeader } from '../shell/SidePanel'
 import type { usePlayback } from '../playback/usePlayback'
@@ -78,6 +80,8 @@ function useNow(): Date {
 function Recent({ playback, onOpenNode, locale }: { playback: Playback; onOpenNode: (id: number) => void; locale?: string }) {
   const { sessions, more, loadingMore, loadMore } = useHistory()
   const now = useNow()
+  // The listening trail (#639): the map toolbar's T, the same state.
+  const modes = useMapModes()
   if (sessions == null) return null
   if (sessions.length === 0) return <EmptyHistory />
   const [newest, ...older] = sessions as [HistorySession, ...HistorySession[]]
@@ -103,8 +107,16 @@ function Recent({ playback, onOpenNode, locale }: { playback: Playback; onOpenNo
         <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
           <Summary text={sessionSummary(newest, { when: true, now, locale })} />
         </span>
-        {/* "show its trail on the map" joins here with the listening trail
-         * (W06), which owns the switch's state. */}
+        {/* The listening trail (#639) owns this switch's state: on shows
+         * this session's trail, as the map toolbar's T does. */}
+        <div className="mt-[10px] flex items-center justify-between gap-[8px]">
+          <span className="min-w-0 text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-ink)]">show its trail on the map</span>
+          <Switch
+            checked={modes.mode.trail != null}
+            onChange={(on) => modes.setMode({ ...modes.mode, trail: on ? 'session' : null })}
+            accessibilityLabel={`Show ${lowerName(name)}’s trail on the map`}
+          />
+        </div>
       </div>
       <PlayRows session={newest} playback={playback} onOpenNode={onOpenNode} locale={locale} className="mt-[8px]" />
       {older.map((session) => (

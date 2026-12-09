@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { usePlayback } from '../playback/usePlayback'
 import { HistoryPanel } from './HistoryPanel'
+import { getMapModes, resetMapModesForTest } from '../canvas/mapModes'
 import type { HistorySession, TopTrack } from './historyData'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -265,5 +266,23 @@ describe('History', () => {
     const { container, onClose } = await render()
     await act(async () => byLabel(container, 'Close the panel')!.click())
     expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('the listening trail’s switch (#639)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    resetMapModesForTest()
+  })
+
+  it('shows the newest session’s trail on the map, and hides it, as the toolbar’s T does', async () => {
+    const { container } = await render()
+    const toggle = container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Show tonight’s trail on the map"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    act(() => toggle.click())
+    expect(getMapModes().mode.trail).toBe('session')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    act(() => toggle.click())
+    expect(getMapModes().mode.trail).toBeNull()
   })
 })
