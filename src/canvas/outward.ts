@@ -248,9 +248,10 @@ export type OutwardWalk = {
   /** A track started from plays first, ahead of its album. */
   lead: number | null
   steps: OutwardStep[]
-  /** The links taken between the anchors, 1 to 2 and 2 to 3, each as the
-   * nodes the map's own lines run through (linkRoute). */
-  links: Ids[]
+  /** The links taken between the anchors, 1 to 2 (`from` 1) and 2 to 3
+   * (`from` 2), each as the nodes the map's own lines run through
+   * (linkRoute). */
+  links: { from: number; nodes: Ids }[]
 }
 
 export type WalkOptions = {
@@ -272,7 +273,11 @@ export function shuffleStep(tracks: Ids, recent: ReadonlySet<number>, random: ()
 /** The walk from a node, or null for a node it can't start from (a label,
  * a year, or one the graph doesn't have). `reach` doesn't shape it: every
  * step is worked out, and the station plays as far as its reach says. */
-export function outwardWalk(index: GraphIndex, origin: number, { recent = new Set(), random = Math.random }: WalkOptions = {}): OutwardWalk | null {
+export function outwardWalk(
+  index: GraphIndex,
+  origin: number,
+  { recent = new Set(), random = Math.random }: WalkOptions = {},
+): OutwardWalk | null {
   const type = index.typeOf.get(origin)
   if (type !== 'recording' && type !== 'release' && type !== 'artist' && type !== 'credit') return null
 
@@ -307,7 +312,13 @@ export function outwardWalk(index: GraphIndex, origin: number, { recent = new Se
     add(1, 'this album', origin, albumTracks, albumTracks)
     if (artist != null) {
       visited.add(artist)
-      add(2, `more from ${name(artist)}`, artist, albumsBy(index, artist).filter((a) => a !== album), at(index.tracksBy, artist))
+      add(
+        2,
+        `more from ${name(artist)}`,
+        artist,
+        albumsBy(index, artist).filter((a) => a !== album),
+        at(index.tracksBy, artist),
+      )
     } else {
       add(2, 'more from the artist', null, NONE, NONE)
     }
@@ -317,7 +328,7 @@ export function outwardWalk(index: GraphIndex, origin: number, { recent = new Se
     for (const id of third) visited.add(id)
     add(3, 'the bands and people they link to', third[0] ?? null, third, tracksOfAll(third))
     anchors.push(origin, artist, third[0] ?? null)
-      } else if (type === 'artist') {
+  } else if (type === 'artist') {
     const own = at(index.tracksBy, origin)
     add(1, 'their own tracks', origin, own, own)
     const { bands, guests } = linkedArtists(index, origin)
@@ -328,19 +339,27 @@ export function outwardWalk(index: GraphIndex, origin: number, { recent = new Se
     for (const id of third) visited.add(id)
     add(3, 'the people they worked with', third[0] ?? null, third, tracksOfAll(third))
     anchors.push(origin, second[0] ?? null, third[0] ?? null)
-      } else {
+  } else {
     const credited = at(index.creditedOn, origin)
     add(1, "tracks they're credited on", origin, credited, credited)
     const artists = byCount(credited.flatMap((t) => at(index.performersOf, t))).filter((id) => id !== origin)
     for (const id of artists) visited.add(id)
     const records = unique(credited.flatMap((t) => at(index.albumsOf, t)))
     // The rest of the records they worked on, by those artists.
-    const onRecords = records.flatMap((album) => at(index.tracksOn, album)).filter((t) => at(index.performersOf, t).some((a) => artists.includes(a)))
+    const onRecords = records
+      .flatMap((album) => at(index.tracksOn, album))
+      .filter((t) => at(index.performersOf, t).some((a) => artists.includes(a)))
     add(2, 'the artists they worked with', artists[0] ?? null, records, onRecords)
     const otherRecords = unique(artists.flatMap((id) => albumsBy(index, id))).filter((album) => !records.includes(album))
-    add(3, "those artists' other records", otherRecords[0] ?? null, otherRecords, artists.flatMap((id) => at(index.tracksBy, id)))
+    add(
+      3,
+      "those artists' other records",
+      otherRecords[0] ?? null,
+      otherRecords,
+      artists.flatMap((id) => at(index.tracksBy, id)),
+    )
     anchors.push(origin, artists[0] ?? null, otherRecords[0] ?? null)
-      }
+  }
 
   // Step 4 on: one more link out each time, from everything the first
   // three reached (the people on the artist's other records are a link
@@ -356,13 +375,13 @@ export function outwardWalk(index: GraphIndex, origin: number, { recent = new Se
     frontier = next
   }
 
-  const links: Ids[] = []
+  const links: OutwardWalk['links'] = []
   for (let i = 0; i < 2; i++) {
     const a = anchors[i]
     const b = anchors[i + 1]
     if (a == null || b == null || a === b) continue
     const route = linkRoute(index, a, b)
-    if (route) links.push(route)
+    if (route) links.push({ from: i + 1, nodes: route })
   }
   return { origin, lead, steps, links }
 }
@@ -397,6 +416,94 @@ export function stepsByTrack(walk: OutwardWalk): Map<number, OutwardStep> {
   const map = new Map<number, OutwardStep>()
   for (const step of walk.steps) for (const t of step.tracks) map.set(t, step)
   return map
+}
+
+/* ---- On the map ------------------------------------------------------------------------ */
+
+/** Each of the first three steps' rings: 1.5px accent, 3px out at 90% for
+ * step 1, 4px out at 55% for step 2 and at 35% for step 3. Further steps
+ * get none. */
+export const OUTWARD_RINGS: readonly { alpha: number; out: number }[] = [
+  { alpha: 0.9, out: 3 },
+  { alpha: 0.55, out: 4 },
+  { alpha: 0.35, out: 4 },
+]
+const RING_WIDTH = 1.5
+/** The links taken between anchors, in the accent over their own line:
+ * 2px, at 90% from 1 to 2 and 50% from 2 to 3. */
+export const OUTWARD_LINK_ALPHA: Readonly<Record<number, number>> = { 1: 0.9, 2: 0.5 }
+const LINK_WIDTH = 2
+/** The numbered badges: 16px accent discs, mono 10. */
+const BADGE_RADIUS = 8
+
+type Spot = { x: number; y: number }
+
+/** What the map draws of a station, by node key: rings, badges and links. */
+export type OutwardMarks = {
+  rings: { key: string; alpha: number; out: number }[]
+  badges: { key: string; step: number }[]
+  links: { keys: string[]; alpha: number }[]
+}
+
+export function outwardMarks(walk: OutwardWalk, key: (id: number) => string): OutwardMarks {
+  const marks: OutwardMarks = { rings: [], badges: [], links: [] }
+  for (const step of walk.steps) {
+    const ring = OUTWARD_RINGS[step.step - 1]
+    if (!ring || step.step > 3) continue
+    for (const id of step.ringed) marks.rings.push({ key: key(id), ...ring })
+    if (step.anchor != null) marks.badges.push({ key: key(step.anchor), step: step.step })
+  }
+  for (const link of walk.links) marks.links.push({ keys: link.nodes.map(key), alpha: OUTWARD_LINK_ALPHA[link.from] ?? 0.5 })
+  return marks
+}
+
+/** The links taken, on the layer under the dots. */
+export function drawOutwardLinks(ctx: CanvasRenderingContext2D, links: readonly { alpha: number; points: Spot[] }[], accent: string): void {
+  ctx.save()
+  ctx.strokeStyle = accent
+  ctx.lineWidth = LINK_WIDTH
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  for (const link of links) {
+    if (link.points.length < 2) continue
+    ctx.globalAlpha = link.alpha
+    ctx.beginPath()
+    link.points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+/** The rings and numbered badges, on the layer over the dots. A badge
+ * takes its dot's place, as the route's do. */
+export function drawOutwardMarks(
+  ctx: CanvasRenderingContext2D,
+  rings: readonly (Spot & { radius: number; alpha: number; out: number })[],
+  badges: readonly (Spot & { step: number })[],
+  colors: { accent: string; onAccent: string },
+): void {
+  ctx.save()
+  ctx.strokeStyle = colors.accent
+  ctx.lineWidth = RING_WIDTH
+  for (const ring of rings) {
+    ctx.globalAlpha = ring.alpha
+    ctx.beginPath()
+    ctx.arc(ring.x, ring.y, ring.radius + ring.out, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  ctx.globalAlpha = 1
+  ctx.font = "500 10px 'Sometype Mono Variable', ui-monospace, monospace"
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  for (const badge of badges) {
+    ctx.fillStyle = colors.accent
+    ctx.beginPath()
+    ctx.arc(badge.x, badge.y, BADGE_RADIUS, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = colors.onAccent
+    ctx.fillText(String(badge.step), badge.x, badge.y + 0.5)
+  }
+  ctx.restore()
 }
 
 /* ---- The station ------------------------------------------------------------------------- */
@@ -528,6 +635,11 @@ export function stopOutward(): void {
   if (station && !station.stopped) set({ ...station, stopped: true })
 }
 
+/** For specs: a station as if it had started. */
+export function setOutwardForTest(next: OutwardStation | null): void {
+  set(next)
+}
+
 /** For specs. */
 export function resetOutwardForTest(): void {
   station = null
@@ -577,11 +689,9 @@ export function useOutwardStation(playback: Playback): void {
     set({ ...current, queuedTo: to })
     if (more.length === 0) return
     busy = true
-    void playback
-      .queueTracks(asTracks(index, more), 'end')
-      .finally(() => {
-        busy = false
-      })
+    void playback.queueTracks(asTracks(index, more), 'end').finally(() => {
+      busy = false
+    })
   }, [current, source, upNext, playback, index])
 }
 

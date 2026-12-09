@@ -26,6 +26,37 @@ import { createFollowAlong, followAfter, type FollowTarget } from './followAlong
 import { badgeAt, createOverlayCanvas, drawRouteLine, drawRouteMarks, getRouteHover, playUpNext, routeStops, setRouteHover, setRouteShown, subscribeRouteHover, type DrawnStop } from './MapRoute'
 import { LINES_UNDER_TRAIL, drawTrailLine, drawTrailRings, trailNodes, trailSummary, useTrailSessions, type TrailPoint } from './MapTrail'
 import { MiniMap } from './MiniMap'
+import { drawOutwardLinks, drawOutwardMarks, indexGraph, outwardMarks, useOutward, type OutwardMarks } from './outward'
+import {
+  cancelPathPick,
+  chainSteps,
+  clearPath,
+  drawPathChain,
+  drawPathRings,
+  getPath,
+  getPathPick,
+  showPath,
+  STOP_RING_OUT,
+  usePath,
+  usePathPick,
+} from './pathBetween'
+import {
+  addToSelection,
+  clearSelection,
+  drawSelectionRings,
+  extendLasso,
+  getSelection,
+  lassoPath,
+  nodeClick,
+  nodesInLasso,
+  setSelection,
+  toggleSelected,
+  useEscapeFirst,
+  useSelection,
+  type LassoPoint,
+} from './lasso'
+import { LassoOutline, SelectionBar } from './MapSelection'
+import { OutwardPill, PathPill } from './MapPath'
 import { sigmaMiniMapSource } from './mapChromeGeometry'
 import { FirstScanCard, MapNotice } from './MapStates'
 import { averageColors, hashCoverUrl, sampleCoverColor } from '../ui/coverColor'
@@ -649,7 +680,7 @@ type Props = {
   onHoldNode?: (id: number) => void
   /** "details ›" on the node card: opens the right-hand details panel. */
   onOpenDetails: () => void
-  playback: Pick<ReturnType<typeof usePlayback>, 'playNode' | 'playAlbum' | 'playTracks' | 'status' | 'queueBusy' | 'upNext' | 'next'>
+  playback: Pick<ReturnType<typeof usePlayback>, 'playNode' | 'playAlbum' | 'playTracks' | 'queueTracks' | 'status' | 'queueBusy' | 'upNext' | 'next'>
   onStats?: (stats: { nodes: number; edges: number }) => void
   /** Settings "hover-dim": a held hover focuses the hovered node's
    * neighbourhood the way a selection focuses a cluster. */
@@ -754,8 +785,8 @@ export type CanvasHandle = {
 }
 
 /* 'playing' is the playing track's own label while the map follows it
- * along (#639). */
-type LabelKind = 'artist' | 'release' | 'credit' | 'playing'
+ * along (#639); 'stop' is each stop's on a path between two (#640). */
+type LabelKind = 'artist' | 'release' | 'credit' | 'playing' | 'stop'
 
 /* What a selection or a held hover brings forward: a set of node keys, and
  * — for a selection — the cluster whose glow stays at full strength.
@@ -781,6 +812,13 @@ const COLLIDE_PADDING = 1.5
 /* How much further out the followed track's label sits than a dot's own,
  * so it clears the playing halo (NodePlayingHalo's clearance). */
 const PLAYING_LABEL_CLEARANCE = 7
+/* And a path's stop's, so it clears the stop's ring (#640): 10px from the
+ * dot, as the board places it. */
+const STOP_LABEL_CLEARANCE = STOP_RING_OUT - 1
+
+/* Under this much free space, play outward's pill drops its "reach" label,
+ * as the board's does when narrow (#640). */
+const OUTWARD_PILL_NARROW = 640
 
 /* How long the free space has to hold still, after a panel opens or the
  * window resizes, before a following camera glides to its new middle. */
@@ -917,11 +955,28 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   const followLabelKeyRef = useRef<string | null>(null)
   // What the route and the trail draw (#639), read on every frame: the
   // route's playing node and queue, and the trail's tracks, oldest first.
-  const modesDrawRef = useRef<{ route: { playing: string | null; queue: string[] } | null; trail: number[] | null; playing: string | null }>({
+  // And #640's: play outward's rings, badges and links, the path's chain
+  // and stops, and the selection's rings. `dimLines` is the trail's or a
+  // path's: every other line at 60%.
+  const modesDrawRef = useRef<{
+    route: { playing: string | null; queue: string[] } | null
+    trail: number[] | null
+    playing: string | null
+    outward: OutwardMarks | null
+    path: { chain: string[][]; stops: string[] } | null
+    selection: string[] | null
+    dimLines: boolean
+  }>({
     route: null,
     trail: null,
     playing: null,
+    outward: null,
+    path: null,
+    selection: null,
+    dimLines: false,
   })
+  // A path's stops: their labels draw first, as the playing track's do.
+  const pathLabelKeysRef = useRef<ReadonlySet<string>>(new Set())
   const playbackRef = useRef(playback)
   playbackRef.current = playback
   const followRef = useRef<ReturnType<typeof createFollowAlong> | null>(null)
@@ -1005,15 +1060,17 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   // middle of the map left showing, and lights it in place of any hover.
   // #482: only what the map draws. A hidden person or a label is lit by
   // nobody, so its place mustn't widen the frame or move its middle.
+  // #640: a path between two is framed the same way, unlit: its chain is
+  // drawn over the map instead (`light` false).
   const focusNodes = useCallback(
-    (nodeIds: number[]): boolean => {
+    (nodeIds: number[], light = true): boolean => {
       const graph = graphRef.current
       const renderer = rendererRef.current
       if (!graph || !renderer) return false
       const keys = drawnKeys(graph, nodeIds.map(nodeKey), liveRef.current)
       const box = boxOf(graph, keys, createNormalizationFunction(renderer.getCustomBBox() ?? renderer.getBBox()))
       if (!box) return false
-      groupFocusRef.current = { keys, cluster: null, among: true }
+      groupFocusRef.current = light ? { keys, cluster: null, among: true } : null
       applyFocusRef.current()
 
       const area = visibleArea(renderer)
@@ -1060,6 +1117,17 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       },
       centreNodeAbove,
       focusNodes: (nodeIds) => {
+        // Insights' "How are these connected?" shows its path as a path
+        // (#640): it asks for one, then for its stops to be shown, which
+        // is the path's own framing, when it's ready.
+        const path = getPath()
+        if (path && nodeIds.includes(path.from) && nodeIds.includes(path.to)) {
+          if (groupFocusRef.current != null) {
+            groupFocusRef.current = null
+            applyFocusRef.current()
+          }
+          return true
+        }
         const shown = focusNodes(nodeIds)
         if (shown) userMoved()
         return shown
@@ -1225,65 +1293,17 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     setMapOutOfView(false)
   }, [visibleArea])
 
-  // #23: shift+drag rectangle multiselect. The ref is what the renderer
-  // effect's gesture handlers below actually read/write (mount-once effect,
-  // same "ref not prop" reasoning as everything else in this file) — the
-  // state exists purely to drive the outline overlay's re-subscription
-  // effect just below, mirroring activeRenderer's own reason for existing.
-  // Both are written together by setMultiSelected, defined inside the
-  // renderer-lifecycle effect.
+  // #640: several nodes selected on the map (lasso.ts), by lasso or
+  // shift-click, ringed by the overlay layer, and dragged together (#23).
+  // The gesture handlers below read them through the ref.
+  const selection = useSelection()
   const multiSelectedRef = useRef<string[]>([])
-  const [multiSelectedKeys, setMultiSelectedKeys] = useState<string[]>([])
-  const marqueeRef = useRef<HTMLDivElement>(null)
-  const multiSelectOutlineRef = useRef<HTMLDivElement>(null)
-
-  // Tracks the live screen-space bounding box of the current multiselect —
-  // the one visual sign a group of nodes is selected (DESIGN.md: a node's
-  // own rendering never changes to indicate state, so this is a surface next
-  // to the nodes, the same idea as the hover plate and selection card, just
-  // sized to a group instead of anchored to one node). Direct style writes
-  // on 'afterRender', not React state, for the same per-frame-cost reason
-  // useNodeAnchor already gives.
-  useEffect(() => {
-    const renderer = activeRenderer
-    const element = multiSelectOutlineRef.current
-    if (!renderer || !element || multiSelectedKeys.length < 2) {
-      if (element) element.style.visibility = 'hidden'
-      return
-    }
-
-    const PAD_PX = 12
-    const update = () => {
-      let minX = Infinity
-      let minY = Infinity
-      let maxX = -Infinity
-      let maxY = -Infinity
-      for (const key of multiSelectedKeys) {
-        const display = renderer.getNodeDisplayData(key)
-        if (!display) continue
-        const { x, y } = renderer.framedGraphToViewport(display)
-        const r = renderer.scaleSize(display.size)
-        minX = Math.min(minX, x - r)
-        maxX = Math.max(maxX, x + r)
-        minY = Math.min(minY, y - r)
-        maxY = Math.max(maxY, y + r)
-      }
-      if (!Number.isFinite(minX)) {
-        element.style.visibility = 'hidden'
-        return
-      }
-      element.style.visibility = ''
-      element.style.transform = `translate(${minX - PAD_PX}px, ${minY - PAD_PX}px)`
-      element.style.width = `${maxX - minX + PAD_PX * 2}px`
-      element.style.height = `${maxY - minY + PAD_PX * 2}px`
-    }
-
-    update()
-    renderer.on('afterRender', update)
-    return () => {
-      renderer.off('afterRender', update)
-    }
-  }, [activeRenderer, multiSelectedKeys])
+  multiSelectedRef.current = selection.map(nodeKey)
+  // The lasso's outline, written straight to the element as it's drawn.
+  const lassoPathRef = useRef<SVGPathElement>(null)
+  // "Select several" (#640): a plain drag lassos and a plain click toggles.
+  const selectingRef = useRef(false)
+  selectingRef.current = mapMode?.selecting ?? false
 
   useEffect(() => {
     onSelectNodeRef.current = onSelectNode
@@ -1388,12 +1408,15 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     const LABEL_STYLE: Record<LabelKind, { size: number; weight: number; rank: number }> = {
       // The track being followed (#639): 12/500 ink, placed before any other.
       playing: { size: 12, weight: 500, rank: -1 },
+      // A path's stops (#640): the same, clear of their rings.
+      stop: { size: 12, weight: 500, rank: -1 },
       artist: { size: 13, weight: 500, rank: 0 },
       credit: { size: 11, weight: 400, rank: 1 },
       release: { size: 11, weight: 400, rank: 2 },
     }
     const PHONE_LABEL_STYLE: Record<LabelKind, { size: number; weight: number; rank: number }> = {
       playing: { ...LABEL_STYLE.playing, size: phoneLabelSize(LABEL_STYLE.playing.size) },
+      stop: { ...LABEL_STYLE.stop, size: phoneLabelSize(LABEL_STYLE.stop.size) },
       artist: { ...LABEL_STYLE.artist, size: phoneLabelSize(LABEL_STYLE.artist.size) },
       credit: { ...LABEL_STYLE.credit, size: phoneLabelSize(LABEL_STYLE.credit.size) },
       release: { ...LABEL_STYLE.release, size: phoneLabelSize(LABEL_STYLE.release.size) },
@@ -1417,12 +1440,13 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     const labelBox = (context: CanvasRenderingContext2D, kind: LabelKind, label: string, x: number, y: number, size: number, place = 0) => {
       const style = styleOf(kind)
       const width = measure(context, kind, label)
-      // The playing track's label clears its halo (NodePlayingHalo).
-      const gap = size + 6 + (kind === 'playing' ? PLAYING_LABEL_CLEARANCE : 0)
+      // The playing track's label clears its halo (NodePlayingHalo), and a
+      // path's stop its ring.
+      const gap = size + 6 + (kind === 'playing' ? PLAYING_LABEL_CLEARANCE : kind === 'stop' ? STOP_LABEL_CLEARANCE : 0)
       let preferLeft = false
       // A phone's screen is narrow enough that a record's label runs off
       // the edge too, so there every label flips.
-      if (kind === 'artist' || kind === 'playing' || phoneRef.current) {
+      if (kind === 'artist' || kind === 'playing' || kind === 'stop' || phoneRef.current) {
         const limit = renderer.getDimensions().width - (phoneRef.current ? 0 : layoutRef.current.rightOccupancy) - 16
         preferLeft = x + gap + width > limit
       }
@@ -1462,7 +1486,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       })
       candidates.sort(
         (a, b) =>
-          Number(b.kind === 'playing') - Number(a.kind === 'playing') ||
+          Number(b.kind === 'playing' || b.kind === 'stop') - Number(a.kind === 'playing' || a.kind === 'stop') ||
           Number(b.focused) - Number(a.focused) ||
           LABEL_STYLE[a.kind].rank - LABEL_STYLE[b.kind].rank ||
           b.size - a.size,
@@ -1565,7 +1589,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       context.lineWidth = 4
       context.strokeStyle = colors.halo
       context.strokeText(data.label, box.left, box.baseline)
-      context.fillStyle = kind === 'artist' || kind === 'playing' ? colors.ink : kind === 'release' ? colors.ink2 : colors.ink3
+      context.fillStyle = kind === 'artist' || kind === 'playing' || kind === 'stop' ? colors.ink : kind === 'release' ? colors.ink2 : colors.ink3
       context.fillText(data.label, box.left, box.baseline)
       context.globalAlpha = 1
     }
@@ -1808,6 +1832,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       let labelKind: LabelKind | null = null
       if (selectedId == null || node !== nodeKey(selectedId)) {
         if (node === followLabelKeyRef.current) labelKind = 'playing'
+        else if (pathLabelKeysRef.current.has(node)) labelKind = 'stop'
         else if (type === 'artist') labelKind = live.showArtistLabels ? 'artist' : null
         else if (type === 'credit') labelKind = live.showCreditLabels ? 'credit' : null
         else if (type === 'release' && currentFocus != null && focusProgress > 0 && currentFocus.keys.has(node)) labelKind = 'release'
@@ -1856,8 +1881,9 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       const colors = themeColorsRef.current
       const focusing = currentFocus != null && focusProgress > 0
 
-      // With the listening trail on, every line draws at 60% so it reads (#639).
-      const trail = modesDrawRef.current.trail != null ? LINES_UNDER_TRAIL : 1
+      // With the listening trail on, every line draws at 60% so it reads
+      // (#639), and so does every line while a path shows (#640).
+      const trail = modesDrawRef.current.dimLines ? LINES_UNDER_TRAIL : 1
       const keys = currentFocus?.keys
       if (focusing && (currentFocus!.among ? keys!.has(source) && keys!.has(target) : keys!.has(source) || keys!.has(target))) {
         const hue = edgeHue(relType, live.edgeColorOverrides, colors)
@@ -1968,7 +1994,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     const drawModes = () => {
       const modes = modesDrawRef.current
       routeDrawn = []
-      if (!modes.route && !modes.trail) {
+      if (!modes.route && !modes.trail && !modes.outward && !modes.path && !modes.selection) {
         modesUnder.clear()
         modesOver.clear()
         setRouteShown([])
@@ -1998,6 +2024,32 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         const hover = getRouteHover()
         drawRouteMarks(over, routeDrawn, colors, hover?.from === 'list' ? hover.index : null)
       }
+      // #640: play outward's links under the dots, its rings and numbered
+      // badges over them; a path's chain under them and its stops' rings
+      // over; the selection's rings. A node the map doesn't draw has none.
+      if (modes.outward) {
+        const { links, rings, badges } = modes.outward
+        drawOutwardLinks(under, links.map((link) => ({ alpha: link.alpha, points: link.keys.map(drawnAt).filter((p) => p != null) })), colors.accent)
+        drawOutwardMarks(
+          over,
+          rings.flatMap((ring) => {
+            const at = drawnAt(ring.key)
+            return at ? [{ ...at, alpha: ring.alpha, out: ring.out }] : []
+          }),
+          badges.flatMap((badge) => {
+            const at = drawnAt(badge.key)
+            return at ? [{ ...at, step: badge.step }] : []
+          }),
+          colors,
+        )
+      }
+      if (modes.path) {
+        // A step's track the show chips hide leaves the chain straight
+        // between its two stops.
+        drawPathChain(under, [modes.path.chain.flatMap((step) => step.map(drawnAt).filter((p) => p != null))], colors.accent)
+        drawPathRings(over, modes.path.stops.map(drawnAt).filter((p) => p != null), colors.accent)
+      }
+      if (modes.selection) drawSelectionRings(over, modes.selection.map(drawnAt).filter((p) => p != null), colors.accent)
       setRouteShown(routeDrawn.map((stop) => stop.index))
     }
     renderer.on('afterRender', drawModes)
@@ -2152,7 +2204,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
 
     const setMultiSelected = (keys: string[]) => {
       multiSelectedRef.current = keys
-      setMultiSelectedKeys(keys)
+      setSelection(keys.map(Number))
     }
 
     // A drag starts only from a press on a drawn dot, so the gaps in a dense
@@ -2179,8 +2231,9 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         groupDragOrigins = null
         // Starting an ordinary drag on a node outside the current selection
         // drops it, the same way clicking outside a selection would in any
-        // other app — this node is what the gesture is about now.
-        if (current.length > 0) setMultiSelected([])
+        // other app — this node is what the gesture is about now. Not while
+        // "Select several" is on: there the selection is the point.
+        if (current.length > 0 && !selectingRef.current) setMultiSelected([])
       }
     })
 
@@ -2202,8 +2255,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
 
     // Clicking the canvas itself is the deselect gesture. Nothing outside a
     // node has any other meaning here — panning is a drag, and sigma reports
-    // that separately (and a marquee drag is claimed before it ever reaches
-    // sigma's own drag tracking — see marqueeActive below).
+    // that separately (and a lasso is claimed before it ever reaches
+    // sigma's own drag tracking — see lassoActive below).
     const clickStage = () => {
       if (groupFocusRef.current != null) {
         groupFocusRef.current = null
@@ -2211,6 +2264,39 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       }
       if (selectedNodeIdRef.current != null) onSelectNodeRef.current(null)
       if (multiSelectedRef.current.length > 0) setMultiSelected([])
+      cancelPathPick()
+    }
+
+    /* #640: what a click on a node means now. The node card's branch is
+     * waiting for a second node: this is it. Shift with one node selected
+     * and none by lasso asks for the path between them; otherwise shift,
+     * or any click while "Select several" is on, adds the node to the
+     * selection or takes it out (lasso.ts's nodeClick). A multi-selection
+     * opens neither the card nor the panel. */
+    const clickNodeWith = (node: string, shift: boolean) => {
+      const id = Number(node)
+      const picking = getPathPick()
+      if (picking != null && !shift) {
+        if (picking !== id) {
+          onSelectNodeRef.current(null)
+          void showPath(picking, id)
+        } else cancelPathPick()
+        return
+      }
+      const click = nodeClick(id, {
+        shift,
+        selecting: selectingRef.current,
+        selected: selectedNodeIdRef.current,
+        several: multiSelectedRef.current.length,
+      })
+      if (click.kind === 'select') return clickNode(node)
+      if (click.kind === 'path') {
+        onSelectNodeRef.current(null)
+        void showPath(click.from, click.to)
+        return
+      }
+      if (selectedNodeIdRef.current != null) onSelectNodeRef.current(null)
+      toggleSelected(id)
     }
 
     // Sigma's clickNode and clickStage only say whether the pixel under the
@@ -2223,7 +2309,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       // still synthesizes for it (its own drag-distance tracking never saw
       // the movement, since the handlers below claim every intervening
       // mousemovebody with preventSigmaDefault) doesn't also select/fly.
-      if (didDrag || marqueeActive) return
+      if (didDrag || lassoActive) return
       // A pan that ended over a node. Sigma drops the click after three
       // moves, but a quick flick can arrive in fewer.
       if (pressAt != null && Math.hypot(event.x - pressAt.x, event.y - pressAt.y) >= DRAG_THRESHOLD_PX) return
@@ -2237,7 +2323,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       // here could disagree: a layout still settling moves the map between
       // press and release.
       const node = pressAt == null ? mousePick(event) : pressPick != null && graph.hasNode(pressPick) ? pressPick : null
-      if (node != null) clickNode(node)
+      if (node != null) clickNodeWith(node, event.original.shiftKey)
       else clickStage()
     }
     renderer.on('clickNode', (e) => clickMap(e.event, e.node))
@@ -2272,73 +2358,51 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       }
     }
 
-    // #23: shift+drag rectangle multiselect. marqueeDownAt is set only when
-    // the press both starts on empty canvas (draggedNode is still null at
-    // that point — see handleMouseDown below) and has shift held, so an
-    // ordinary empty-canvas drag keeps panning exactly as before. marqueeActive
-    // flips true at the same DRAG_THRESHOLD_PX this file already uses to tell
-    // a click from a drag, and is deliberately left set after mouseup (reset
-    // instead at the top of the next handleMouseDown) — clickNode/clickStage
-    // above read it to swallow the click sigma still synthesizes for the
-    // gesture, the same role didDrag plays for an ordinary node drag.
-    let marqueeDownAt: { x: number; y: number } | null = null
-    let marqueeCurrentAt: { x: number; y: number } | null = null
-    let marqueeActive = false
+    // #640: the lasso. lassoAt is set only when the press both starts on
+    // empty canvas (draggedNode is still null at that point — see
+    // handleMouseDown below) and has shift held, or "Select several" is on,
+    // so an ordinary empty-canvas drag keeps panning exactly as before.
+    // lassoActive flips true at the same DRAG_THRESHOLD_PX this file
+    // already uses to tell a click from a drag, and is deliberately left set
+    // after mouseup (reset instead at the top of the next handleMouseDown) —
+    // clickMap above reads it to swallow the click sigma still synthesizes
+    // for the gesture, the same role didDrag plays for an ordinary node drag.
+    // It replaces #23's rectangle: the outline follows the pointer.
+    let lassoAt: LassoPoint | null = null
+    let lassoPoints: LassoPoint[] = []
+    let lassoActive = false
 
-    const showMarqueeVisual = (a: { x: number; y: number }, b: { x: number; y: number }) => {
-      const el = marqueeRef.current
-      if (!el) return
-      const x0 = Math.min(a.x, b.x)
-      const x1 = Math.max(a.x, b.x)
-      const y0 = Math.min(a.y, b.y)
-      const y1 = Math.max(a.y, b.y)
-      el.style.visibility = ''
-      el.style.transform = `translate(${x0}px, ${y0}px)`
-      el.style.width = `${x1 - x0}px`
-      el.style.height = `${y1 - y0}px`
-    }
-    const hideMarqueeVisual = () => {
-      const el = marqueeRef.current
-      if (el) el.style.visibility = 'hidden'
-    }
+    const drawLasso = (points: readonly LassoPoint[]) => lassoPathRef.current?.setAttribute('d', lassoPath(points))
 
-    // Every node whose current screen position falls inside the rectangle
-    // between marqueeDownAt and wherever the pointer ended up. A rectangle
-    // that catches fewer than two nodes clears the selection rather than
-    // keeping one — a single node has no "group" to drag together, and a
-    // plain click already covers selecting one node.
-    const finalizeMarqueeSelection = () => {
-      if (!marqueeDownAt || !marqueeCurrentAt) return
-      const x0 = Math.min(marqueeDownAt.x, marqueeCurrentAt.x)
-      const x1 = Math.max(marqueeDownAt.x, marqueeCurrentAt.x)
-      const y0 = Math.min(marqueeDownAt.y, marqueeCurrentAt.y)
-      const y1 = Math.max(marqueeDownAt.y, marqueeCurrentAt.y)
-      const inside: string[] = []
-      graph.forEachNode((key) => {
-        const display = renderer.getNodeDisplayData(key)
-        if (!display) return
-        const { x, y } = renderer.framedGraphToViewport(display)
-        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) inside.push(key)
-      })
-      if (inside.length >= 2) {
-        // A multiselect and an open selection card are two different ways of
-        // looking at the graph; closing the card here keeps them from
-        // overlapping on screen.
+    // Everything inside the outline when the pointer lifts joins the
+    // selection: the dots the last frame drew, their centres.
+    const finishLasso = () => {
+      const inside = nodesInLasso(lassoPoints, drawnNodes())
+      if (inside.length > 0) {
         if (selectedNodeIdRef.current != null) onSelectNodeRef.current(null)
-        setMultiSelected(inside)
-      } else {
-        setMultiSelected([])
+        addToSelection(inside.map((n) => Number(n.key)))
       }
+      lassoPoints = []
+      drawLasso([])
+    }
+
+    // A move with the lasso open extends it, and claims the move from
+    // sigma's pan. True when it did.
+    const moveLasso = (at: LassoPoint): boolean => {
+      if (!lassoAt) return false
+      if (!lassoActive) {
+        if (Math.hypot(at.x - lassoAt.x, at.y - lassoAt.y) < DRAG_THRESHOLD_PX) return true
+        lassoActive = true
+        lassoPoints = [lassoAt]
+      }
+      lassoPoints = extendLasso(lassoPoints, at)
+      drawLasso(lassoPoints)
+      return true
     }
 
     mouseCaptor.on('mousemovebody', (e) => {
-      if (marqueeDownAt && !draggedNode) {
-        if (!marqueeActive) {
-          if (Math.hypot(e.x - marqueeDownAt.x, e.y - marqueeDownAt.y) < DRAG_THRESHOLD_PX) return
-          marqueeActive = true
-        }
-        marqueeCurrentAt = { x: e.x, y: e.y }
-        showMarqueeVisual(marqueeDownAt, marqueeCurrentAt)
+      if (lassoAt && !draggedNode) {
+        moveLasso(e)
         e.preventSigmaDefault()
         return
       }
@@ -2429,17 +2493,15 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       groupDragOrigins = null
       groupDragStartPointer = null
 
-      if (marqueeDownAt) {
-        if (marqueeActive) finalizeMarqueeSelection()
-        hideMarqueeVisual()
-        marqueeDownAt = null
-        marqueeCurrentAt = null
+      if (lassoAt) {
+        if (lassoActive) finishLasso()
+        lassoAt = null
       }
     }
 
     // Pins the projection while dragging so the graph does not reflow under
     // the cursor. Also where a shift+drag starting on empty canvas commits to
-    // being a marquee-select instead of the default camera pan — draggedNode
+    // being a lasso instead of the default camera pan — draggedNode
     // is reliably up to date here already: sigma's own picking (which sets it,
     // via downNode above) runs synchronously inside the same native mousedown
     // that triggers this handler, and is registered first.
@@ -2453,9 +2515,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       // The map may have moved under a still pointer since it last hovered:
       // the press shows the node its click will select.
       setHover(pressPick)
-      marqueeActive = false
-      marqueeDownAt = draggedNode == null && e.original.shiftKey ? { x: e.x, y: e.y } : null
-      marqueeCurrentAt = marqueeDownAt
+      lassoActive = false
+      lassoAt = draggedNode == null && (e.original.shiftKey || selectingRef.current) ? { x: e.x, y: e.y } : null
     }
 
     mouseCaptor.on('mouseup', handleMouseUp)
@@ -2483,9 +2544,9 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       return true
     })
     const tapMap = (tap: ScreenPoint & { original: Event }, underTap: string | null) => {
-      if (!tapGuard.allowsTap() || holdGuard.held()) return
+      if (!tapGuard.allowsTap() || holdGuard.held() || lassoActive) return
       const node = isStylusTouch(tap.original) ? underTap : pickTapTarget(tap, drawnNodes(), renderer.getDimensions())
-      if (node != null) clickNode(node)
+      if (node != null) clickNodeWith(node, false)
       else clickStage()
     }
     let pinch: { camera: CameraState; from: [ScreenPoint, ScreenPoint] } | null = null
@@ -2497,10 +2558,23 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       tapGuard.down(e.touches, fresh)
       holdGuard.down(e.touches, fresh)
       pinch = e.touches.length === 2 ? { camera: renderer.getCamera().getState(), from: [e.touches[0], e.touches[1]] } : null
+      // #640: with "Select several" on, one finger dragging from the empty
+      // map lassos, as the mouse does, rather than panning.
+      lassoActive = false
+      lassoAt =
+        selectingRef.current && e.touches.length === 1 && fresh && pickTapTarget(e.touches[0], drawnNodes(), renderer.getDimensions()) == null
+          ? { x: e.touches[0].x, y: e.touches[0].y }
+          : null
     })
     touchCaptor.on('touchmove', (e) => {
       tapGuard.move(e.touches)
       holdGuard.move(e.touches)
+      if (lassoAt && e.touches.length === 1) {
+        moveLasso(e.touches[0])
+        e.preventSigmaDefault()
+        return
+      }
+      if (e.touches.length !== 1) lassoAt = null
       if (!pinch || e.touches.length !== 2) return
       e.preventSigmaDefault()
       const camera = renderer.getCamera()
@@ -2515,7 +2589,11 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       )
     })
 
-    touchCaptor.on('touchup', () => holdGuard.up())
+    touchCaptor.on('touchup', () => {
+      holdGuard.up()
+      if (lassoAt && lassoActive) finishLasso()
+      lassoAt = null
+    })
 
     return () => {
       holdGuard.up()
@@ -2660,17 +2738,90 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   const routeOn = mapMode?.route ?? false
   const trailOn = mapMode?.trail != null
   const upNext = playback.upNext
+  // #640: play outward, the path between two and a selection of several.
+  // A selection, a path or a station draws on the desktop's map and the
+  // phone's alike; the phone has no bar or pills until its tools do.
+  const station = useOutward()
+  const path = usePath()
+  const pathPick = usePathPick()
+  const graphIndex = useMemo(() => indexGraph(nodes, edges), [nodes, edges])
+  // The map draws a node: it's in the graph and the show chips show it.
+  const drawsNode = useCallback((id: number) => {
+    const graph = graphRef.current
+    const key = nodeKey(id)
+    return graph != null && graph.hasNode(key) && !hiddenByShow(graph.getNodeAttribute(key, 'nodeType') as string, liveRef.current)
+  }, [])
+  // A path is drawn once every stop of it is: one through a person the map
+  // hides, or a label, is "no path" on the map (MapPath.tsx says why).
+  const pathDrawn = path?.status === 'ready' && path.path.nodes.every((n) => drawsNode(n.id)) ? path.path : null
+  const outwardShown = station != null && !station.stopped ? station : null
   useEffect(() => {
     const playingKey = playingId != null ? nodeKey(playingId) : null
-    const dimmed = modesDrawRef.current.trail != null
+    const dimmed = modesDrawRef.current.dimLines
+    const dimLines = trailOn || pathDrawn != null
+    const chain = pathDrawn ? chainSteps(pathDrawn, graphIndex) : []
     modesDrawRef.current = {
       route: routeOn ? { playing: playingKey, queue: upNext.map((entry) => nodeKey(entry.recordingNodeId)) } : null,
       trail: trailOn ? trailNodes(trailSessions, playingId) : null,
       playing: playingKey,
+      outward: outwardShown ? outwardMarks(outwardShown.walk, nodeKey) : null,
+      path: pathDrawn
+        ? {
+            chain: chain.map((step, i) => (step ?? [pathDrawn.nodes[i]!.id, pathDrawn.nodes[i + 1]!.id]).map(nodeKey)),
+            stops: pathDrawn.nodes.map((n) => nodeKey(n.id)),
+          }
+        : null,
+      selection: selection.length > 0 ? selection.map(nodeKey) : null,
+      dimLines,
     }
-    if (dimmed !== trailOn) rendererRef.current?.refresh()
+    const stops = new Set(pathDrawn ? pathDrawn.nodes.map((n) => nodeKey(n.id)) : [])
+    const relabel = stops.size !== pathLabelKeysRef.current.size || [...stops].some((key) => !pathLabelKeysRef.current.has(key))
+    pathLabelKeysRef.current = stops
+    if (dimmed !== dimLines || relabel) rendererRef.current?.refresh()
     else rendererRef.current?.scheduleRender()
-  }, [routeOn, trailOn, upNext, playingId, trailSessions])
+  }, [routeOn, trailOn, upNext, playingId, trailSessions, outwardShown, pathDrawn, selection, graphIndex])
+
+  // A path, once it's drawn, is framed whole as focusNodes frames a set,
+  // and nothing is selected: the pill names it instead of a card. A camera
+  // move follow along didn't make pauses it, as any other does.
+  useEffect(() => {
+    if (!pathDrawn) return
+    if (selectedNodeIdRef.current != null) onSelectNodeRef.current(null)
+    const middles = chainSteps(pathDrawn, graphIndex).flatMap((step) => step ?? [])
+    if (focusNodes([...pathDrawn.nodes.map((n) => n.id), ...middles], false)) userMoved()
+    // Framed once per path, not again as the graph refetches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathDrawn])
+
+  // Selecting a node clears the path, from the map or anywhere else.
+  const pathSelectionRef = useRef(selectedNodeId)
+  useEffect(() => {
+    if (selectedNodeId != null && selectedNodeId !== pathSelectionRef.current) clearPath()
+    pathSelectionRef.current = selectedNodeId
+  }, [selectedNodeId])
+
+  // The selection's close and Escape: it clears, and "Select several"
+  // goes off.
+  const leaveSelection = useCallback(() => {
+    clearSelection()
+    const mode = mapModeRef.current
+    if (mode?.selecting) onMapModeChangeRef.current?.({ ...mode, selecting: false })
+  }, [])
+
+  // Escape takes the map's own first: the branch's waiting pick, then the
+  // selection and "Select several", then the path. The map options, open,
+  // close on it themselves.
+  const mapOptionsOpenRef = useRef(false)
+  mapOptionsOpenRef.current = mapOptionsOpen
+  useEscapeFirst(
+    pathPick != null || selection.length > 0 || (mapMode?.selecting ?? false) || path != null,
+    () => {
+      if (getPathPick() != null) cancelPathPick()
+      else if (getSelection().length > 0 || mapModeRef.current?.selecting) leaveSelection()
+      else clearPath()
+    },
+    () => mapOptionsOpenRef.current,
+  )
 
   // Each artist's glow colour: the average of its records' cover colours
   // (eight at most — enough to find the mean), or its own photo's for an
@@ -2776,18 +2927,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       {/* Above the map's own notices and chrome (z-10): a selection's card
        * must never sit under the first-scan card. */}
       <div className="pointer-events-none absolute inset-0 z-[15] overflow-hidden">
-        {/* #23: the shift-drag marquee, sized by direct style writes. */}
-        <div
-          ref={marqueeRef}
-          className="absolute top-0 left-0 rounded-[4px] border border-[var(--color-line-strong)] bg-[var(--color-wash)]"
-          style={{ visibility: 'hidden' }}
-        />
-        {/* The one sign a group is multiselected: a surface around it. */}
-        <div
-          ref={multiSelectOutlineRef}
-          className="absolute top-0 left-0 rounded-[12px] border border-[var(--color-line-strong)]"
-          style={{ visibility: 'hidden' }}
-        />
+        {/* #640: the lasso, its path written as the pointer moves. */}
+        <LassoOutline pathRef={lassoPathRef} />
         {playingNode && <NodePlayingHalo key={playingNode.id} renderer={activeRenderer} nodeKey={nodeKey(playingNode.id)} />}
         {selectedNode && <SelectionRing key={selectedNode.id} renderer={activeRenderer} nodeKey={nodeKey(selectedNode.id)} />}
         {hoveredNode && (
@@ -2856,7 +2997,32 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         />
       )}
       {!showEmptyState && toolbar && mapMode && onMapModeChange && (
-        <MapPills mode={mapMode} onModeChange={onMapModeChange} playing={playingNodeId != null} trail={trail} />
+        <MapPills
+          mode={mapMode}
+          onModeChange={onMapModeChange}
+          playing={playingNodeId != null}
+          trail={trail}
+          extra={
+            outwardShown || path ? (
+              <>
+                {outwardShown && <OutwardPill station={outwardShown} narrow={layout.free < OUTWARD_PILL_NARROW} />}
+                {path && (
+                  <PathPill
+                    shown={path}
+                    titleOf={(id) => byId.get(id)?.title ?? ''}
+                    drawn={drawsNode}
+                    room={Math.max(0, layout.free - 48)}
+                    playback={playback}
+                  />
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      )}
+      {/* #640: the selection's bar, at the player's row's top. */}
+      {!showEmptyState && toolbar && selection.length > 0 && (
+        <SelectionBar ids={selection} playback={playback} onClear={leaveSelection} />
       )}
       {!showEmptyState && toolbar && mapMode && (
         <MiniMap

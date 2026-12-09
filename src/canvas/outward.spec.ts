@@ -14,6 +14,7 @@ import {
   getOutwardStation,
   indexGraph,
   linkRoute,
+  outwardMarks,
   outwardWalk,
   resetOutwardForTest,
   setOutwardReach,
@@ -89,7 +90,8 @@ function library(): { nodes: GraphNode[]; edges: GraphEdge[] } {
 }
 
 const sorted = (ids: number[]) => [...ids].sort((a, b) => a - b)
-const steps = (walk: OutwardWalk | null) => walk!.steps.map((s) => ({ step: s.step, words: s.words, anchor: s.anchor, tracks: sorted(s.tracks) }))
+const steps = (walk: OutwardWalk | null) =>
+  walk!.steps.map((s) => ({ step: s.step, words: s.words, anchor: s.anchor, tracks: sorted(s.tracks) }))
 
 describe('the walk outward', () => {
   const { nodes, edges } = library()
@@ -115,10 +117,18 @@ describe('the walk outward', () => {
   it('from an album: its tracks, then the same', () => {
     const walk = outwardWalk(index, 10)
     expect(walk!.lead).toBeNull()
-    expect(steps(walk).map((s) => s.tracks)).toEqual([[101, 102, 103, 104, 105], [111, 112, 113], [121, 122, 141, 142, 151], [131, 132]])
+    expect(steps(walk).map((s) => s.tracks)).toEqual([
+      [101, 102, 103, 104, 105],
+      [111, 112, 113],
+      [121, 122, 141, 142, 151],
+      [131, 132],
+    ])
     // The links taken: the album to its artist through one of its tracks,
     // the artist to his band directly. Every one is a line on the map.
-    expect(walk!.links).toEqual([[10, 101, 1], [1, 2]])
+    expect(walk!.links).toEqual([
+      { from: 1, nodes: [10, 101, 1] },
+      { from: 2, nodes: [1, 2] },
+    ])
   })
 
   it('from an artist: their tracks, their bands and guests, then the people they worked with', () => {
@@ -163,6 +173,21 @@ describe('the walk outward', () => {
 
   it("can't start from something with nothing to walk", () => {
     expect(outwardWalk(index, 999)).toBeNull()
+  })
+
+  it('marks the first three steps on the map: rings at 90, 55 and 35%, a badge on each anchor, and the links taken', () => {
+    const marks = outwardMarks(outwardWalk(index, 10)!, String)
+    expect(marks.badges).toEqual([
+      { key: '10', step: 1 },
+      { key: '1', step: 2 },
+      { key: '2', step: 3 },
+    ])
+    expect(marks.rings.filter((r) => r.alpha === 0.9).map((r) => r.key)).toEqual(['101', '102', '103', '104', '105'])
+    expect(marks.rings.filter((r) => r.alpha === 0.55)).toEqual([{ key: '11', alpha: 0.55, out: 4 }])
+    expect(marks.links).toEqual([
+      { keys: ['10', '101', '1'], alpha: 0.9 },
+      { keys: ['1', '2'], alpha: 0.5 },
+    ])
   })
 
   it('draws a link only along lines the map has', () => {
@@ -229,7 +254,10 @@ describe('the station', () => {
 
   beforeEach(() => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-    vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => ({ sessions: [] }) })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ json: async () => ({ sessions: [] }) })),
+    )
     container = document.createElement('div')
     root = createRoot(container)
     resetOutwardForTest()
@@ -318,7 +346,9 @@ describe("search's command", () => {
 
   it('plays outward from the top result, else the selection, else the playing track', () => {
     const find = (ctx: CommandContext) => matchCommands('play outward', ctx).find((r) => r.command.id === 'map.outward')?.title
-    expect(find(context({ topResult: node(3, 'artist', 'Tom Petty'), playingNode: node(102, 'recording', 'x') }))).toBe('Play outward from Tom Petty')
+    expect(find(context({ topResult: node(3, 'artist', 'Tom Petty'), playingNode: node(102, 'recording', 'x') }))).toBe(
+      'Play outward from Tom Petty',
+    )
     expect(find(context({ selectedNode: node(10, 'release', 'Highway 61 Revisited') }))).toBe('Play outward from Highway 61 Revisited')
     expect(find(context({ playingNode: node(102, 'recording', 'Tombstone Blues') }))).toBe('Play outward from the playing track')
     expect(find(context({}))).toBeUndefined()
