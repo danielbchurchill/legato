@@ -1,7 +1,7 @@
-import { useMemo, useRef, useSyncExternalStore } from 'react'
+import { useContext, useMemo, useRef, useSyncExternalStore } from 'react'
 import { API_BASE as API } from '../config/serverHost'
 import { useWsEvent } from '../hooks/useWs'
-import { useGraph } from './graphContext'
+import { GraphDataContext } from './graphContext'
 
 /* A node you placed (Legato v4, #638). Dropping a node after a drag places
  * it: the map's physics holds it where it was dropped, the line-clearance
@@ -70,9 +70,12 @@ export type Placements = {
   tidies: number
 }
 
-/** Every placed node in the library's graph, kept up to date. */
+const NO_NODES: readonly Flagged[] = []
+
+/** Every placed node in the library's graph, kept up to date. Outside a
+ * graph (a card or a panel drawn on its own) nothing is placed. */
 export function usePlacements(): Placements {
-  const { nodes } = useGraph()
+  const nodes = useContext(GraphDataContext)?.nodes ?? NO_NODES
   const v = useSyncExternalStore(subscribe, getVersion)
   return useMemo(
     () => ({ ids: placedIds(nodes), tidies }),

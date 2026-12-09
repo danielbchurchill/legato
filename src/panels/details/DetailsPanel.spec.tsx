@@ -28,6 +28,7 @@ vi.mock('../useNodeDetail', async (importOriginal) => {
 })
 
 import { DetailsPanel } from './DetailsPanel'
+import { placeNodes, resetPlacementsForTest } from '../../canvas/placed'
 import { useDetailsPanel, type DetailsPanelState } from './useDetailsPanel'
 
 type Playback = ReturnType<typeof usePlayback>
@@ -96,6 +97,7 @@ const TRACKLIST = TRACKS.map((t, i) => ({ id: t.id, title: t.title, track_no: i 
 
 const graphNodes = [
   { id: 1, type: 'artist', title: 'Dylan Moss', subtitle: null },
+  { id: 9, type: 'credit', title: 'Bo Johnson', subtitle: null },
   { id: 2, type: 'release', title: 'Dylan Moss Live', subtitle: 'Dylan Moss' },
   ...TRACKLIST.map((t) => ({
     id: t.id,
@@ -554,5 +556,55 @@ describe('the wide panel', () => {
   it('leaves the plays column out of the narrow panel', async () => {
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(2))
     expect([...container.querySelectorAll('span')].some((s) => s.textContent === 'plays')).toBe(false)
+  })
+})
+
+// #638: a node someone dragged into place on the map is given back to the
+// layout from "more".
+describe('release placement', () => {
+  afterEach(() => resetPlacementsForTest())
+  const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((b) => b.textContent)
+
+  it("ends an album's more with release placement while it's placed, and releases it", async () => {
+    resetPlacementsForTest()
+    await placeNodes([{ id: 2, x: 0, y: 0 }])
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(2))
+    await click(button(container, 'More'))
+    expect(items()).toEqual(['play next', 'add to queue', 'add to playlist', 'edit tags', 'change cover', 'release placement'])
+
+    const fetch = vi.mocked(globalThis.fetch)
+    fetch.mockClear()
+    await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((b) => b.textContent === 'release placement'))
+    const release = fetch.mock.calls.find(([url]) => String(url).endsWith('/layout/release'))!
+    expect(release[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ ids: [2] }) })
+    // This fake server answers nothing, so it says it couldn't.
+    expect(document.body.textContent).toContain("couldn't release it")
+
+    await click(button(container, 'More'))
+    expect(items()).not.toContain('release placement')
+  })
+
+  it("leaves it out of a node that isn't placed", async () => {
+    resetPlacementsForTest()
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(1))
+    await click(button(container, 'More'))
+    expect(items()).toEqual(['edit tags'])
+  })
+
+  it('gives a person a more only while placed, holding release placement alone', async () => {
+    resetPlacementsForTest()
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
+    // The header's own more is 32px; a list's row menus are smaller.
+    const headerMore = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="More"]')].find((b) => b.style.width === '32px')
+    expect(headerMore()).toBeUndefined()
+
+    await act(async () => {
+      await placeNodes([{ id: 9, x: 0, y: 0 }])
+    })
+    await settle()
+    await click(headerMore())
+    expect(document.querySelector('[role="menu"]')!.getAttribute('aria-label')).toBe('Person')
+    expect(items()).toEqual(['release placement'])
   })
 })
