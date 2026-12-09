@@ -5,7 +5,10 @@
  * two, so a pinch slides the map sideways, and it also rotates the camera.
  * Canvas.tsx takes over the two-finger move with pinchCameraState, and uses
  * TapGuard to keep a gesture that pinched or travelled from also counting
- * as a tap when the last finger lifts. */
+ * as a tap when the last finger lifts. HoldGuard is the phone's hold on a
+ * node (#644): one finger held still opens the node's map actions. */
+
+import { LONG_PRESS_MS } from '../phone/queueGestures'
 
 export type Point = { x: number; y: number }
 export type CameraState = { x: number; y: number; ratio: number; angle: number }
@@ -88,4 +91,57 @@ export function isTouchEvent(original: Event): boolean {
 export function isStylusTouch(original: Event): boolean {
   const touch = (original as TouchEvent).changedTouches?.[0] as (Touch & { touchType?: string }) | undefined
   return touch?.touchType === 'stylus'
+}
+
+/* A hold (#644): one finger down on its own, still within the tap's
+ * tolerance for as long as up next takes to lift a row (LONG_PRESS_MS), the
+ * phone's one length for a hold. `onHold` is asked with where the finger is
+ * and says whether it took the hold (a node was under it); a hold it took
+ * isn't also a tap when the finger lifts, and one it didn't take changes
+ * nothing. A second finger, or travel past the tolerance, is a pinch or a
+ * pan and never a hold. */
+export class HoldGuard {
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private origin: Point | null = null
+  private took = false
+  private readonly onHold: (at: Point) => boolean
+  private readonly ms: number
+
+  constructor(onHold: (at: Point) => boolean, ms: number = LONG_PRESS_MS) {
+    this.onHold = onHold
+    this.ms = ms
+  }
+
+  /** A finger went down; `fresh` as for TapGuard. */
+  down(touches: readonly Point[], fresh: boolean): void {
+    this.cancel()
+    if (fresh) this.took = false
+    if (!fresh || touches.length !== 1) return
+    const at = touches[0]!
+    this.origin = at
+    this.timer = setTimeout(() => {
+      this.timer = null
+      this.took = this.onHold(at)
+    }, this.ms)
+  }
+
+  move(touches: readonly Point[]): void {
+    if (this.timer == null) return
+    if (touches.length !== 1 || !this.origin || distance(this.origin, touches[0]!) > TAP_TOLERANCE_PX) this.cancel()
+  }
+
+  /** A finger lifted before the hold, or the gesture ended. */
+  up(): void {
+    this.cancel()
+  }
+
+  /** The gesture ended in a hold that was taken: its release isn't a tap. */
+  held(): boolean {
+    return this.took
+  }
+
+  private cancel(): void {
+    if (this.timer != null) clearTimeout(this.timer)
+    this.timer = null
+  }
 }

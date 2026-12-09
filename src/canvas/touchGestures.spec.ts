@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { TAP_TOLERANCE_PX, TapGuard, isStylusTouch, isTouchEvent, midpoint, pinchCameraState, type CameraState, type Point } from './touchGestures'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LONG_PRESS_MS } from '../phone/queueGestures'
+import { HoldGuard, TAP_TOLERANCE_PX, TapGuard, isStylusTouch, isTouchEvent, midpoint, pinchCameraState, type CameraState, type Point } from './touchGestures'
 
 /* A stand-in for sigma's viewport → framed-graph conversion on a 400×800
  * viewport: the camera's x/y sits at the centre, y grows upwards, and one
@@ -116,5 +117,71 @@ describe('isStylusTouch', () => {
     // Browsers other than Safari don't report a touchType at all.
     expect(isStylusTouch(touchEnd())).toBe(false)
     expect(isStylusTouch(new Event('mouseup'))).toBe(false)
+  })
+})
+
+describe('HoldGuard', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  const at = { x: 120, y: 300 }
+
+  it('asks once a finger has stayed still as long as up next takes to lift a row', () => {
+    const onHold = vi.fn(() => true)
+    const guard = new HoldGuard(onHold)
+    guard.down([at], true)
+    vi.advanceTimersByTime(LONG_PRESS_MS - 1)
+    expect(onHold).not.toHaveBeenCalled()
+    guard.move([{ x: at.x + TAP_TOLERANCE_PX - 1, y: at.y }])
+    vi.advanceTimersByTime(1)
+    expect(onHold).toHaveBeenCalledWith(at)
+    // The release after a hold it took isn't a tap.
+    guard.up()
+    expect(guard.held()).toBe(true)
+  })
+
+  it('is a tap when the finger lifts first', () => {
+    const onHold = vi.fn(() => true)
+    const guard = new HoldGuard(onHold)
+    guard.down([at], true)
+    vi.advanceTimersByTime(LONG_PRESS_MS / 2)
+    guard.up()
+    vi.advanceTimersByTime(LONG_PRESS_MS)
+    expect(onHold).not.toHaveBeenCalled()
+    expect(guard.held()).toBe(false)
+  })
+
+  it('is a pan once the finger travels past the tap tolerance', () => {
+    const onHold = vi.fn(() => true)
+    const guard = new HoldGuard(onHold)
+    guard.down([at], true)
+    guard.move([{ x: at.x, y: at.y + TAP_TOLERANCE_PX + 1 }])
+    vi.advanceTimersByTime(LONG_PRESS_MS * 2)
+    expect(onHold).not.toHaveBeenCalled()
+  })
+
+  it('is never a hold with two fingers down', () => {
+    const onHold = vi.fn(() => true)
+    const guard = new HoldGuard(onHold)
+    guard.down([at, { x: 200, y: 300 }], true)
+    vi.advanceTimersByTime(LONG_PRESS_MS * 2)
+    guard.down([at], true)
+    guard.down([at, { x: 200, y: 300 }], false)
+    vi.advanceTimersByTime(LONG_PRESS_MS * 2)
+    expect(onHold).not.toHaveBeenCalled()
+  })
+
+  it('leaves the release a tap when nothing took the hold, and forgets a hold at the next touch', () => {
+    const guard = new HoldGuard(() => false)
+    guard.down([at], true)
+    vi.advanceTimersByTime(LONG_PRESS_MS)
+    expect(guard.held()).toBe(false)
+
+    const taking = new HoldGuard(() => true)
+    taking.down([at], true)
+    vi.advanceTimersByTime(LONG_PRESS_MS)
+    expect(taking.held()).toBe(true)
+    taking.down([at], true)
+    expect(taking.held()).toBe(false)
   })
 })
