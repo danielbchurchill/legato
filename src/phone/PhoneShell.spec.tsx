@@ -55,6 +55,20 @@ vi.mock('./NodeCardSheet', async () => {
     },
   }
 })
+// The bars draw from the graph; here they say what they were given.
+vi.mock('./MapBars', async () => {
+  const { useLayoutEffect } = await import('react')
+  return {
+    MapBars: ({ path, selection, onHeight }: { path: { from: number; to: number } | null; selection: readonly number[] | null; onHeight: (h: number) => void }) => {
+      useLayoutEffect(() => onHeight(124), [onHeight])
+      return createElement(
+        'div',
+        { 'data-map-bars': '' },
+        `${path ? `path ${path.from}-${path.to}` : ''}${selection ? ` selection ${selection.join(',')}` : ''}`,
+      )
+    },
+  }
+})
 vi.mock('./MapTools', async () => {
   const { useLayoutEffect } = await import('react')
   return {
@@ -75,6 +89,8 @@ vi.mock('./searchState', () => ({
 }))
 
 import { getMapModes, resetMapModesForTest, setMapMode } from '../canvas/mapModes'
+import { addToSelection, clearSelection } from '../canvas/lasso'
+import { clearPath, resetPathForTest, showPath } from '../canvas/pathBetween'
 import { PhoneShell } from './PhoneShell'
 import { pushPhonePage, selectPhoneTab } from './navigation'
 import { closePhoneNode, holdPhoneNode, openPhoneNode } from './nodeDetail'
@@ -163,6 +179,8 @@ beforeEach(() => {
   history.replaceState(null, '')
   localStorage.clear()
   resetMapModesForTest()
+  resetPathForTest()
+  clearSelection()
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -437,5 +455,38 @@ describe("the map tab's tool column (#644)", () => {
     expect(getMapModes().mode.follow).toBe('following')
     act(() => button('Show the listening trail').click())
     expect(getMapModes().mode.trail).toBe('session')
+  })
+
+  it('shows the path\'s and the selection\'s bars where a card sits, with the tool column clear of them (#640)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ path: null }), { status: 200 })))
+    const { container } = render()
+    expect(container.querySelector('[data-map-bars]')).toBeNull()
+    await act(async () => {
+      addToSelection([4, 5])
+      await showPath(4, 9)
+    })
+    const bars = container.querySelector('[data-map-bars]')!
+    expect(bars.textContent).toBe('path 4-9 selection 4,5')
+    const tools = container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Map"]')!
+    expect(tools.style.bottom).toContain(`${8 + 116 + 8 + 124}px`)
+    // A card goes over them: they wait under it.
+    act(() => openPhoneNode(4))
+    expect(container.querySelector('[data-map-bars]')).toBeNull()
+  })
+
+  it('shows the map for a path asked for away from it, and for "Select several" from search', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ path: null }), { status: 200 })))
+    const mapMode = { follow: 'off', route: false, trail: null, selecting: false } as const
+    const { tab } = render(fakePlayback(), { mapMode, setMapMode })
+    act(() => tab('search').click())
+    await act(async () => {
+      await showPath(4, 9)
+    })
+    expect(tab('map').getAttribute('aria-current')).toBe('page')
+    clearPath()
+    act(() => tab('search').click())
+    act(() => pages.commands!.setMapMode!({ ...mapMode, selecting: true }))
+    expect(tab('map').getAttribute('aria-current')).toBe('page')
+    expect(getMapModes().mode.selecting).toBe(true)
   })
 })

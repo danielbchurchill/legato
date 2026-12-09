@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { clearSelection, useSelection } from '../canvas/lasso'
 import { useMapModes } from '../canvas/mapModes'
+import { usePath } from '../canvas/pathBetween'
 import { AppShell } from '../shell/AppShell'
 import { ShellLayoutContext, useWindowSize } from '../shell/layout'
 import { ServerUnreachableOverShell, type UnreachableView } from '../connect/ServerUnreachable'
@@ -16,6 +18,7 @@ import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { AwayNoticeSheet } from './AwayNoticeSheet'
 import { DOCK_ALONE, DOCK_INSET, DOCK_WITH_PLAYER, Dock } from './Dock'
 import { MAP_CONTROLS_CLEARANCE, MapControls, MapToolColumn } from './MapControls'
+import { MapBars } from './MapBars'
 import { MapOptionsBody, MapOptionsHeader } from './MapOptionsSheet'
 import { MapTools } from './MapTools'
 import { MiniPlayer } from './MiniPlayer'
@@ -176,17 +179,35 @@ export function PhoneShell({
   // shows.
   const [peeking, setPeeking] = useState(false)
 
-  const safe = useSafeArea()
-  const windowSize = useWindowSize()
-  const mapTop = safe.top + MAP_CONTROLS_CLEARANCE
-  const dockTop = safe.bottom + DOCK_INSET + dock
-  const layout = useMemo(() => phoneShellLayout(windowSize.width, windowSize.height, dockTop, mapTop), [windowSize, dockTop, mapTop])
-
   // The map shows on its tab with nothing over it but the options' sheet
   // or a node's card.
   const mapOptionsOpen = tab === 'map' && top?.kind === 'map-options'
   const card = tab === 'map' && top?.kind === 'card' ? top : null
   const mapShowing = tab === 'map' && (top == null || mapOptionsOpen || card != null)
+
+  // The path between two and the selection (#640), shown on a phone where
+  // a card sits (MapBars.tsx), with nothing over the map's root.
+  const path = usePath()
+  const selection = useSelection()
+  const selecting = mapModes.mode.selecting
+  const barsShown = tab === 'map' && top == null && (path != null || selection.length > 0 || selecting)
+  const [barsHeight, setBarsHeight] = useState(0)
+  const barsReserve = barsShown && barsHeight > 0 ? CARD_GAP + barsHeight : 0
+  const leaveSelection = useCallback(() => {
+    clearSelection()
+    if (mapModes.mode.selecting) mapModes.setMode({ ...mapModes.mode, selecting: false })
+  }, [mapModes])
+
+  const safe = useSafeArea()
+  const windowSize = useWindowSize()
+  const mapTop = safe.top + MAP_CONTROLS_CLEARANCE
+  const dockTop = safe.bottom + DOCK_INSET + dock
+  // The map keeps what it frames (a path, the playing track it follows)
+  // clear of a bar over it, as it does of the dock.
+  const layout = useMemo(
+    () => phoneShellLayout(windowSize.width, windowSize.height, dockTop + barsReserve, mapTop),
+    [windowSize, dockTop, barsReserve, mapTop],
+  )
 
   // The selection follows the node on top of the tab showing, a card's or a
   // page's, as its stack changes, not as tabs switch.
@@ -215,6 +236,17 @@ export function PhoneShell({
     centred.current = cardKey
     onCentreNode(card.id, { bottomInset: cardBottom + cardHeight, topInset: mapTop })
   }, [card, cardKey, cardHeight, cardBottom, mapTop, onCentreNode])
+
+  // A path asked for away from the map (search's command, Insights) shows
+  // the map, where it's drawn. One asked for on the map, from a hold's
+  // "Path from here to…", is already there.
+  const pathKey = path ? `${path.from}:${path.to}` : null
+  const pathSeen = useRef(pathKey)
+  useEffect(() => {
+    if (pathKey === pathSeen.current) return
+    pathSeen.current = pathKey
+    if (pathKey != null && !mapShowing) selectPhoneTab('map', { clear: true })
+  }, [pathKey, mapShowing])
 
   // "Show on the map": the map tab, its own stack closed so the map shows,
   // with the node's card (which centres it), or several nodes lit and
@@ -300,6 +332,15 @@ export function PhoneShell({
       actions: {
         ...commandContext.actions,
         setViewMode: (mode) => (mode === 'map' ? showMap() : selectPhoneTab('library')),
+        // "Select several" from search shows the map it selects on.
+        ...(commandContext.actions.setMapMode
+          ? {
+              setMapMode: (mode) => {
+                if (mode.selecting && !commandContext.mapMode?.selecting) showMap()
+                commandContext.actions.setMapMode!(mode)
+              },
+            }
+          : {}),
         openLeft: openOnPhone,
         fitMap: () => {
           showMap()
@@ -354,7 +395,18 @@ export function PhoneShell({
                 mode={mapModes.mode}
                 onModeChange={mapModes.setMode}
                 onFit={onFitMap}
-                dockTop={`calc(env(safe-area-inset-bottom) + ${DOCK_INSET + dock + (card != null && cardHeight != null ? CARD_GAP + cardHeight : 0)}px)`}
+                dockTop={`calc(env(safe-area-inset-bottom) + ${DOCK_INSET + dock + (card != null && cardHeight != null ? CARD_GAP + cardHeight : barsReserve)}px)`}
+              />
+            )}
+            {barsShown && (
+              <MapBars
+                bottom={`calc(env(safe-area-inset-bottom) + ${DOCK_INSET + dock + CARD_GAP}px)`}
+                onHeight={setBarsHeight}
+                path={path}
+                selection={selection.length > 0 || selecting ? selection : null}
+                settings={settings}
+                playback={playback}
+                onLeaveSelection={leaveSelection}
               />
             )}
             {/* A tap on a node: its card, 8px above the dock; a hold: its
