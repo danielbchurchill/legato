@@ -9,13 +9,14 @@ import { useMenu, type MenuAction } from '../../ui/useMenu'
 import { useToast } from '../../ui/toastContext'
 import { releasePlacement, useIsPlaced } from '../../canvas/placed'
 import type { DetailsTabV4 } from '../../shell/panels'
-import type { usePlayback } from '../../playback/usePlayback'
+import type { QueuePlace, TrackToPlay, usePlayback } from '../../playback/usePlayback'
 import { AddToPlaylistButton } from '../AddToPlaylistButton'
 import { MusicMenu } from '../MusicMenu'
-import { queueAndSay } from '../musicActions'
-import type { NodeDetailsData, TracklistEntry } from '../nodeDetailsData'
+import { queueAndSay, queuedWords } from '../musicActions'
+import { shuffle, type NodeDetailsData, type TracklistEntry } from '../nodeDetailsData'
 import { TAB_LABEL } from './detailsTabs'
 import { FavouriteButton } from './FavouriteButton'
+import { everything, personKindLine, totalsLine, type PersonWorksData } from './personWorksData'
 import { useFadeIn } from './useFadeIn'
 
 /* The details panel's header under its breadcrumb (Legato v4, #635), the
@@ -37,7 +38,13 @@ import { useFadeIn } from './useFadeIn'
  * between an album and its tracks keeps the very same image element where
  * it was (TrackAlbum). The words fade into place instead.
  *
- * A person has no image slot (DESIGN.md, "People"); their header is W04's. */
+ * A person (#637; DESIGN.md, "People") has no image slot: the 24px kind
+ * line ("person · producer · player", their roles, most tracks first), the
+ * name in text-display and a mono line of totals 4px under it. A person
+ * with a picture of their own has this header, a round photo and the totals
+ * where the byline goes. Their actions are play and shuffle (everything
+ * they worked on, album by album), the heart, more (play next and add to
+ * queue, for all of it), and "Show on the map". */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -45,6 +52,8 @@ export type DetailsHeaderProps = {
   data: NodeDetailsData
   /** A track's album, in order, for its position and the stepper. */
   albumTracks: TracklistEntry[] | null
+  /** A person's works (GET /nodes/:id/works), or an artist's. */
+  works: PersonWorksData | null
   /** The node shown is the playing track. */
   playing: boolean
   playback: Playback
@@ -79,6 +88,7 @@ function kindLine(data: NodeDetailsData, albumTracks: TracklistEntry[] | null, p
 export function DetailsHeader({
   data,
   albumTracks,
+  works,
   playing,
   playback,
   wide,
@@ -93,6 +103,8 @@ export function DetailsHeader({
 }: DetailsHeaderProps) {
   const { node } = data
   const person = node.type === 'credit'
+  // Only a person with a picture of their own asks for one (#633).
+  const photo = !person || works?.hasImage === true
   const track = node.type === 'recording'
   // A track's art is its album's: the same URL, so the same image element.
   const coverId = track && data.albumId != null ? data.albumId : node.id
@@ -104,19 +116,19 @@ export function DetailsHeader({
   return (
     <>
       <div className="mt-[8px] flex shrink-0 items-stretch gap-[12px]">
-        {!person && (
+        {photo && (
           <CoverArt
             nodeId={coverId}
             size="thumb"
-            radius={node.type === 'artist' ? 'round' : 'art'}
+            radius={node.type === 'artist' || person ? 'round' : 'art'}
             alt={`Cover art for ${node.title}`}
             className={`self-start ${wide ? 'size-[120px]' : 'size-[96px]'}`}
           />
         )}
-        <div ref={words} data-hero-words className="flex min-w-0 flex-1 flex-col justify-center gap-[2px]">
+        <div ref={words} data-hero-words className={`flex min-w-0 flex-1 flex-col justify-center gap-[2px] ${photo ? '' : 'px-[4px]'}`}>
           <div className="flex min-h-[24px] items-center gap-[6px] text-small text-[var(--color-ink-2)]">
             {playing && <Equaliser playing={playback.status.playing} />}
-            <span className="min-w-0 truncate">{kindLine(data, albumTracks, playing)}</span>
+            <span className="min-w-0 truncate">{person ? personKindLine(works) : kindLine(data, albumTracks, playing)}</span>
             {track && albumTracks && albumTracks.length > 1 && (
               <span className="ml-auto flex shrink-0">
                 <IconButton
@@ -138,13 +150,24 @@ export function DetailsHeader({
               </span>
             )}
           </div>
-          <h2 className="line-clamp-2 text-title [overflow-wrap:anywhere] text-[var(--color-ink)]">{node.title}</h2>
-          <HeroByline data={data} onOpenNode={onOpenNode} />
+          <h2 className={`line-clamp-2 ${photo ? 'text-title' : 'text-display'} [overflow-wrap:anywhere] text-[var(--color-ink)]`}>
+            {node.title}
+          </h2>
+          {person ? (
+            works && (
+              <p className={`mono text-[length:var(--text-mono)] text-[var(--color-ink-2)] ${photo ? '' : 'mt-[4px]'}`}>
+                {totalsLine(works.totals)}
+              </p>
+            )
+          ) : (
+            <HeroByline data={data} onOpenNode={onOpenNode} />
+          )}
         </div>
       </div>
 
       <Actions
         data={data}
+        works={works}
         playing={playing}
         playback={playback}
         onShowOnMap={onShowOnMap}
@@ -203,6 +226,7 @@ function HeroByline({ data, onOpenNode }: { data: NodeDetailsData; onOpenNode: (
 
 function Actions({
   data,
+  works,
   playing,
   playback,
   onShowOnMap,
@@ -210,6 +234,7 @@ function Actions({
   onChangeCover,
 }: {
   data: NodeDetailsData
+  works: PersonWorksData | null
   playing: boolean
   playback: Playback
   onShowOnMap: (id: number) => void
@@ -219,6 +244,12 @@ function Actions({
   const { node } = data
   const toast = useToast()
   const busy = playback.queueBusy
+  // A person plays everything they worked on, album by album (#637).
+  const personTracks = node.type === 'credit' && works ? everything(works) : null
+  const canPlay = personTracks ? personTracks.length > 0 : data.canPlay
+  const canShuffle = personTracks ? personTracks.length > 1 : data.canShuffle
+  const play = personTracks ? () => void playback.playTracks(personTracks, 0, null) : data.play
+  const shuffleAll = personTracks ? () => void playback.playTracks(shuffle(personTracks), 0, null) : data.shuffle
   return (
     <div className="mt-[12px] flex h-[32px] shrink-0 items-center gap-[4px]">
       {playing ? (
@@ -232,8 +263,8 @@ function Actions({
           <span aria-hidden="true" className="w-[4px]" />
         </>
       ) : (
-        data.canPlay && (
-          <Button variant="primary" icon="play" onClick={data.play} disabled={busy}>
+        canPlay && (
+          <Button variant="primary" icon="play" onClick={play} disabled={busy}>
             play
           </Button>
         )
@@ -247,15 +278,15 @@ function Actions({
           play next
         </Button>
       )}
-      {node.type !== 'recording' && data.canShuffle && (
-        <Button variant="secondary" icon="arrow-swap" onClick={data.shuffle} disabled={busy}>
+      {node.type !== 'recording' && canShuffle && (
+        <Button variant="secondary" icon="arrow-swap" onClick={shuffleAll} disabled={busy}>
           shuffle
         </Button>
       )}
       <FavouriteButton node={node} />
       {node.type === 'recording' && <AddToPlaylistButton nodeId={node.id} />}
       {node.type === 'release' && <AddToPlaylistButton albumId={node.id} />}
-      <More data={data} playback={playback} onEditTags={onEditTags} onChangeCover={onChangeCover} />
+      <More data={data} playback={playback} personTracks={personTracks} onEditTags={onEditTags} onChangeCover={onChangeCover} />
       <span className="flex-1" />
       <IconButton icon="target" label="Show on the map" onClick={() => onShowOnMap(node.id)} />
     </div>
@@ -265,17 +296,23 @@ function Actions({
 /* "more" is the shared row menu (#588, musicActions.tsx), so whatever it
  * offers anywhere, it offers here, then edit tags and change cover. An
  * artist has no row menu; theirs is edit tags alone, which renames them.
- * A node someone dragged into place on the map (#638) adds "release
- * placement", which gives it back to the layout; a person has a "more" only
- * then. */
+ * A person's leads with play next and add to queue, for everything they
+ * worked on, in the order play takes it (#637): the row menu's first two
+ * items, worded the same and saying what they did the same way, since
+ * MusicMenu takes one track or one album. A node someone dragged into place
+ * on the map (#638) adds "release placement", which gives it back to the
+ * layout. */
 function More({
   data,
   playback,
+  personTracks,
   onEditTags,
   onChangeCover,
 }: {
   data: NodeDetailsData
   playback: Playback
+  /** A person's: everything they worked on, album by album. */
+  personTracks: TrackToPlay[] | null
   onEditTags: () => void
   onChangeCover: () => void
 }) {
@@ -290,7 +327,17 @@ function More({
         if (!ok) toast.show({ title: "couldn't release it", description: "couldn't reach Legato's server." })
       }),
   }
+  const queueAll = async (where: QueuePlace) => {
+    const outcome = await playback.queueTracks(personTracks ?? [], where).catch(() => null)
+    toast.show(queuedWords({ kind: 'album', id: node.id, title: node.title }, outcome))
+  }
   const extra: MenuAction[] = [
+    ...(personTracks && personTracks.length > 0
+      ? [
+          { label: 'play next', onSelect: () => void queueAll('next') },
+          { label: 'add to queue', onSelect: () => void queueAll('end') },
+        ]
+      : []),
     ...(node.type === 'credit' ? [] : [{ label: 'edit tags', onSelect: onEditTags }]),
     ...(node.type === 'release' || node.type === 'recording' ? [{ label: 'change cover', onSelect: onChangeCover }] : []),
     ...(placed ? [release] : []),
@@ -308,7 +355,7 @@ function More({
       </>
     )
   }
-  if (node.type !== 'artist' && !(node.type === 'credit' && placed)) return null
+  if (node.type !== 'artist' && !(node.type === 'credit' && extra.length > 0)) return null
   return (
     <>
       <MoreButton menu={menu} size={32} label="More" />
