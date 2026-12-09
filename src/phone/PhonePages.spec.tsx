@@ -27,16 +27,13 @@ vi.mock('./PhoneNode', async () => {
   const { PhonePage } = await import('./PhonePage')
   return {
     DetailsPage: (props: { nodeId: number | null; follows: boolean; visible: boolean; peek?: boolean; back: string; onShowOnMap: (id: number) => void }) =>
-      createElement(PhonePage, {
-        label: `node ${props.nodeId}`,
-        visible: props.visible,
-        peek: props.peek,
-        children: [
-          createElement('p', { key: 'p' }, `node ${props.nodeId}${props.follows ? ' follows' : ''}`),
-          createElement('button', { key: 'back', 'aria-label': `Back to ${props.back}` }, props.back),
-          createElement('button', { key: 'map', 'aria-label': 'Show on the map', onClick: () => props.onShowOnMap(props.nodeId!) }),
-        ],
-      }),
+      createElement(
+        PhonePage,
+        { label: `node ${props.nodeId}`, visible: props.visible, peek: props.peek } as Parameters<typeof PhonePage>[0],
+        createElement('p', null, `node ${props.nodeId}${props.follows ? ' follows' : ''}`),
+        createElement('button', { 'aria-label': `Back to ${props.back}` }, props.back),
+        createElement('button', { 'aria-label': 'Show on the map', onClick: () => props.onShowOnMap(props.nodeId!) }),
+      ),
   }
 })
 vi.mock('./HistoryPage', () => ({ HistoryPage: () => createElement('p', null, 'history page') }))

@@ -77,6 +77,30 @@ const PERSON = detail({
   edges: [edge(3, "Dylan's Dream", 'recording', 'produced_by', 'in'), edge(4, 'Highway Blues', 'recording', 'performed_credit', 'in')],
 })
 
+// GET /nodes/5/works (W04, #637).
+const WORKS = {
+  totals: { tracks: 2, albums: 1, artists: 1 },
+  roles: [
+    { role: 'producer', count: 2 },
+    { role: 'player', count: 1 },
+  ],
+  albums: [
+    {
+      release: { id: 2, title: 'Dylan Moss Live', year: 1966, artistId: 1, artistTitle: 'Dylan Moss', coverHash: null },
+      tracks: [
+        { id: 3, title: "Dylan's Dream", trackNo: 1, durationMs: 27_000, roles: ['producer'] },
+        { id: 4, title: 'Highway Blues', trackNo: 2, durationMs: 48_000, roles: ['producer', 'player'], roleDetail: 'guitar' },
+      ],
+    },
+  ],
+  loose: [],
+  with: [{ id: 1, title: 'Dylan Moss', type: 'artist', role: 'artist', roles: ['artist'], count: 2, hasImage: false, album: null, member: false }],
+  hasImage: false,
+  elsewhere: 0,
+  sources: [],
+  years: { from: 1966, to: 1966 },
+}
+
 const graph: GraphData = {
   nodes: [],
   edges: [],
@@ -124,7 +148,9 @@ beforeEach(() => {
                 ? { tracks: [], people: [] }
                 : path.endsWith('/summary')
                   ? { kind: 'other' }
-                  : path.endsWith('/lyrics')
+                  : path.endsWith('/5/works')
+                    ? WORKS
+                    : path.endsWith('/lyrics')
                     ? { found: false, plainLyrics: null, syncedLyrics: null, instrumental: false }
                     : path.endsWith('/playlists')
                       ? []
@@ -284,16 +310,33 @@ describe('the details page on the phone', () => {
     expect(opened).toEqual([2])
   })
 
-  it('heads a person with no image slot: the name in text-display over the mono totals', async () => {
-    const { container } = await render({ nodeId: 5 })
+  it("heads a person with no image slot, the name in text-display over the mono totals, and mounts W04's tabs at the touch size", async () => {
+    const playback = fakePlayback()
+    const { container } = await render({ nodeId: 5, playback })
     const name = container.querySelector('h1')!
     expect(name.textContent).toBe('Dylan Hart')
     expect(name.className).toContain('text-display')
     expect(container.textContent).toContain('person · producer · player')
-    expect(container.textContent).toContain('2 tracks · 1:15')
-    expect(container.querySelector('img, .size-\\[88px\\]')).toBeNull()
-    expect(tabs(container)).toEqual(['tracks', 'details'])
-    expect(button(container, 'More')).toBeUndefined()
+    expect(container.textContent).toContain('2 tracks · 1 album · 1 artist')
+    expect(container.querySelector('.size-\\[88px\\]')).toBeNull()
+    expect(tabs(container)).toEqual(['tracks', 'works with', 'details'])
+    // Their tracks by album, with what they did on each.
+    expect(container.textContent).toContain('producer · guitar')
+    // Play takes everything they worked on.
+    act(() => button(container, 'play')!.click())
+    expect(playback.playTracks).toHaveBeenCalledWith(
+      [
+        { id: 3, title: "Dylan's Dream" },
+        { id: 4, title: 'Highway Blues' },
+      ],
+      0,
+      null,
+    )
+    selectTab(container, 'works with')
+    expect(container.textContent).toContain('Dylan Moss')
+    // More is play next and add to queue for all of it.
+    act(() => button(container, 'More')!.click())
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['play next', 'add to queue'])
   })
 
   it('draws the playing track with the transport in its header, and up next first', async () => {

@@ -13,21 +13,25 @@ import { useMenu, type MenuAction } from '../ui/useMenu'
 import { useToast } from '../ui/toastContext'
 import { useCoverColor, withAlpha } from '../ui/coverColor'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
-import { formatClock, plural } from '../ui/format'
 import { useGraph } from '../canvas/graphContext'
+import { releasePlacement, useIsPlaced } from '../canvas/placed'
 import { CoverPicker } from '../panels/CoverPicker'
 import { PlaylistPicker } from '../panels/AddToPlaylistButton'
 import { MusicMenu } from '../panels/MusicMenu'
-import { queueAndSay } from '../panels/musicActions'
+import { queueAndSay, queuedWords } from '../panels/musicActions'
 import { useJsonState, useNodeDetails, type NodeDetailsData, type TracklistEntry } from '../panels/nodeDetailsData'
 import { CreditsTab } from '../panels/details/CreditsTab'
 import { DetailsTab } from '../panels/details/DetailsTab'
 import { FavouriteButton } from '../panels/details/FavouriteButton'
 import { Lyrics } from '../panels/details/LyricsTab'
+import { PersonDetails } from '../panels/details/PersonDetails'
+import { PersonTracks } from '../panels/details/PersonTracks'
+import { PersonWorks } from '../panels/details/PersonWorks'
+import { creditedElsewhere, everything, personKindLine, totalsLine, usePersonWorks, type PersonWorksData } from '../panels/details/personWorksData'
 import { TAB_LABEL, resolveTab, tabsFor } from '../panels/details/detailsTabs'
 import { TracksTab } from '../panels/details/TracksTab'
 import type { DetailsTabV4 } from '../shell/panels'
-import type { RepeatMode, usePlayback } from '../playback/usePlayback'
+import type { QueuePlace, RepeatMode, TrackToPlay, usePlayback } from '../playback/usePlayback'
 import { PlayingHeader } from './NowPlayingScreen'
 import { PageScroller, PhonePage, UNDER_DOCK } from './PhonePage'
 import { collapseProgress, usePhoneNodeTab } from './nodeDetail'
@@ -98,28 +102,22 @@ const SLICE =
 const SLICE_WHEN_STUCK =
   'data-[stuck]:bg-[var(--color-canvas)] data-[stuck]:[background-image:var(--slice-image)] data-[stuck]:[background-position:var(--slice-position)] data-[stuck]:[background-size:100%_300px] data-[stuck]:bg-no-repeat'
 
-const PERSON_ROLE: Record<string, string> = {
-  produced_by: 'producer',
-  engineered_by: 'engineer',
-  mixed_by: 'mixer',
-  mastered_by: 'mastering',
-  performed_credit: 'player',
-  arranged_by: 'arranger',
-  conducted_by: 'conductor',
-  remixed_by: 'remixer',
-  dj_mixed_by: 'dj',
-}
 
-type Shown = { data: NodeDetailsData; albumTracks: TracklistEntry[] | null }
+type Shown = { data: NodeDetailsData; albumTracks: TracklistEntry[] | null; works: PersonWorksData | null }
 
 /** The node the page draws: `id`'s once everything its header shows has
- * come, and until then whatever it drew last. */
+ * come, and until then whatever it drew last. A person's works (W04,
+ * #637), and an artist's, which decide their tabs, are waited for too. */
 function useShown(id: number | null, playback: Playback): Shown | null {
   const fresh = useNodeDetails(id, playback)
   const albumId = fresh?.node.type === 'recording' ? fresh.albumId : null
   const albumTracks = useJsonState<TracklistEntry[]>(albumId != null ? `/nodes/${albumId}/tracklist` : null)
+  const worksId = fresh != null && (fresh.node.type === 'credit' || fresh.node.type === 'artist') ? fresh.node.id : null
+  const works = usePersonWorks(worksId, fresh?.node)
   const last = useRef<Shown | null>(null)
-  if (fresh != null && fresh.node.id === id && fresh.settled && albumTracks.settled) last.current = { data: fresh, albumTracks: albumTracks.value }
+  if (fresh != null && fresh.node.id === id && fresh.settled && albumTracks.settled && works.settled) {
+    last.current = { data: fresh, albumTracks: albumTracks.value, works: works.value }
+  }
   return last.current
 }
 
@@ -172,6 +170,7 @@ export function DetailsPage(props: DetailsPageProps) {
   const data = useWithArtist(shown?.data ?? null)
   const node = data?.node ?? null
   const coverId = node == null ? nodeId : node.type === 'recording' && data?.albumId != null ? data.albumId : node.id
+  // A person has no colour wash, photo or not (DESIGN.md, "People").
   const color = useCoverColor(node?.type === 'credit' ? null : coverId)
   const wash = washOf(color)
   const title = node?.title ?? null
@@ -190,7 +189,7 @@ export function DetailsPage(props: DetailsPageProps) {
             <PageSkeleton />
           </>
         ) : (
-          <Loaded {...props} data={data} albumTracks={shown.albumTracks} wash={wash} />
+          <Loaded {...props} data={data} albumTracks={shown.albumTracks} works={shown.works} wash={wash} />
         )}
       </TouchLayoutContext.Provider>
     </PhonePage>
@@ -283,6 +282,7 @@ const tabError = (error: Error, reset: () => void) => (
 function Loaded({
   data,
   albumTracks,
+  works,
   wash,
   follows,
   back,
@@ -296,11 +296,13 @@ function Loaded({
   onVisit,
   onOpenHistory,
   onPeek,
-}: DetailsPageProps & { data: NodeDetailsData; albumTracks: TracklistEntry[] | null; wash: string | undefined }) {
+}: DetailsPageProps & { data: NodeDetailsData; albumTracks: TracklistEntry[] | null; works: PersonWorksData | null; wash: string | undefined }) {
   const { node } = data
   const playingId = playback.status.currentRecordingNodeId
   const playing = playback.currentTitle != null && node.id === playingId
-  const tabs = tabsFor(node.type, playing)
+  const tabs = tabsFor(node.type, playing, works)
+  // A person plays everything they worked on, album by album (#637).
+  const personTracks = node.type === 'credit' && works ? everything(works) : null
   // The playing page keeps its tab as the track changes; a pinned page
   // keeps each node's, so going back in place finds the tab it had.
   const pinned = usePhoneNodeTab(node.id)
@@ -360,6 +362,12 @@ function Loaded({
       break
     case 'tracks':
     case 'albums':
+      // A person's tracks, by album with their roles, and an artist's once
+      // they're credited on someone else's record (W04, #637).
+      if (tab === 'tracks' && works && (node.type === 'credit' || creditedElsewhere(works))) {
+        body = <PersonTracks works={works} playback={playback} onFocusNode={onOpenNode} sheet holdRef={holdRef as HoldRef} />
+        break
+      }
       body = (
         <TracksTab
           sheet
@@ -377,6 +385,10 @@ function Loaded({
       body = <CreditsTab sheet node={node} people={data.credits.people} reload={data.reload} onFocusNode={onOpenNode} />
       break
     case 'details':
+      if (node.type === 'credit' && works) {
+        body = <PersonDetails works={works} sheet />
+        break
+      }
       body = (
         <div className="-mx-[8px]">
           <DetailsTab
@@ -392,7 +404,7 @@ function Loaded({
       )
       break
     case 'works':
-      body = null
+      body = works ? <PersonWorks works={works} onFocusNode={onOpenNode} sheet /> : null
       break
   }
 
@@ -400,7 +412,7 @@ function Loaded({
     <>
       <TopBar back={back} onBack={onBack} crumbs={crumbs} onVisit={onVisit}>
         <IconButton icon="target" label="Show on the map" size={44} iconSize={22} tone="ink" tooltip={false} onClick={() => onShowOnMap(node.id)} />
-        <More data={data} playback={playback} onEditTags={editTags} onChangeCover={() => setCoverOpen(true)} />
+        <More data={data} playback={playback} personTracks={personTracks} onEditTags={editTags} onChangeCover={() => setCoverOpen(true)} />
       </TopBar>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {playing && (
@@ -426,7 +438,15 @@ function Loaded({
               onPeek={onPeek}
             />
           ) : (
-            <NodeHeader data={data} albumTracks={albumTracks} playback={playback} onVisit={onVisit} onStep={step} />
+            <NodeHeader
+              data={data}
+              albumTracks={albumTracks}
+              works={works}
+              personTracks={personTracks}
+              playback={playback}
+              onVisit={onVisit}
+              onStep={step}
+            />
           )}
           {/* The gap over the tabs, whose end is where the tabs sit until
            * they stick. */}
@@ -489,10 +509,6 @@ function coverId(data: NodeDetailsData): number {
  * line for anything else; a person's roles. */
 function kindLine(data: NodeDetailsData, albumTracks: TracklistEntry[] | null): string {
   const { node, summary } = data
-  if (node.type === 'credit') {
-    const roles = [...new Set(node.edges.filter((e) => e.direction === 'in').map((e) => PERSON_ROLE[e.type]))].filter(Boolean)
-    return ['person', ...roles].join(' · ')
-  }
   if (node.type !== 'recording') return data.kindLine
   const at = albumTracks?.findIndex((t) => t.id === node.id) ?? -1
   const position = at >= 0 && albumTracks ? `track ${at + 1} of ${albumTracks.length}` : 'track'
@@ -503,31 +519,36 @@ function kindLine(data: NodeDetailsData, albumTracks: TracklistEntry[] | null): 
 function NodeHeader({
   data,
   albumTracks,
+  works,
+  personTracks,
   playback,
   onVisit,
   onStep,
 }: {
   data: NodeDetailsData
   albumTracks: TracklistEntry[] | null
+  works: PersonWorksData | null
+  personTracks: TrackToPlay[] | null
   playback: Playback
   onVisit: (id: number) => void
   onStep: (id: number) => void
 }) {
   const { node } = data
   const words = useFadeWords(node.id)
-  if (node.type === 'credit') {
-    const tracks = data.tracklist ?? []
-    const length = tracks.reduce((n, t) => n + (t.canonical_duration_ms ?? 0), 0)
+  const person = node.type === 'credit'
+  // A person has no image slot (PhonePerson): the kind line, the name in
+  // text-display and the mono totals. One with a picture of their own
+  // (W04's hasImage) has the header everyone else does, the photo round
+  // and the totals where the byline goes.
+  if (person && works?.hasImage !== true) {
     return (
       <>
         <div ref={words} className="mt-[4px] flex flex-col gap-[2px]">
-          <span className="text-secondary text-[var(--color-ink-2)]">{kindLine(data, albumTracks)}</span>
+          <span className="text-secondary text-[var(--color-ink-2)]">{personKindLine(works)}</span>
           <h1 className="text-display [overflow-wrap:anywhere] text-[var(--color-ink)]">{node.title}</h1>
-          <span className="mono mt-[4px] text-mono text-[var(--color-ink-2)]">
-            {[plural(tracks.length, 'track'), length > 0 ? formatClock(length) : null].filter(Boolean).join(' · ')}
-          </span>
+          {works && <span className="mono mt-[4px] text-mono text-[var(--color-ink-2)]">{totalsLine(works.totals)}</span>}
         </div>
-        <Actions data={data} playback={playback} />
+        <Actions data={data} playback={playback} personTracks={personTracks} />
       </>
     )
   }
@@ -541,13 +562,13 @@ function NodeHeader({
         <CoverArt
           nodeId={coverId(data)}
           size="thumb"
-          radius={node.type === 'artist' ? 'round' : 'hero'}
+          radius={node.type === 'artist' || person ? 'round' : 'hero'}
           alt={`Cover art for ${node.title}`}
           className="size-[88px] shrink-0"
         />
         <div ref={words} className="flex min-w-0 flex-1 flex-col gap-[2px]">
           <span className="flex min-h-[18px] items-center gap-[4px] text-secondary text-[var(--color-ink-2)]">
-            <span className="min-w-0 truncate">{kindLine(data, albumTracks)}</span>
+            <span className="min-w-0 truncate">{person ? personKindLine(works) : kindLine(data, albumTracks)}</span>
             {track && albumTracks && albumTracks.length > 1 && (
               <span className="ml-auto flex shrink-0">
                 <IconButton
@@ -576,10 +597,14 @@ function NodeHeader({
           <h1 className="line-clamp-2 text-[22px] leading-[28px] font-medium [overflow-wrap:anywhere] text-[var(--color-ink)]">
             {node.title}
           </h1>
-          <Byline data={data} onVisit={onVisit} />
+          {person ? (
+            works && <span className="mono text-mono text-[var(--color-ink-2)]">{totalsLine(works.totals)}</span>
+          ) : (
+            <Byline data={data} onVisit={onVisit} />
+          )}
         </div>
       </div>
-      <Actions data={data} playback={playback} />
+      <Actions data={data} playback={playback} personTracks={personTracks} />
     </>
   )
 }
@@ -619,15 +644,15 @@ export function Byline({ data, onVisit, className = '' }: { data: NodeDetailsDat
 /* The actions, 16px under the header: play, then play next for a track or
  * shuffle for anything else, at the sheet's 44px; favourite and add to
  * playlist at the right in 44px targets. */
-function Actions({ data, playback }: { data: NodeDetailsData; playback: Playback }) {
+function Actions({ data, playback, personTracks }: { data: NodeDetailsData; playback: Playback; personTracks: TrackToPlay[] | null }) {
   const { node } = data
   const toast = useToast()
   const busy = playback.queueBusy
-  // A person plays the tracks they're credited on, which their page lists.
-  const credited = node.type === 'credit' ? (data.tracklist ?? []) : null
+  // A person plays everything they worked on, album by album (#637).
+  const credited = node.type === 'credit' ? (personTracks ?? []) : null
   const canPlay = credited ? credited.length > 0 : data.canPlay
   const canShuffle = credited ? credited.length > 1 : data.canShuffle
-  const play = credited ? () => void playback.playTracks(credited, 0) : data.play
+  const play = credited ? () => void playback.playTracks(credited, 0, null) : data.play
   return (
     <div className="mt-[16px] flex items-center gap-[8px]">
       {canPlay && (
@@ -650,7 +675,7 @@ function Actions({ data, playback }: { data: NodeDetailsData; playback: Playback
             variant="secondary"
             size="sheet"
             icon="arrow-swap"
-            onClick={credited ? () => void playback.playTracks(shuffled(credited), 0) : data.shuffle}
+            onClick={credited ? () => void playback.playTracks(shuffled(credited), 0, null) : data.shuffle}
             disabled={busy}
           >
             shuffle
@@ -705,26 +730,55 @@ export function AddToPlaylist({ addition }: { addition: { albumId: number } | { 
 
 /* "more" in the top bar: the shared row menu at the phone's size (#588,
  * musicActions.tsx), then edit tags, which opens the details tab's editor,
- * and change cover. An artist's is edit tags alone; a person has none. */
+ * and change cover. An artist's is edit tags alone. A person's is play next
+ * and add to queue for everything they worked on, as the desktop's is
+ * (#637). A node dragged into place on the map adds "release placement"
+ * (#638), which gives it back to the layout. */
 function More({
   data,
   playback,
+  personTracks,
   onEditTags,
   onChangeCover,
 }: {
   data: NodeDetailsData
   playback: Playback
+  personTracks: TrackToPlay[] | null
   onEditTags: () => void
   onChangeCover: () => void
 }) {
   const menu = useMenu()
+  const toast = useToast()
   const { node } = data
+  const placed = useIsPlaced(node.id)
   const { ref, ...trigger } = menu.triggerProps
-  if (node.type !== 'release' && node.type !== 'recording' && node.type !== 'artist') return null
+  const queueAll = async (where: QueuePlace) => {
+    const outcome = await playback.queueTracks(personTracks ?? [], where).catch(() => null)
+    toast.show(queuedWords({ kind: 'album', id: node.id, title: node.title }, outcome))
+  }
   const extra: MenuAction[] = [
-    { label: 'edit tags', onSelect: onEditTags },
-    ...(node.type !== 'artist' ? [{ label: 'change cover', onSelect: onChangeCover }] : []),
+    ...(personTracks && personTracks.length > 0
+      ? [
+          { label: 'play next', onSelect: () => void queueAll('next') },
+          { label: 'add to queue', onSelect: () => void queueAll('end') },
+        ]
+      : []),
+    ...(node.type === 'credit' ? [] : [{ label: 'edit tags', onSelect: onEditTags }]),
+    ...(node.type === 'release' || node.type === 'recording' ? [{ label: 'change cover', onSelect: onChangeCover }] : []),
+    ...(placed
+      ? [
+          {
+            label: 'release placement',
+            onSelect: () =>
+              void releasePlacement(node.id).then((ok) => {
+                if (!ok) toast.show({ title: "couldn't release it", description: "couldn't reach Legato's server." })
+              }),
+          },
+        ]
+      : []),
   ]
+  const music = node.type === 'release' || node.type === 'recording'
+  if (!music && extra.length === 0) return null
   return (
     <>
       <button
@@ -738,9 +792,7 @@ function More({
       >
         <Icon name="more" size={22} />
       </button>
-      {node.type === 'artist' ? (
-        menu.open && <Menu menu={menu} label="Artist" items={extra} size="sheet" placement="bottom" align="end" />
-      ) : (
+      {music ? (
         <MusicMenu
           menu={menu}
           target={{ kind: node.type === 'release' ? 'album' : 'track', id: node.id, title: node.title }}
@@ -750,6 +802,10 @@ function More({
           align="end"
           extra={extra}
         />
+      ) : (
+        menu.open && (
+          <Menu menu={menu} label={node.type === 'artist' ? 'Artist' : 'Person'} items={extra} size="sheet" placement="bottom" align="end" />
+        )
       )}
     </>
   )
