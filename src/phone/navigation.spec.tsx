@@ -7,6 +7,7 @@ import {
   currentPhonePlace,
   forgetNoticeEntry,
   onNoticeEntry,
+  pagesOf,
   popPhonePage,
   popPhonePageThen,
   pushNoticeEntry,
@@ -186,9 +187,12 @@ describe('phone navigation', () => {
               { kind: 'node', id: 'x' },
               page('worklist:nonsense'),
               page('worklist:duplicates'),
+              // v2's up next page, retired with #644.
+              page('up-next'),
               'nonsense',
             ],
             collections: [{ kind: 'playlist', playlistId: 2 }],
+            map: [{ kind: 'card', id: 9, tools: true }],
           },
         },
       },
@@ -198,7 +202,34 @@ describe('phone navigation', () => {
     expect(now().tab).toBe('library')
     expect(stack()).toEqual([{ kind: 'node', id: 4 }, page('worklist:duplicates')])
     expect(stack('collections')).toEqual([{ kind: 'playlist', playlistId: 2 }])
-    expect(stack('map')).toEqual([])
+    expect(stack('map')).toEqual([{ kind: 'card', id: 9, tools: true }])
+  })
+})
+
+describe('the pages a stack draws (#644)', () => {
+  it('draws each visit made in place in the page under it', () => {
+    const stack: PhoneEntry[] = [
+      page('you'),
+      { kind: 'node', id: 4 },
+      { kind: 'node', id: 2, inPlace: true },
+      { kind: 'node', id: 1, inPlace: true },
+      { kind: 'node', id: 7 },
+      page('now-playing'),
+      { kind: 'node', id: 2, inPlace: true },
+    ]
+    expect(pagesOf(stack)).toEqual([
+      { base: 0, top: 0 },
+      { base: 1, top: 3 },
+      { base: 4, top: 4 },
+      { base: 5, top: 6 },
+    ])
+  })
+
+  it('gives an in-place visit over anything but a node or the playing page a page of its own', () => {
+    expect(pagesOf([page('history'), { kind: 'node', id: 2, inPlace: true }])).toEqual([
+      { base: 0, top: 0 },
+      { base: 1, top: 1 },
+    ])
   })
 })
 
