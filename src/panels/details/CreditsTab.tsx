@@ -14,8 +14,9 @@ import { Section } from './Section'
  * by"), each a 48px row with the name over the role, how many of the node's
  * tracks they're on, and a 28px picture only when there is one (Legato v4,
  * #633). Then the connections the listener made by hand. A row opens its
- * person, in the panel as every link there does, or on the phone's sheet
- * (#389), which draws this with `sheet` set. */
+ * person, in the panel as every link there does, or on the phone's details
+ * page, which draws this with `sheet` set: two-line touch rows, 52px, the
+ * name at 16px over the role at 13 (#644). */
 
 const ROLE_GROUP: Record<string, string> = {
   producer: 'produced by',
@@ -51,7 +52,7 @@ export function CreditsTab({
   // (Legato v4, #635). The sheet keeps v2's.
   const groupProps = sheet ? {} : { className: '', labelClassName: 'px-[8px] pt-[14px] pb-[4px]' }
   const row = sheet
-    ? 'flex h-[48px] w-full items-center gap-[10px] text-left'
+    ? 'flex min-h-[52px] w-full items-center gap-[12px] text-left'
     : 'flex min-h-[48px] w-full items-center gap-[10px] rounded-[var(--radius-control)] px-[8px] text-left transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)]'
 
   return (
@@ -68,11 +69,11 @@ export function CreditsTab({
                   <button type="button" onClick={() => onFocusNode(person.id)} className={row}>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span
-                        className={`truncate text-[length:var(--text-body)] leading-[20px] text-[var(--color-ink)]${sheet ? ' font-medium' : ''}`}
+                        className={`truncate text-[var(--color-ink)] ${sheet ? 'text-[16px] leading-[22px]' : 'text-[length:var(--text-body)] leading-[20px]'}`}
                       >
                         {person.title || NO_VALUE}
                       </span>
-                      <span className="truncate text-small text-[var(--color-ink-2)]">{person.role}</span>
+                      <span className={`truncate text-[var(--color-ink-2)] ${sheet ? 'text-secondary' : 'text-small'}`}>{person.role}</span>
                     </span>
                     {node.type !== 'recording' && (
                       <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-3)]">{plural(person.count, 'track')}</span>

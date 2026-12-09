@@ -16,8 +16,10 @@ import { useJson, type TracklistEntry } from '../nodeDetailsData'
 
 /* The tracks tab: an album's tracklist, an artist's albums and its tracks, a
  * person's tracks. The desktop's details panel (Legato v4, #635) and the
- * phone's sheet (#389, phone/PhoneNode.tsx) both draw it; the sheet's rows
- * stay v2's until the phone's own pass (W11).
+ * phone's details page (phone/PhoneNode.tsx, which sets `sheet`) both draw
+ * it. The phone's are the touch sizes (#644): the same summary line, then
+ * 48px rows with 16px titles that a tap plays and a hold opens the menu of,
+ * and an artist's albums as 52px rows with a 44px cover.
  *
  * In the panel an album's list is a 36px line with the mono summary ("9
  * tracks · 51:32 · FLAC"), then 42px rows: the number, or the equaliser on
@@ -91,9 +93,9 @@ export function TrackListRow({
 }
 
 /* An artist's albums. In the panel, 48px rows 8px in, as its other lists
- * are: a 36px cover, the title over the year and the count, the length. In
- * the sheet, a record is the handoff's album row: 60px, a 48px cover, the
- * title at 15/500 over 13px, and a hold opens the album's menu (#588,
+ * are: a 36px cover, the title over the year and the count, the length. On
+ * the phone (#644), a record is a two-line touch row: 52px, a 44px cover,
+ * the title at 16px over 13px, and a hold opens the album's menu (#588,
  * phone/TrackHoldMenu.tsx). */
 export function ReleaseRows({
   releases,
@@ -109,7 +111,7 @@ export function ReleaseRows({
   return (
     <ul
       ref={sheet ? holdRef : undefined}
-      className={`flex flex-col ${sheet ? 'mt-[4px] -mx-[4px] [-webkit-touch-callout:none]' : 'pt-[6px]'}`}
+      className={`flex flex-col ${sheet ? 'mt-[4px] -mx-[8px] [-webkit-touch-callout:none]' : 'pt-[6px]'}`}
     >
       {releases.map((release) => (
         <li key={release.id}>
@@ -119,14 +121,14 @@ export function ReleaseRows({
             {...(sheet ? holdAttributes({ kind: 'album', id: release.id, title: release.title }) : {})}
             className={`grid w-full items-center rounded-[var(--radius-control)] text-left transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)] data-[held]:bg-[var(--color-wash-2)] ${
               sheet
-                ? 'h-[60px] grid-cols-[48px_minmax(0,1fr)_auto] gap-[12px] px-[4px]'
+                ? 'min-h-[52px] grid-cols-[44px_minmax(0,1fr)_auto] gap-[12px] px-[8px]'
                 : 'h-[48px] grid-cols-[36px_minmax(0,1fr)_auto] gap-[10px] px-[8px]'
             }`}
           >
-            <CoverArt nodeId={release.id} size="thumb" radius={sheet ? 'art' : 'sm'} className={sheet ? 'size-[48px]' : 'size-[36px]'} />
+            <CoverArt nodeId={release.id} size="thumb" radius="sm" className={sheet ? 'size-[44px]' : 'size-[36px]'} />
             <span className="flex min-w-0 flex-col">
               <span
-                className={`truncate text-[var(--color-ink)] ${sheet ? 'text-heading' : 'text-[length:var(--text-body)] leading-[20px]'}`}
+                className={`truncate text-[var(--color-ink)] ${sheet ? 'text-[16px] leading-[22px]' : 'text-[length:var(--text-body)] leading-[20px]'}`}
               >
                 {release.title}
               </span>
@@ -161,7 +163,7 @@ type TracksTabProps = {
 }
 
 export function TracksTab({ sheet = false, list = 'tracks', artistTracks = [], wide = false, ...props }: TracksTabProps) {
-  if (sheet) return <SheetTracks sheet {...props} />
+  if (sheet) return <SheetTracks {...props} list={list} artistTracks={artistTracks} />
   if (props.node.type === 'artist' && list === 'albums') {
     return <ReleaseRows releases={props.node.releases} onFocusNode={props.onFocusNode} />
   }
@@ -325,33 +327,26 @@ function PanelTrackRow({
   )
 }
 
-/* The phone sheet's tracks, as v2 drew them (#389). */
+/* The phone's tracks (#644): the panel's summary line, then 48px rows of
+ * the number (or the equaliser on the playing track), the title at 16px and
+ * the length. The playing row sits on wash-2 with its title in the accent,
+ * as the panel's does. A tap plays the list from the row, as a phone plays a
+ * row everywhere; a hold opens its menu (phone/TrackHoldMenu.tsx), which
+ * reads the row's data-hold-* attributes. An artist's albums are
+ * ReleaseRows; its tracks are a list like an album's. */
 function SheetTracks({
   node,
   tracklist,
   playback,
   onFocusNode,
-  sheet = false,
   holdRef,
-}: {
-  node: NodeDetail
-  tracklist: TracklistEntry[] | null
-  playback: Playback
-  onFocusNode: (id: number) => void
-  sheet?: boolean
-  /** The phone's: a hold on a track or an album opens its menu
-   * (phone/TrackHoldMenu.tsx). */
-  holdRef?: HoldRef
-}) {
-  if (node.type === 'artist')
-    return (
-      <div className="mt-[8px]">
-        <ReleaseRows releases={node.releases} onFocusNode={onFocusNode} sheet={sheet} holdRef={holdRef} />
-      </div>
-    )
+  list,
+  artistTracks,
+}: Omit<TracksTabProps, 'sheet' | 'wide'> & { list: 'albums' | 'tracks'; artistTracks: number[] }) {
+  const graph = useGraph()
   const tracks =
-    node.type === 'release' || (sheet && node.type === 'credit')
-      ? (tracklist ?? [])
+    node.type === 'artist' || node.type === 'release' || node.type === 'credit'
+      ? panelTrackList(node, tracklist, artistTracks, graph)
       : [
           {
             id: node.id,
@@ -360,47 +355,72 @@ function SheetTracks({
             canonical_duration_ms: node.recording?.canonical_duration_ms ?? null,
           },
         ]
+  // What an album is in, from its first track's file, as the panel reads it.
+  const first = node.type === 'release' ? tracks[0]?.id : undefined
+  const firstFile = useJson<{ files?: { format: string | null }[] }>(first != null ? `/nodes/${first}` : null)
+  const format = formatFormat(firstFile?.files?.[0]?.format ?? null)
+  if (node.type === 'artist' && list === 'albums') {
+    return (
+      <div className="mt-[8px]">
+        <ReleaseRows releases={node.releases} onFocusNode={onFocusNode} sheet holdRef={holdRef} />
+      </div>
+    )
+  }
+  if (tracks.length === 0) return null
   const total = tracks.reduce((n, t) => n + (t.canonical_duration_ms ?? 0), 0)
+  const playingId = playback.status.currentRecordingNodeId
+  const source = queueSourceFor(node)
+  const albumId = node.type === 'release' ? node.id : null
   return (
     <>
-      <ol ref={holdRef} className={`mt-[8px] flex flex-col ${sheet ? '-mx-[4px] [-webkit-touch-callout:none]' : '-mx-[6px]'}`}>
-        {tracks.map((track, i) => (
-          <TrackListRow
-            key={track.id}
-            track={track}
-            sheet={sheet}
-            height="h-[42px]"
-            albumId={node.type === 'release' ? node.id : null}
-            queueTracks={playback.queueTracks}
-          >
-            <button
-              type="button"
-              onClick={() => void playback.playTracks(tracks, i, node.type === 'release' ? { kind: 'release', nodeId: node.id } : null)}
-              className={`grid h-full items-center text-left ${
-                sheet ? SHEET_TRACK_ROW : 'grid-cols-[20px_minmax(0,1fr)] gap-[10px] pl-[6px]'
+      {/* A person's page says their totals in its header. */}
+      {node.type !== 'credit' && (
+        <p className="mono pt-[12px] pb-[4px] text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
+          {[plural(tracks.length, 'track'), formatClock(total), format].filter(Boolean).join(' · ')}
+        </p>
+      )}
+      <ol ref={holdRef} className="-mx-[8px] flex flex-col [-webkit-touch-callout:none]">
+        {tracks.map((track, i) => {
+          const playing = track.id === playingId
+          return (
+            <li
+              key={track.id}
+              {...holdAttributes({ kind: 'track', id: track.id, albumId, title: track.title })}
+              aria-current={playing ? 'true' : undefined}
+              className={`flex min-h-[48px] items-center gap-[12px] rounded-[var(--radius-control)] px-[8px] data-[held]:bg-[var(--color-wash-2)] ${
+                playing ? 'bg-[var(--color-wash-2)]' : ''
               }`}
             >
-              <span className="flex justify-end">
-                <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-3)] group-hover:hidden">
-                  {track.track_no ?? i + 1}
-                </span>
-                <span className="hidden text-[var(--color-ink)] group-hover:inline-flex">
-                  <Icon name="play" size={14} filled />
-                </span>
-              </span>
-              <span
-                className={`truncate text-[var(--color-ink)] ${sheet ? SHEET_TRACK_TITLE : 'text-[length:var(--text-body)] leading-[20px]'}`}
+              <button
+                type="button"
+                onClick={() => void playback.playTracks(tracks, i, source)}
+                disabled={playback.queueBusy}
+                aria-label={`Play ${track.title || 'this track'}`}
+                className="flex min-h-[48px] min-w-0 flex-1 items-center gap-[12px] text-left"
               >
-                {track.title}
+                <span className="flex w-[22px] shrink-0 justify-end text-[var(--color-ink-3)]">
+                  {playing ? (
+                    <Equaliser playing={playback.status.playing} />
+                  ) : (
+                    <span className="mono text-[length:var(--text-mono)]">{track.track_no ?? i + 1}</span>
+                  )}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className={`min-w-0 flex-1 truncate text-[16px] leading-[22px] ${
+                    playing ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-ink)]'
+                  }`}
+                >
+                  {track.title || NO_VALUE}
+                </span>
+              </button>
+              <span className="mono shrink-0 text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
+                {formatDuration(track.canonical_duration_ms)}
               </span>
-            </button>
-          </TrackListRow>
-        ))}
+            </li>
+          )
+        })}
       </ol>
-      <div className="mt-[8px] flex justify-between border-t border-[var(--color-line)] pt-[10px] text-small text-[var(--color-ink-2)]">
-        <span>{plural(tracks.length, 'track')}</span>
-        <span className="mono">{formatClock(total)}</span>
-      </div>
     </>
   )
 }
