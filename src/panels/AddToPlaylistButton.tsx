@@ -11,12 +11,17 @@ import { useReconnectEpoch } from '../connect/reconnect'
 
 type PlaylistListItem = { id: number; name: string; track_count: number }
 
-/** What goes into a playlist: one track, or every track on an album (#448). */
-export type PlaylistAddition = { nodeId: number; albumId?: undefined } | { albumId: number; nodeId?: undefined }
+/** What goes into a playlist: one track, every track on an album (#448),
+ * or several tracks in order, such as a selection on the map (#640). */
+export type PlaylistAddition =
+  | { nodeId: number; albumId?: undefined; nodeIds?: undefined }
+  | { albumId: number; nodeId?: undefined; nodeIds?: undefined }
+  | { nodeIds: readonly number[]; nodeId?: undefined; albumId?: undefined }
 
 /* The tracks an addition stands for, in order. An album's are its
  * tracklist, the disc and track order playing it uses. */
 async function trackIds(what: PlaylistAddition): Promise<number[]> {
+  if (what.nodeIds != null) return [...what.nodeIds]
   if (what.albumId == null) return [what.nodeId]
   const response = await fetch(`${API}/nodes/${what.albumId}/tracklist`)
   if (!response.ok) throw new Error(`tracklist ${response.status}`)
@@ -128,11 +133,11 @@ function resultWords(result: Result, several: boolean): { row: string; status: s
  * lists what's there now.
  *
  * An album's tracks go in at once, in its order, and the row it went to
- * says how many ("added 9 tracks"). A track that's already in the playlist
+ * says how many ("added 9 tracks"), as several tracks do. A track that's already in the playlist
  * goes in again, as it always has (DESIGN.md, "Adding to a playlist"). */
 export function PlaylistPicker({ onDone, sheet = false, ...what }: PlaylistAddition & { onDone: () => void; sheet?: boolean }) {
   const addition = what as PlaylistAddition
-  const several = addition.albumId != null
+  const several = addition.albumId != null || addition.nodeIds != null
   const [playlists, setPlaylists] = useState<PlaylistListItem[] | null>(null)
   const [newName, setNewName] = useState('')
   const [result, setResult] = useState<Result | null>(null)

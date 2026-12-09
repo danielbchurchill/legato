@@ -37,3 +37,20 @@ describe('a replayed session (#642)', () => {
     expect(sourceLine(null, 'Highway 61 Revisited', new Map(), now)).toBeNull()
   })
 })
+
+describe("the map's own queues (#640)", () => {
+  const outward = { kind: 'outward', nodeId: 3, name: 'Highway 61 Revisited', reach: 'links' } as const
+  const path = { kind: 'path', from: 3, to: 4, fromName: 'Highway 61 Revisited', toName: 'Full Moon Fever' } as const
+
+  it('reads after "Playing from" as what they are', () => {
+    expect(sourceLabel(outward, 'Blonde on Blonde', new Map())).toBe('Highway 61 Revisited and outward')
+    expect(sourceLabel(path, null, new Map())).toBe('the path from Highway 61 Revisited to Full Moon Fever')
+    expect(sourceLabel({ kind: 'selection', count: 21 }, null, new Map())).toBe('a selection of 21')
+  })
+
+  it("is up next's whole line, outward as the board writes it", () => {
+    expect(sourceLine(outward, 'Blonde on Blonde', new Map())).toBe('outward from Highway 61 Revisited')
+    expect(sourceLine(path, null, new Map())).toBe('playing the path from Highway 61 Revisited to Full Moon Fever')
+    expect(sourceLine({ kind: 'selection', count: 21 }, null, new Map())).toBe('playing from a selection of 21')
+  })
+})

@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 //
 // Legato v4 (#635): the map's card. Its actions gain play outward and path
-// between two, drawn disabled until they work (W07), and "details" with a
-// chevron opens the details panel. With the panel open there's no card: the
-// panel shows the selection.
+// between two (#640), and "details" with a chevron opens the details panel.
+// With the panel open there's no card: the panel shows the selection.
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +12,10 @@ import type { GraphNode } from './useGraphData'
 import { NodeCard } from './NodeCard'
 import { GraphDataContext, type GraphData } from './graphContext'
 import { resetPlacementsForTest } from './placed'
+import { getPathPick, resetPathForTest } from './pathBetween'
+import { startOutward } from './outward'
+
+vi.mock('./outward', async (original) => ({ ...(await original<typeof import('./outward')>()), startOutward: vi.fn(async () => true) }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -61,7 +64,7 @@ function graph(placed: boolean): GraphData {
 }
 
 describe('the node card', () => {
-  it('leads with play, add and favourite, then play outward and path between two, disabled with their tooltips', () => {
+  it('leads with play, add and favourite, then play outward and path between two', () => {
     const container = render(false)
     const labels = [...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())
     expect(labels).toEqual([
@@ -69,14 +72,31 @@ describe('the node card', () => {
       'Add album to playlist',
       'Add to favourites',
       'Play outward from here',
-      'Path from here to another node',
+      'Path from here to another dot',
       'details',
     ])
     const outward = container.querySelector<HTMLButtonElement>('[aria-label="Play outward from here"]')!
-    const path = container.querySelector<HTMLButtonElement>('[aria-label="Path from here to another node"]')!
-    expect(outward.disabled && path.disabled).toBe(true)
-    // In a tooltip's wrapper, which takes the pointer while the button can't.
-    expect(outward.parentElement!.className).toContain('inline-flex')
+    const path = container.querySelector<HTMLButtonElement>('[aria-label="Path from here to another dot"]')!
+    expect(outward.disabled || path.disabled).toBe(false)
+  })
+
+  it('plays outward from here (#640)', async () => {
+    const container = render(false)
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Play outward from here"]')!.click())
+    expect(startOutward).toHaveBeenCalledWith(2)
+  })
+
+  it('waits for a second dot after the branch, saying so in place of the summary, until pressed again (#640)', () => {
+    resetPathForTest()
+    const container = render(false)
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Path from here to another dot"]')!.click())
+    expect(getPathPick()).toBe(2)
+    expect(container.querySelector('[role="status"]')!.textContent).toBe('pick another dot')
+    const stop = container.querySelector<HTMLButtonElement>('[aria-label="Stop picking a second dot"]')!
+    expect(stop.getAttribute('aria-pressed')).toBe('true')
+    act(() => stop.click())
+    expect(getPathPick()).toBeNull()
+    expect(container.querySelector('[role="status"]')).toBeNull()
   })
 
   it('opens the details panel from "details", which ends in a chevron', () => {
@@ -107,7 +127,7 @@ describe('the node card', () => {
     vi.stubGlobal('fetch', fetch)
     const container = render(false, vi.fn(), graph(true))
     const labels = [...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())
-    expect(labels.slice(-3)).toEqual(['Path from here to another node', 'Release placement', 'details'])
+    expect(labels.slice(-3)).toEqual(['Path from here to another dot', 'Release placement', 'details'])
     const pin = container.querySelector<HTMLButtonElement>('[aria-label="Release placement"]')!
     expect(pin.querySelector('svg')).not.toBeNull()
 

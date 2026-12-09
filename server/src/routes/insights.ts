@@ -3,7 +3,6 @@ import type { FastifyInstance } from "fastify";
 import {
   bandFamilies,
   bridges,
-  connect,
   findArtists,
   islands,
   mostConnected,
@@ -17,6 +16,7 @@ import {
 } from "../insights/cards.js";
 import { careers, decades, listening } from "../insights/listening.js";
 import { loadModel, memo } from "../insights/model.js";
+import { connectAny, pathTracks } from "../insights/path.js";
 
 /* #468: Insights, the cards that tell you how your library connects.
  *
@@ -62,7 +62,9 @@ export function insightsRoutes(db: Database) {
       };
     });
 
-    // The shortest way between two of your artists, each step named.
+    // The shortest way between two of your artists, each step named, and
+    // since #640 between any two nodes: a track, an album, an artist or a
+    // person (insights/path.ts). Two artists' answer is #468's, unchanged.
     app.get<{ Querystring: { from?: string; to?: string } }>("/insights/path", async (request, reply) => {
       const from = Number(request.query.from);
       const to = Number(request.query.to);
@@ -70,7 +72,18 @@ export function insightsRoutes(db: Database) {
         reply.code(400);
         return { error: "from and to must be node ids" };
       }
-      return { path: connect(loadModel(db), from, to) };
+      return { path: connectAny(db, loadModel(db), from, to) };
+    });
+
+    // #640's "play the path": one track for each stop, in order, or null
+    // for a stop with nothing to play.
+    app.get<{ Querystring: { stops?: string } }>("/insights/path/tracks", async (request, reply) => {
+      const stops = (request.query.stops ?? "").split(",").filter(Boolean).map(Number);
+      if (stops.length === 0 || stops.length > 200 || !stops.every(Number.isInteger)) {
+        reply.code(400);
+        return { error: "stops must be up to 200 node ids, separated by commas" };
+      }
+      return { tracks: pathTracks(db, stops) };
     });
 
     // Your artists by name, for the path card's pickers.

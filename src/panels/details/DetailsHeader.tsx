@@ -18,6 +18,7 @@ import { TAB_LABEL } from './detailsTabs'
 import { FavouriteButton } from './FavouriteButton'
 import { everything, personKindLine, totalsLine, type PersonWorksData } from './personWorksData'
 import { useFadeIn } from './useFadeIn'
+import { canPlayOutward, startOutward } from '../../canvas/outward'
 
 /* The details panel's header under its breadcrumb (Legato v4, #635), the
  * same for every node with art, to the pixel:
@@ -299,7 +300,8 @@ function Actions({
  * A person's leads with play next and add to queue, for everything they
  * worked on, in the order play takes it (#637): the row menu's first two
  * items, worded the same and saying what they did the same way, since
- * MusicMenu takes one track or one album. A node someone dragged into place
+ * MusicMenu takes one track or one album. Each has "play outward from
+ * here" after its queueing (#640). A node someone dragged into place
  * on the map (#638) adds "release placement", which gives it back to the
  * layout. */
 function More({
@@ -338,6 +340,7 @@ function More({
           { label: 'add to queue', onSelect: () => void queueAll('end') },
         ]
       : []),
+    ...(canPlayOutward(node) ? [{ label: 'play outward from here', onSelect: () => void startOutward(node.id) }] : []),
     ...(node.type === 'credit' ? [] : [{ label: 'edit tags', onSelect: onEditTags }]),
     ...(node.type === 'release' || node.type === 'recording' ? [{ label: 'change cover', onSelect: onChangeCover }] : []),
     ...(placed ? [release] : []),

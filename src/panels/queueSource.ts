@@ -11,7 +11,8 @@ import { API } from './useNodeDetail'
  * library or a replayed session ("tonight's session", #642), or null when
  * the queue came from nowhere in particular. Each reads after "Playing
  * from". An older session is named by its date, in `locale`, the device's
- * unless given. */
+ * unless given. The map's three (#640) say what they are: a walk outward
+ * ("Highway 61 Revisited and outward"), a path, and a selection. */
 export function sourceLabel(
   source: QueueSource | null,
   albumTitle: string | null,
@@ -28,12 +29,17 @@ export function sourceLabel(
     // "Wednesday, Dec 2" reads as a date; the rest as a time of day.
     return /^(Tonight|This |Yesterday )/.test(name) ? `${lowerName(name)}'s session` : `the session on ${name}`
   }
+  if (source.kind === 'outward') return `${source.name} and outward`
+  if (source.kind === 'path') return `the path from ${source.fromName} to ${source.toName}`
+  if (source.kind === 'selection') return `a selection of ${source.count}`
   return albumTitle
 }
 
 /** Up next's whole line, as v4 writes it: "playing from Highway 61
- * Revisited", or "replaying tonight" for a session History replayed. Null
- * when the queue came from nowhere in particular. */
+ * Revisited", "replaying tonight" for a session History replayed, "outward
+ * from Highway 61 Revisited" while play outward walks the map, and
+ * "playing the path from … to …" (#640). Null when the queue came from
+ * nowhere in particular. */
 export function sourceLine(
   source: QueueSource | null,
   albumTitle: string | null,
@@ -45,6 +51,8 @@ export function sourceLine(
     const name = sessionName(source.sessionId, now, locale)
     return /^(Tonight|This |Yesterday )/.test(name) ? `replaying ${lowerName(name)}` : `replaying ${name}`
   }
+  if (source?.kind === 'outward') return `outward from ${source.name}`
+  if (source?.kind === 'path') return `playing the path from ${source.fromName} to ${source.toName}`
   const label = sourceLabel(source, albumTitle, playlistNames, now, locale)
   return label == null ? null : `playing from ${label}`
 }

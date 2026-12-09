@@ -105,8 +105,15 @@ export function MapToolbar({ onZoomIn, onZoomOut, onFit, options, open, onOpenCh
               pressed={mode.trail != null}
               onClick={() => onModeChange(toggleTrail(mode))}
             />
-            {/* Select several (#640) is wired by the outward path's work. */}
-            <IconButton icon="square-drag" label="Select several" size={36} disabled tooltipPlacement="left" />
+            {/* #640: a plain drag lassos and a plain click toggles, until
+             * it's pressed again or Escape. */}
+            <ModeButton
+              icon="square-drag"
+              label="Select several"
+              state={mode.selecting ? 'on' : 'off'}
+              pressed={mode.selecting}
+              onClick={() => onModeChange({ ...mode, selecting: !mode.selecting })}
+            />
             <span aria-hidden="true" className="my-[4px] h-px w-[24px] bg-[var(--color-line)]" />
           </>
         )}
@@ -155,9 +162,9 @@ function ModeButton({
   pressed,
   onClick,
 }: {
-  icon: 'location' | 'directions' | 'history'
+  icon: 'location' | 'directions' | 'history' | 'square-drag'
   label: string
-  shortcut: string
+  shortcut?: string
   state: 'off' | 'on' | 'accent'
   pressed: boolean
   onClick: () => void
@@ -193,15 +200,18 @@ type MapPillsProps = {
   playing: boolean
   /** The trail's name and its mono count, once it has them. */
   trail: { name: string; count: string } | null
+  /** Pills of other map modes, under these: play outward's and the path's
+   * (#640). Given only while one of them shows. */
+  extra?: ReactNode
 }
 
 /** Follow along's paused pill, and the trail's under it, 8px apart, 12px
- * under the capsule at the middle of the free space. */
-export function MapPills({ mode, onModeChange, playing, trail }: MapPillsProps) {
+ * under the capsule at the middle of the free space, then any others. */
+export function MapPills({ mode, onModeChange, playing, trail, extra }: MapPillsProps) {
   const layout = useShellLayout()
   const paused = mode.follow === 'paused' && playing
   const trailShown = mode.trail != null
-  if (!paused && !trailShown) return null
+  if (!paused && !trailShown && extra == null) return null
   return (
     <div
       className="pointer-events-none absolute z-10 flex -translate-x-1/2 flex-col items-center gap-[8px]"
@@ -238,6 +248,7 @@ export function MapPills({ mode, onModeChange, playing, trail }: MapPillsProps) 
           <IconButton icon="cancel" label="Hide the trail" size={28} onClick={() => onModeChange({ ...mode, trail: null })} />
         </div>
       )}
+      {extra}
     </div>
   )
 }

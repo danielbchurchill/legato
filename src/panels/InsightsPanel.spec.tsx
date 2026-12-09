@@ -8,6 +8,7 @@ import { TouchLayoutContext } from '../ui/touchLayout'
 import { InsightsPanel } from './InsightsPanel'
 import type { Insights, ReadyInsights } from './insightsData'
 import { mapDraws, personRoles } from './mapShow'
+import { getPath, resetPathForTest } from '../canvas/pathBetween'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -201,7 +202,29 @@ describe('InsightsPanel', () => {
     expect(section(container, 'Most played')).not.toBeNull()
   })
 
-  it('walks the suggested path, each step named, and shows it on the map', async () => {
+  it('walks the suggested path, each step named, and lights it on the phone’s map', async () => {
+    answer = ready({ pathSuggestion: { from: petty, to: beatles } })
+    path = {
+      nodes: [petty, wilburys, harrison, beatles],
+      links: [
+        { kind: 'group', artistFirst: true, weight: 1 },
+        { kind: 'member', artistFirst: true, weight: 1 },
+        { kind: 'group', artistFirst: true, weight: 1 },
+      ],
+      focus: [5, 2, 3, 1],
+    }
+    const { container, onShowOnMap } = await render({ phone: true })
+    const card = section(container, 'How are these connected?')!
+    expect(card.querySelector('ol')!.textContent).toBe(
+      'Tom Pettyis a member ofTraveling Wilburyshas as a memberGeorge Harrisonis a member ofThe Beatles',
+    )
+    act(() => card.querySelector<HTMLButtonElement>('button[aria-label="Show the way on the map"]')!.click())
+    expect(onShowOnMap).toHaveBeenCalledWith([2, 3, 1])
+    expect(getPath()).toBeNull()
+  })
+
+  it("draws the map's own path between the two on the desktop (#640)", async () => {
+    resetPathForTest()
     answer = ready({ pathSuggestion: { from: petty, to: beatles } })
     path = {
       nodes: [petty, wilburys, harrison, beatles],
@@ -214,13 +237,16 @@ describe('InsightsPanel', () => {
     }
     const { container, onShowOnMap } = await render()
     const card = section(container, 'How are these connected?')!
-    expect(card.querySelector('ol')!.textContent).toBe(
-      'Tom Pettyis a member ofTraveling Wilburyshas as a memberGeorge Harrisonis a member ofThe Beatles',
-    )
     act(() => card.querySelector<HTMLButtonElement>('button[aria-label="Show the way on the map"]')!.click())
-    expect(onShowOnMap).toHaveBeenCalledWith([2, 3, 1])
+    // The map's path, asked for by its ends, which "show on map" carries
+    // so the map knows the set for its path and frames that instead.
+    expect(getPath()).toMatchObject({ from: petty.id, to: beatles.id })
+    expect(onShowOnMap).toHaveBeenCalledWith([petty.id, beatles.id, 2, 3])
+    resetPathForTest()
   })
 
+  // The path card's map button lights the way on the phone; on the
+  // desktop it draws the map's own path between two (#640), below.
   describe('a path through a node the map leaves out (#482)', () => {
     // Harbour Lights was produced by Mara Quinn, who produced Velvet
     // Signals, on the label Iron Coast Records with Paper Towers. Tracks 11
@@ -272,7 +298,7 @@ describe('InsightsPanel', () => {
     it('leaves the steps through a hidden producer and a label unlit, and says which', async () => {
       answer = ready({ pathSuggestion: { from: harbour, to: towers } })
       path = throughBoth
-      const { container, onShowOnMap } = await render({ ...map, settings: producersHidden })
+      const { container, onShowOnMap } = await render({ ...map, settings: producersHidden, phone: true })
       expect(card(container).textContent).toContain(
         "The map doesn't draw Mara Quinn, producer, or Iron Coast Records, label, so those parts of the way aren't lit.",
       )
@@ -289,7 +315,7 @@ describe('InsightsPanel', () => {
         links: throughBoth.links.slice(2),
         focus: [78, 81, 84, 21, 22],
       }
-      const { container, onShowOnMap } = await render({ ...map, settings: producersShown })
+      const { container, onShowOnMap } = await render({ ...map, settings: producersShown, phone: true })
       expect(card(container).textContent).toContain("The map doesn't draw Iron Coast Records, label, so that part of the way isn't lit.")
       // The label opens its details like any other name.
       act(() => button(card(container), 'Iron Coast Records').click())
@@ -300,7 +326,7 @@ describe('InsightsPanel', () => {
     it('lights the producer step like any other once producers are shown', async () => {
       answer = ready({ pathSuggestion: { from: harbour, to: velvet } })
       path = { nodes: [harbour, quinn, velvet], links: throughBoth.links.slice(0, 2), focus: [71, 75, 78, 11, 12] }
-      const { container, onShowOnMap } = await render({ ...map, settings: producersShown })
+      const { container, onShowOnMap } = await render({ ...map, settings: producersShown, phone: true })
       expect(card(container).textContent).not.toContain("The map doesn't draw")
       show(container)
       // Each step's track: the one joined to both of its ends.
@@ -324,12 +350,12 @@ describe('InsightsPanel', () => {
           from === 12 && to === 75 ? [from, to, 'engineered_by'] : [from, to, type],
         ),
       }
-      const engineersOnly = await render({ ...twoRoles, settings: { showProducers: 'false', showEngineers: 'true' } })
+      const engineersOnly = await render({ ...twoRoles, settings: { showProducers: 'false', showEngineers: 'true' }, phone: true })
       expect(card(engineersOnly.container).textContent).not.toContain("The map doesn't draw")
       show(engineersOnly.container)
       expect(engineersOnly.onShowOnMap).toHaveBeenCalledWith([71, 75, 78, 11, 12])
 
-      const neither = await render({ ...twoRoles, settings: { showMixers: 'true' } })
+      const neither = await render({ ...twoRoles, settings: { showMixers: 'true' }, phone: true })
       expect(card(neither.container).textContent).toContain("The map doesn't draw Mara Quinn, producer, engineer, so that part of the way isn't lit.")
       show(neither.container)
       expect(neither.onShowOnMap).toHaveBeenCalledWith([71, 78])
@@ -467,7 +493,7 @@ describe('InsightsPanel', () => {
     it('lights a step through an arranger the map draws like any other, and names nothing', async () => {
       answer = ready({ pathSuggestion: { from: statics, to: towers } })
       path = throughArranger
-      const { container, onShowOnMap } = await render({ ...map, settings: producersShown })
+      const { container, onShowOnMap } = await render({ ...map, settings: producersShown, phone: true })
       expect(card(container).textContent).not.toContain("The map doesn't draw")
       show(container)
       // Every node of the way, and each step's track.
@@ -485,7 +511,7 @@ describe('InsightsPanel', () => {
         ],
         focus: [86, 90, 84, 81, 78, 14, 13, 22, 21],
       }
-      const { container, onShowOnMap } = await render({ ...map, settings: producersShown })
+      const { container, onShowOnMap } = await render({ ...map, settings: producersShown, phone: true })
       expect(card(container).textContent).toContain("The map doesn't draw Iron Coast Records, label, so that part of the way isn't lit.")
       show(container)
       expect(onShowOnMap).toHaveBeenCalledWith([86, 90, 84, 78, 14, 13])
@@ -496,7 +522,7 @@ describe('InsightsPanel', () => {
     it('draws a producer who also arranged while either role is shown', async () => {
       answer = ready({ pathSuggestion: { from: statics, to: towers } })
       path = throughArranger
-      const { container, onShowOnMap } = await render({ ...map, settings: { showProducers: 'false', showOtherPeople: 'true' } })
+      const { container, onShowOnMap } = await render({ ...map, settings: { showProducers: 'false', showOtherPeople: 'true' }, phone: true })
       expect(card(container).textContent).not.toContain("The map doesn't draw")
       show(container)
       expect(onShowOnMap).toHaveBeenCalledWith([86, 90, 84, 14, 13])
@@ -505,7 +531,7 @@ describe('InsightsPanel', () => {
     it('names an arranger the map hides by every role on the way', async () => {
       answer = ready({ pathSuggestion: { from: statics, to: towers } })
       path = throughArranger
-      const { container, onShowOnMap } = await render({ ...map, settings: producersHidden })
+      const { container, onShowOnMap } = await render({ ...map, settings: producersHidden, phone: true })
       const text = card(container).textContent
       expect(text).toContain("The map doesn't draw Ana Ruiz, arranger, producer, so that part of the way isn't lit.")
       show(container)

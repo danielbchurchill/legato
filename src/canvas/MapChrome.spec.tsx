@@ -151,7 +151,7 @@ describe('the toolbar', () => {
       'Fit the map',
       'Map options',
     ])
-    expect(byLabel(container, 'Select several').disabled).toBe(true)
+    expect(byLabel(container, 'Select several').disabled).toBe(false)
   })
 
   it('lights following in the accent, paused in ink on the wash, and off plain', () => {
@@ -179,7 +179,21 @@ describe('the toolbar', () => {
     act(() => byLabel(container, 'Resume follow along').click())
     act(() => byLabel(container, 'Show the queue as a route').click())
     act(() => byLabel(container, 'Show the listening trail').click())
-    expect(onModeChange.mock.calls.map(([m]) => m)).toEqual([mode(), mode({ follow: 'paused', route: true }), mode({ follow: 'paused', trail: 'session' })])
+    act(() => byLabel(container, 'Select several').click())
+    expect(onModeChange.mock.calls.map(([m]) => m)).toEqual([
+      mode(),
+      mode({ follow: 'paused', route: true }),
+      mode({ follow: 'paused', trail: 'session' }),
+      mode({ follow: 'paused', selecting: true }),
+    ])
+  })
+
+  it('shows "Select several" pressed, ink on the wash, while it is on (#640)', () => {
+    const container = renderChrome(toolbarOf(mode({ selecting: true })))
+    const select = byLabel(container, 'Select several')
+    expect(select.getAttribute('aria-pressed')).toBe('true')
+    expect(select.className).toContain('bg-[var(--color-wash-2)]')
+    expect(select.className).not.toContain('color-accent')
   })
 
   it('sits 12px in, and lifts clear of the player when the gap beside it is under 68px', () => {
@@ -232,5 +246,15 @@ describe('the pills', () => {
     const column = container.querySelector('[role="status"]')!.parentElement!
     expect([...column.children].map((c) => c.getAttribute('role'))).toEqual(['status', 'group'])
     expect(column.className).toContain('gap-[8px]')
+  })
+
+  it("stacks another mode's pill under them, and shows it alone (#640)", () => {
+    const extra = createElement('div', { role: 'group', 'aria-label': 'Path between two' })
+    let container = renderChrome(createElement(MapPills, { mode: mode({ follow: 'paused', trail: 'today' }), onModeChange: vi.fn(), playing: true, trail: null, extra }))
+    const column = container.querySelector('[role="status"]')!.parentElement!
+    expect([...column.children].map((c) => c.getAttribute('aria-label'))).toEqual([null, 'Listening trail', 'Path between two'])
+    act(() => root!.unmount())
+    container = renderChrome(createElement(MapPills, { mode: mode(), onModeChange: vi.fn(), playing: true, trail: null, extra }))
+    expect(container.querySelector('[aria-label="Path between two"]')!.parentElement!.style.top).toBe(`${PILL_TOP}px`)
   })
 })

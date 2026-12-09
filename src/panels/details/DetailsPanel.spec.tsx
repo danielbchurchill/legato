@@ -439,7 +439,7 @@ describe('a person (#637)', () => {
     expect(button(container, 'Add to a playlist')).toBeUndefined()
     await click(button(container, 'More'))
     const items = [...document.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent)
-    expect(items).toEqual(['play next', 'add to queue'])
+    expect(items).toEqual(['play next', 'add to queue', 'play outward from here'])
     await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === 'play next'))
     expect(playback.queueTracks).toHaveBeenCalledWith(
       [
@@ -600,6 +600,8 @@ describe("what v2's details did, in the panel", () => {
       'play next',
       'add to queue',
       'add to playlist',
+      // #640
+      'play outward from here',
       'edit tags',
       'change cover',
     ])
@@ -738,7 +740,15 @@ describe('release placement', () => {
     await placeNodes([{ id: 2, x: 0, y: 0 }])
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(2))
     await click(button(container, 'More'))
-    expect(items()).toEqual(['play next', 'add to queue', 'add to playlist', 'edit tags', 'change cover', 'release placement'])
+    expect(items()).toEqual([
+      'play next',
+      'add to queue',
+      'add to playlist',
+      'play outward from here',
+      'edit tags',
+      'change cover',
+      'release placement',
+    ])
 
     const fetch = vi.mocked(globalThis.fetch)
     fetch.mockClear()
@@ -756,7 +766,7 @@ describe('release placement', () => {
     resetPlacementsForTest()
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(1))
     await click(button(container, 'More'))
-    expect(items()).toEqual(['edit tags'])
+    expect(items()).toEqual(['play outward from here', 'edit tags'])
   })
 
   it("ends a person's more with release placement while they're placed", async () => {
@@ -766,7 +776,7 @@ describe('release placement', () => {
     const headerMore = () =>
       [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="More"]')].find((b) => b.style.width === '32px')
     await click(headerMore())
-    expect(items()).toEqual(['play next', 'add to queue'])
+    expect(items()).toEqual(['play next', 'add to queue', 'play outward from here'])
     await click(headerMore())
 
     await act(async () => {
@@ -775,22 +785,26 @@ describe('release placement', () => {
     await settle()
     await click(headerMore())
     expect(document.querySelector('[role="menu"]')!.getAttribute('aria-label')).toBe('Person')
-    expect(items()).toEqual(['play next', 'add to queue', 'release placement'])
+    expect(items()).toEqual(['play next', 'add to queue', 'play outward from here', 'release placement'])
   })
 
-  it('gives a person on a server from before /works a more only while placed, holding release placement alone', async () => {
+  it('gives a person on a server from before /works a more with play outward, and release placement while placed', async () => {
     resetPlacementsForTest()
     works.missing = true
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
     const headerMore = () =>
       [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="More"]')].find((b) => b.style.width === '32px')
-    expect(headerMore()).toBeUndefined()
+    // Play outward walks the map's own graph, so it needs nothing new of
+    // the server (#640).
+    await click(headerMore())
+    expect(items()).toEqual(['play outward from here'])
+    await click(headerMore())
 
     await act(async () => {
       await placeNodes([{ id: 9, x: 0, y: 0 }])
     })
     await settle()
     await click(headerMore())
-    expect(items()).toEqual(['release placement'])
+    expect(items()).toEqual(['play outward from here', 'release placement'])
   })
 })
