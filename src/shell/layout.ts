@@ -460,7 +460,7 @@ export function computeShellLayout(
   const capsuleWidth = Math.max(CAPSULE_MIN_WIDTH, Math.min(520, free - FREE_MARGINS))
   const capsuleCx = clampCentre(cx, capsuleWidth, width)
   const playerWidth = Math.max(PLAYER_MIN_WIDTH, Math.min(720, free - FREE_MARGINS))
-  const paletteWidth = Math.min(720, width - 2 * INSET)
+  const paletteWidth = Math.min(640, width - 2 * INSET)
   return {
     width,
     height,

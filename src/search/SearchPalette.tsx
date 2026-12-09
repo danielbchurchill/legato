@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { Button } from '../ui/Button'
-import { Chip } from '../ui/Chip'
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { CoverArt } from '../ui/CoverArt'
+import { Equaliser } from '../ui/Equaliser'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
 import { Kbd } from '../ui/Kbd'
+import { PlayCircle } from '../ui/PlayCircle'
 import { isMenuKey, useMenu, type MenuHandle } from '../ui/useMenu'
 import { useToast } from '../ui/toastContext'
 import { SectionLabel } from '../ui/SectionLabel'
@@ -16,14 +16,15 @@ import { AddToPlaylistButton } from '../panels/AddToPlaylistButton'
 import { MusicMenu } from '../panels/MusicMenu'
 import { queueAndSay } from '../panels/musicActions'
 import {
+  GROUP_LIMIT,
   groupResults,
   musicTarget,
+  paletteGroups,
   playItem,
   useReleaseYears,
   useSearchPeople,
   useSearchRelations,
   useSearchResults,
-  type Filter,
   type Item,
 } from './searchData'
 import { SUGGESTED_LIMIT, commandOptionId, runCommand, useCommandRows, type CommandContext, type CommandRow } from './commands'
@@ -41,6 +42,12 @@ import { addRecentSearch, useRecentSearches } from './recents'
  * client already holds. The phone's search shows the same results its own
  * way.
  *
+ * Legato v4 (#641) draws it as DeskSearch does: one column, at most 640px.
+ * A 52px field, then a 64px top result with its play circle, then the
+ * groups as 44px rows, each up to its limit and then an "all N" row that
+ * opens the rest in place, since there are no filter chips, then commands,
+ * then a 36px footer.
+ *
  * Keys: ↑↓ move through every row in display order, ↵ opens, ⇧↵ plays,
  * ⌘↵ adds to the queue, ⌥↵ opens a track's playlist picker, esc closes.
  * A track's or an album's menu (#588: play next, add to queue, add to
@@ -48,22 +55,21 @@ import { addRecentSearch, useRecentSearches } from './recents'
  * cursor's row, or with Shift+F10 or the Menu key in the field, for the
  * cursor's row; the field takes the focus back when it closes.
  *
- * Legato v4 (#641): it runs commands too (commands.ts). They're the last
- * group, after playlists, because a name typed is usually music: up to
- * four, then "all commands". ↵ on a command runs it and closes the palette,
- * except a toggle, which flips and stays open so its new state shows. A
- * query with ">" first lists commands alone, every one when nothing follows.
- * An empty query lists the last results opened from search on this device
+ * It runs commands too (commands.ts). They're the last group, after
+ * playlists, because a name typed is usually music: up to four, then "all
+ * commands". ↵ on a command runs it and closes the palette, except a
+ * toggle, which flips and stays open so its new state shows. A query with
+ * ">" first lists commands alone, every one when nothing follows. An empty
+ * query lists the last results opened from search on this device
  * (recents.ts), then four commands, the most recently run first. */
 
-const FILTERS: { id: Filter; label: string }[] = [
-  { id: 'all', label: 'all' },
-  { id: 'artist', label: 'artists' },
-  { id: 'release', label: 'albums' },
-  { id: 'recording', label: 'tracks' },
-  { id: 'credit', label: 'people' },
-  { id: 'playlist', label: 'playlists' },
-]
+const GROUP_LABEL: Record<Item['kind'], string> = {
+  artist: 'artists',
+  release: 'albums',
+  recording: 'tracks',
+  credit: 'people',
+  playlist: 'playlists',
+}
 
 type SearchPaletteProps = {
   onClose: () => void
@@ -75,24 +81,30 @@ type SearchPaletteProps = {
   commandContext: Omit<CommandContext, 'topResult'>
 }
 
-/* One row the cursor can be on: a result, a command, or the commands
- * group's "all commands". */
+/* One row the cursor can be on: a result, a command, a music group's "all
+ * N", or the commands group's "all commands". */
 type Entry =
-  { key: string; kind: 'item'; item: Item } | { key: string; kind: 'command'; row: CommandRow } | { key: string; kind: 'all-commands' }
+  | { key: string; kind: 'item'; item: Item }
+  | { key: string; kind: 'command'; row: CommandRow }
+  | { key: string; kind: 'all-music'; type: Item['kind'] }
+  | { key: string; kind: 'all-commands' }
 
 const ALL_COMMANDS_KEY = 'all-commands'
 const commandKey = (row: CommandRow) => `c:${row.command.id}`
+const allMusicKey = (type: Item['kind']) => `all-${type}`
+const NO_KINDS: ReadonlySet<Item['kind']> = new Set()
 
 export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, commandContext }: SearchPaletteProps) {
   const layout = useShellLayout()
   const graph = useGraph()
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<Filter>('all')
   // The cursor's row, by key, so a list that changes under it (a toggle's
   // state, a group arriving) leaves it where it was. None is the first row.
   const [cursorKey, setCursorKey] = useState<string | null>(null)
   // "all commands" pressed, for this query.
   const [allCommands, setAllCommands] = useState(false)
+  // The music groups whose "all N" was pressed, for this query.
+  const [expanded, setExpanded] = useState<ReadonlySet<Item['kind']>>(NO_KINDS)
   // The track whose playlist picker is open (#447).
   const [pickingFor, setPickingFor] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -105,13 +117,8 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
   const relations = useSearchRelations()
   const people = useSearchPeople(relations)
 
-  const counts = useMemo(() => {
-    const c: Record<Exclude<Filter, 'all'>, number> = { artist: 0, release: 0, recording: 0, credit: 0, playlist: 0 }
-    for (const item of items) c[item.kind]++
-    return c
-  }, [items])
-
-  const { top, groups } = groupResults(items, filter)
+  const { top } = groupResults(items, 'all')
+  const groups = paletteGroups(items, top, expanded)
   const topNode = top && top.kind !== 'playlist' ? (graph.byId.get(top.id) ?? null) : null
   const commandCtx: CommandContext = { ...commandContext, topResult: topNode }
   const { commandsOnly, text, rows: commandRows } = useCommandRows(query, commandCtx)
@@ -124,15 +131,24 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
         item.kind === 'playlist' ? playlists.length === 0 || playlists.some((p) => p.id === item.id) : graph.byId.has(item.id),
       )
     : []
-  // Commands follow the music, under "all" only. A query's group shows four
-  // until "all commands"; ">" and an empty query show what they have.
-  const commandsShown = filter !== 'all' && !empty && !commandsOnly ? [] : commandRows
-  const commandsCut = !empty && !commandsOnly && !allCommands && commandsShown.length > SUGGESTED_LIMIT
-  const visibleCommands = commandsCut ? commandsShown.slice(0, SUGGESTED_LIMIT) : commandsShown
+  // A query's commands show four until "all commands"; ">" and an empty
+  // query show what they have.
+  const commandsCut = !empty && !commandsOnly && !allCommands && commandRows.length > SUGGESTED_LIMIT
+  const visibleCommands = commandsCut ? commandRows.slice(0, SUGGESTED_LIMIT) : commandRows
 
-  const musicRows = empty ? recents : [...(top ? [top] : []), ...groups.flatMap((g) => g.rows)]
+  const music = !empty && !commandsOnly
+  const shownGroups = music ? groups.filter((g) => g.rows.length > 0) : []
+  const musicRows = empty ? recents : music ? [...(top ? [top] : []), ...shownGroups.flatMap((g) => g.rows)] : []
   const entries: Entry[] = [
-    ...musicRows.map((item): Entry => ({ key: item.key, kind: 'item', item })),
+    ...(empty
+      ? recents.map((item): Entry => ({ key: item.key, kind: 'item', item }))
+      : [
+          ...(music && top ? [{ key: top.key, kind: 'item', item: top } as const] : []),
+          ...shownGroups.flatMap((g): Entry[] => [
+            ...g.rows.map((item): Entry => ({ key: item.key, kind: 'item', item })),
+            ...(g.rows.length < g.total ? [{ key: allMusicKey(g.type), kind: 'all-music', type: g.type } as const] : []),
+          ]),
+        ]),
     ...visibleCommands.map((row): Entry => ({ key: commandKey(row), kind: 'command', row })),
     ...(commandsCut ? [{ key: ALL_COMMANDS_KEY, kind: 'all-commands' } as const] : []),
   ]
@@ -146,12 +162,14 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
 
   const years = useReleaseYears(musicRows.filter((item) => item.kind === 'release').map((item) => item.id))
 
-  // A new query or filter starts the cursor back at the first row.
-  const [cursorFor, setCursorFor] = useState({ query, filter })
-  if (cursorFor.query !== query || cursorFor.filter !== filter) {
-    setCursorFor({ query, filter })
+  // A new query starts the cursor back at the first row, with every group
+  // cut to its limit again.
+  const [cursorFor, setCursorFor] = useState(query)
+  if (cursorFor !== query) {
+    setCursorFor(query)
     setCursorKey(null)
     setAllCommands(false)
+    setExpanded(NO_KINDS)
     setPickingFor(null)
   }
 
@@ -182,8 +200,10 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
         return parts.filter(Boolean).join(' · ')
       }
       case 'recording': {
+        // A track's row says its artist at its right, as DeskSearch draws it;
+        // the top result says its album too.
         const release = relations.releaseOf.get(item.id)
-        return (release != null ? graph.byId.get(release)?.title : null) ?? node?.subtitle ?? ''
+        return [node?.subtitle, release != null ? graph.byId.get(release)?.title : null].filter(Boolean).join(' · ')
       }
       case 'playlist': {
         const playlist = playlists.find((p) => p.id === item.id)
@@ -206,8 +226,15 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
   const expandCommands = () => {
     setAllCommands(true)
     // The cursor goes on to the first command it showed.
-    const next = commandsShown[SUGGESTED_LIMIT]
+    const next = commandRows[SUGGESTED_LIMIT]
     if (next) setCursorKey(commandKey(next))
+  }
+
+  const expandGroup = (type: Item['kind']) => {
+    setExpanded((current) => new Set([...current, type]))
+    // The cursor goes on to the first row it showed.
+    const first = paletteGroups(items, top, new Set([type])).find((g) => g.type === type)?.rows[GROUP_LIMIT[type]]
+    if (first) setCursorKey(first.key)
   }
 
   const pickingChange = (item: Item, next: boolean) => {
@@ -252,6 +279,9 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
     } else if (e.key === 'Enter' && selectedEntry?.kind === 'all-commands') {
       e.preventDefault()
       expandCommands()
+    } else if (e.key === 'Enter' && selectedEntry?.kind === 'all-music') {
+      e.preventDefault()
+      expandGroup(selectedEntry.type)
     } else if (e.key === 'Enter' && selected) {
       e.preventDefault()
       if (e.metaKey || e.ctrlKey) {
@@ -264,50 +294,17 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
     }
   }
 
-  const trackTotal = graph.nodes.reduce((n, node) => n + (node.type === 'recording' ? 1 : 0), 0)
-  // Music with its top result in the grid; otherwise one column, for an
-  // empty query, ">", or a query only commands match so far.
-  const showResults = !empty && !commandsOnly && hits != null && items.length > 0
-  const showList = !showResults && (recents.length > 0 || visibleCommands.length > 0)
-  const noMatches = !showResults && !showList && (commandsOnly || (hits != null && !pending))
-
-  const commandsGroup = visibleCommands.length > 0 && (
-    <div className="flex flex-col">
-      <SectionLabel className="h-[24px]">commands</SectionLabel>
-      {visibleCommands.map((row) => (
-        <DeskCommandRow
-          key={row.command.id}
-          row={row}
-          selected={isCursor(commandKey(row))}
-          onRun={() => run(row)}
-          onHover={() => setCursorKey(commandKey(row))}
-        />
-      ))}
-      {commandsCut && (
-        <button
-          type="button"
-          id={`search-${ALL_COMMANDS_KEY}`}
-          role="option"
-          aria-selected={isCursor(ALL_COMMANDS_KEY)}
-          tabIndex={-1}
-          onClick={expandCommands}
-          onPointerMove={() => setCursorKey(ALL_COMMANDS_KEY)}
-          className={`-mx-[8px] flex h-[36px] items-center gap-[6px] rounded-[var(--radius-control)] px-[8px] text-left text-small text-[var(--color-ink-2)] transition-colors duration-[var(--motion-fast)] ${
-            isCursor(ALL_COMMANDS_KEY) ? 'bg-[var(--color-wash-2)] text-[var(--color-ink)]' : ''
-          }`}
-        >
-          all commands
-          <span className="mono text-[var(--color-ink-3)]">{commandsShown.length}</span>
-        </button>
-      )}
-    </div>
-  )
+  const showList = entries.length > 0
+  const noMatches = !showList && (commandsOnly || (hits != null && !pending))
+  const playingId = playback.status.currentRecordingNodeId
 
   const resultRow = (item: Item) => (
     <ResultRow
       key={item.key}
       item={item}
+      title={item.title}
       subtitle={subtitle(item)}
+      artist={item.kind === 'recording' ? (graph.byId.get(item.id)?.subtitle ?? null) : null}
       trailing={
         item.kind === 'recording'
           ? formatDuration(graph.byId.get(item.id)?.canonical_duration_ms)
@@ -315,6 +312,8 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
             ? plural(people.person(item.id).tracks, 'track')
             : null
       }
+      current={item.kind === 'recording' && item.id === playingId}
+      playing={playback.status.playing}
       selected={isCursor(item.key)}
       onOpen={() => open(item)}
       onHover={() => setCursorKey(item.key)}
@@ -326,12 +325,35 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
     />
   )
 
+  const moreRow = (key: string, label: string, count: number, onPress: () => void) => (
+    <button
+      type="button"
+      id={`search-${key}`}
+      role="option"
+      aria-selected={isCursor(key)}
+      tabIndex={-1}
+      onClick={onPress}
+      onPointerMove={() => setCursorKey(key)}
+      className={`-mx-[8px] flex h-[36px] shrink-0 items-center gap-[6px] rounded-[var(--radius-control)] px-[8px] text-left text-small text-[var(--color-ink-2)] transition-colors duration-[var(--motion-fast)] ${
+        isCursor(key) ? 'bg-[var(--color-wash-2)] text-[var(--color-ink)]' : ''
+      }`}
+    >
+      {label}
+      <span className="mono text-[var(--color-ink-3)]">{count}</span>
+    </button>
+  )
+
   const activeId = selectedEntry
     ? selectedEntry.kind === 'command'
       ? commandOptionId(selectedEntry.row)
-      : `search-${selectedEntry.kind === 'item' ? selectedEntry.item.key : ALL_COMMANDS_KEY}`
+      : `search-${selectedEntry.kind === 'item' ? selectedEntry.item.key : selectedEntry.key}`
     : undefined
-  const onCommand = selectedEntry != null && selectedEntry.kind !== 'item'
+  const enterSays =
+    selectedEntry?.kind === 'command'
+      ? 'run'
+      : selectedEntry?.kind === 'all-music' || selectedEntry?.kind === 'all-commands'
+        ? 'show all'
+        : 'open'
 
   return (
     <div className="absolute inset-0 z-40" onKeyDown={onKeyDown}>
@@ -347,87 +369,76 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
         className="absolute top-[var(--inset)] flex max-h-[calc(100%-24px)] -translate-x-1/2 flex-col overflow-hidden rounded-[var(--radius-panel)] border border-[var(--color-line)] bg-[var(--color-solid)] shadow-[var(--shadow-panel)]"
         style={{ left: layout.paletteCx, width: layout.paletteWidth }}
       >
-        <div className="flex h-[58px] shrink-0 items-center gap-[12px] border-b border-[var(--color-line)] px-[18px]">
-          <Icon name="search" size={20} className="text-[var(--color-ink)]" />
+        <div className="flex h-[52px] shrink-0 items-center gap-[12px] border-b border-[var(--color-line)] px-[16px]">
+          <Icon name="search" size={18} className="shrink-0 text-[var(--color-ink)]" />
           <input
             ref={inputRef}
             autoFocus
             role="combobox"
-            aria-expanded={showResults || showList}
+            aria-expanded={showList}
             aria-controls="search-results"
             aria-activedescendant={activeId}
             aria-label="Search, or run a command"
             placeholder="Search, or run a command"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-[18px] text-[var(--color-ink)] caret-[var(--color-accent)] outline-none placeholder:text-[var(--color-ink-3)]"
+            className="min-w-0 flex-1 bg-transparent text-[16px] leading-[22px] text-[var(--color-ink)] caret-[var(--color-accent)] outline-none placeholder:text-[var(--color-ink-3)]"
           />
           <Kbd>esc</Kbd>
         </div>
-
-        {showResults && (
-          <>
-            <div className="flex shrink-0 flex-wrap gap-[6px] px-[16px] pt-[12px]">
-              {FILTERS.map((f) => (
-                <Chip key={f.id} active={filter === f.id} count={f.id === 'all' ? undefined : counts[f.id]} onClick={() => setFilter(f.id)}>
-                  {f.label}
-                </Chip>
-              ))}
-            </div>
-            <div
-              ref={listRef}
-              id="search-results"
-              role="listbox"
-              aria-label="Results"
-              className="grid min-h-0 grid-cols-[240px_minmax(0,1fr)] gap-[20px] overflow-y-auto p-[16px]"
-            >
-              {top ? (
-                <TopResult
-                  item={top}
-                  subtitle={subtitle(top)}
-                  selected={isCursor(top.key)}
-                  onPlay={() => play(top)}
-                  onOpen={() => open(top)}
-                  onHover={() => setCursorKey(top.key)}
-                  picking={pickingFor === top.key}
-                  onPickingChange={(next) => pickingChange(top, next)}
-                  menu={menu}
-                  menuOpen={menuTarget != null && menuFor === top}
-                  onMenu={(anchor, focus) => openMenu(top, anchor, focus)}
-                />
-              ) : (
-                <div />
-              )}
-              <div className="flex min-w-0 flex-col gap-[6px]">
-                {groups
-                  .filter((g) => g.rows.length > 0)
-                  .map((group, gi) => (
-                    <div key={group.type} className={`flex flex-col ${gi > 0 ? 'mt-[6px]' : ''}`}>
-                      <SectionLabel className="h-[24px]">{FILTERS.find((f) => f.id === group.type)!.label}</SectionLabel>
-                      {group.rows.map(resultRow)}
-                    </div>
-                  ))}
-                {commandsGroup && <div className="mt-[6px]">{commandsGroup}</div>}
-              </div>
-            </div>
-          </>
-        )}
 
         {showList && (
           <div
             ref={listRef}
             id="search-results"
             role="listbox"
-            aria-label={empty ? 'Recent and commands' : 'Commands'}
-            className="flex min-h-0 flex-col gap-[12px] overflow-y-auto p-[16px]"
+            aria-label={empty ? 'Recent and commands' : music ? 'Results' : 'Commands'}
+            className="flex min-h-0 flex-col overflow-y-auto px-[16px] pt-[8px] pb-[10px]"
           >
-            {recents.length > 0 && (
+            {music && top && (
+              <TopResult
+                item={top}
+                subtitle={subtitle(top)}
+                selected={isCursor(top.key)}
+                onPlay={() => play(top)}
+                onOpen={() => open(top)}
+                onHover={() => setCursorKey(top.key)}
+                picking={pickingFor === top.key}
+                onPickingChange={(next) => pickingChange(top, next)}
+                menu={menu}
+                menuOpen={menuTarget != null && menuFor === top}
+                onMenu={(anchor, focus) => openMenu(top, anchor, focus)}
+              />
+            )}
+            {shownGroups.map((group) => (
+              <div key={group.type} className="flex flex-col">
+                <GroupLabel>{GROUP_LABEL[group.type]}</GroupLabel>
+                {group.rows.map(resultRow)}
+                {group.rows.length < group.total &&
+                  moreRow(allMusicKey(group.type), `all ${GROUP_LABEL[group.type]}`, group.total, () => expandGroup(group.type))}
+              </div>
+            ))}
+            {empty && recents.length > 0 && (
               <div className="flex flex-col">
-                <SectionLabel className="h-[24px]">recent</SectionLabel>
+                <GroupLabel>recent</GroupLabel>
                 {recents.map(resultRow)}
               </div>
             )}
-            {commandsGroup}
+            {visibleCommands.length > 0 && (
+              <div className="flex flex-col">
+                <GroupLabel>commands</GroupLabel>
+                {visibleCommands.map((row) => (
+                  <DeskCommandRow
+                    key={row.command.id}
+                    row={row}
+                    selected={isCursor(commandKey(row))}
+                    onRun={() => run(row)}
+                    onHover={() => setCursorKey(commandKey(row))}
+                  />
+                ))}
+                {commandsCut && moreRow(ALL_COMMANDS_KEY, 'all commands', commandRows.length, expandCommands)}
+              </div>
+            )}
           </div>
         )}
 
@@ -446,18 +457,22 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
         {/* ⌘↵ adds to the queue and ⌥↵ opens the playlist picker, as they
          * have since #447 and #588; the footer names the three keys the
          * handoff draws, with ↵ saying what it does on the cursor's row. */}
-        <div className="flex h-[42px] shrink-0 items-center gap-[16px] border-t border-[var(--color-line)] px-[16px] text-small text-[var(--color-ink-2)]">
-          <Hint keys={['↵']}>{onCommand ? 'run' : 'open'}</Hint>
+        <div className="flex h-[36px] shrink-0 items-center gap-[14px] border-t border-[var(--color-line)] px-[16px] text-small text-[var(--color-ink-2)]">
+          <Hint keys={['↵']}>{enterSays}</Hint>
           {musicRows.length > 0 && <Hint keys={['⇧↵']}>play</Hint>}
           <span className={commandsOnly ? 'text-[var(--color-ink)]' : undefined}>
             <Hint keys={['>']}>commands only</Hint>
           </span>
-          <span className="mono ml-auto text-[var(--color-ink-3)]">{plural(trackTotal, 'track')}</span>
         </div>
       </div>
       {menuTarget && <MusicMenu menu={menu} target={menuTarget} queueTracks={playback.queueTracks} />}
     </div>
   )
+}
+
+/* A group's label, 10px under the row before it and 4px over its first. */
+function GroupLabel({ children }: { children: ReactNode }) {
+  return <SectionLabel className="pt-[10px] pb-[4px]">{children}</SectionLabel>
 }
 
 /* A result's "more" (#588), for a track or an album: on the cursor's row,
@@ -538,6 +553,38 @@ function Artwork({ item, size }: { item: Item; size: number }) {
   )
 }
 
+/* The row's add to playlist (a track) and "more" (a track or an album), on
+ * the cursor's row and on whichever row's picker or menu is open, beside
+ * the option rather than inside it (#447, #588). */
+function RowMenus({
+  item,
+  shown,
+  picking,
+  onPickingChange,
+  menu,
+  menuOpen,
+  onMenu,
+}: {
+  item: Item
+  shown: boolean
+  picking: boolean
+  onPickingChange: (open: boolean) => void
+  menu: MenuHandle
+  menuOpen: boolean
+  onMenu: (anchor: HTMLElement | { x: number; y: number }, focus: 'first' | 'menu') => void
+}) {
+  if (musicTarget(item) == null || !(shown || picking || menuOpen)) return null
+  return (
+    <span className="-ml-[2px] flex shrink-0 pr-[8px]">
+      {item.kind === 'recording' && <AddToPlaylistButton nodeId={item.id} size={26} open={picking} onOpenChange={onPickingChange} />}
+      <ResultMore menu={menu} open={menuOpen} onMenu={onMenu} size={26} />
+    </span>
+  )
+}
+
+/* The top result, as DeskSearch draws it: a 64px row with a 44px cover,
+ * the title over what it is, "top result", and a 30px play circle. A
+ * person has nothing to play, so no circle. */
 function TopResult({
   item,
   subtitle,
@@ -567,47 +614,58 @@ function TopResult({
 }) {
   return (
     <div
-      id={`search-${item.key}`}
-      role="option"
-      aria-selected={selected}
-      onPointerEnter={onHover}
+      onPointerMove={onHover}
       onContextMenu={contextMenuFor(item, onMenu)}
-      className={`flex flex-col gap-[10px] self-start rounded-[16px] p-[16px] transition-colors duration-[var(--motion-fast)] ${
-        selected ? 'bg-[var(--color-wash-2)]' : 'bg-[var(--color-wash)]'
+      className={`-mx-[8px] flex min-h-[64px] shrink-0 items-center rounded-[var(--radius-control)] transition-colors duration-[var(--motion-fast)] ${
+        selected ? 'bg-[var(--color-wash-2)]' : ''
       }`}
     >
-      <SectionLabel>top result</SectionLabel>
-      <Artwork item={item} size={112} />
-      <div className="flex min-w-0 flex-col gap-[2px]">
-        <span title={item.title} className="line-clamp-2 text-title text-[var(--color-ink)]">
-          {item.title}
+      <button
+        type="button"
+        id={`search-${item.key}`}
+        role="option"
+        aria-selected={selected}
+        tabIndex={-1}
+        onClick={onOpen}
+        className="flex min-h-[64px] min-w-0 flex-1 items-center gap-[12px] px-[8px] text-left"
+      >
+        <Artwork item={item} size={44} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span title={item.title} className="truncate text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]">
+            {item.title}
+          </span>
+          <span className="truncate text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-ink-2)]">{subtitle}</span>
         </span>
-        <span className="truncate text-small text-[var(--color-ink-2)]">{subtitle}</span>
-      </div>
-      <div className="flex gap-[6px]">
-        {item.kind !== 'credit' && (
-          <Button variant="primary" icon="play" onClick={onPlay}>
-            play
-          </Button>
-        )}
-        <Button variant="secondary" onClick={onOpen}>
-          open
-        </Button>
-        {item.kind === 'recording' && <AddToPlaylistButton nodeId={item.id} open={picking} onOpenChange={onPickingChange} />}
-        {musicTarget(item) && <ResultMore menu={menu} open={menuOpen} onMenu={onMenu} />}
-      </div>
+        <span className="text-label shrink-0 text-[var(--color-ink-2)]">top result</span>
+      </button>
+      <RowMenus
+        item={item}
+        shown={selected}
+        picking={picking}
+        onPickingChange={onPickingChange}
+        menu={menu}
+        menuOpen={menuOpen}
+        onMenu={onMenu}
+      />
+      {item.kind !== 'credit' && <PlayCircle size={30} label={`Play ${item.title}`} onClick={onPlay} className="mr-[8px]" />}
     </div>
   )
 }
 
-/* A result. A track's row, while it's under the cursor (the pointer or
- * the arrow keys) or its picker is open, has add to playlist at its end
- * (#447), beside the option rather than inside it, and a track's or an
- * album's has "more" there too (#588). */
+/* A result: 44px. A track is one line, its title then its artist at the
+ * right and its duration, or the equaliser while it's what's playing, as
+ * DeskSearch draws them; anything else is its title over what it is. A
+ * person's name leads the row (#633), with their track count and, when
+ * there is one, their 28px picture at its end. The cursor's row says ↵ at
+ * its end, and has add to playlist and "more" beside it (#447, #588). */
 function ResultRow({
   item,
+  title,
   subtitle,
+  artist,
   trailing,
+  current,
+  playing,
   selected,
   onOpen,
   onHover,
@@ -618,9 +676,15 @@ function ResultRow({
   onMenu,
 }: {
   item: Item
+  title: string
   subtitle: string
+  /** A track's artist, said at its right. */
+  artist: string | null
   /** In mono at the end: a track's duration, a person's track count. */
   trailing: string | null
+  /** This track is the one loaded in the player. */
+  current: boolean
+  playing: boolean
   selected: boolean
   onOpen: () => void
   onHover: () => void
@@ -635,9 +699,10 @@ function ResultRow({
   // line up whether or not they have a picture, and a picture, when there
   // is one, is 28px at the row's end.
   const person = item.kind === 'credit'
-  const menuable = musicTarget(item) != null
   const end = selected ? (
     <Kbd>↵</Kbd>
+  ) : current ? (
+    <Equaliser playing={playing} />
   ) : trailing ? (
     <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{trailing}</span>
   ) : null
@@ -645,7 +710,7 @@ function ResultRow({
     <div
       onPointerMove={onHover}
       onContextMenu={contextMenuFor(item, onMenu)}
-      className={`-mx-[8px] flex items-center rounded-[var(--radius-control)] transition-colors duration-[var(--motion-fast)] ${
+      className={`-mx-[8px] flex shrink-0 items-center rounded-[var(--radius-control)] transition-colors duration-[var(--motion-fast)] ${
         selected ? 'bg-[var(--color-wash-2)]' : ''
       }`}
     >
@@ -656,36 +721,48 @@ function ResultRow({
         aria-selected={selected}
         tabIndex={-1}
         onClick={onOpen}
-        className={`grid min-w-0 flex-1 items-center gap-[10px] px-[8px] text-left ${
-          track
-            ? 'h-[44px] grid-cols-[32px_minmax(0,1fr)_auto]'
-            : person
-              ? 'h-[48px] grid-cols-[minmax(0,1fr)_auto]'
-              : 'h-[48px] grid-cols-[40px_minmax(0,1fr)_auto]'
-        }`}
+        className="flex h-[44px] min-w-0 flex-1 items-center gap-[10px] px-[8px] text-left"
       >
-        {!person && <Artwork item={item} size={track ? 32 : 40} />}
-        <span className="flex min-w-0 flex-col">
-          <span title={item.title} className="truncate text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]">
-            {item.title}
-          </span>
-          <span className="truncate text-small text-[var(--color-ink-2)]">{subtitle}</span>
-        </span>
-        {person ? (
-          <span className="flex items-center gap-[10px]">
-            {end}
-            <CoverArt nodeId={item.id} size="thumb" radius="round" absent="none" className="size-[28px]" />
-          </span>
+        {!person && <Artwork item={item} size={32} />}
+        {track ? (
+          <>
+            <span
+              title={title}
+              className={`min-w-0 flex-1 truncate text-[length:var(--text-body)] leading-[20px] ${
+                current ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-ink)]'
+              }`}
+            >
+              {title}
+            </span>
+            {artist && (
+              <span
+                title={artist}
+                className="max-w-[40%] min-w-0 truncate text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-ink-2)]"
+              >
+                {artist}
+              </span>
+            )}
+          </>
         ) : (
-          (end ?? <span />)
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span title={title} className="truncate text-[length:var(--text-body)] leading-[20px] text-[var(--color-ink)]">
+              {title}
+            </span>
+            <span className="truncate text-small text-[var(--color-ink-2)]">{subtitle}</span>
+          </span>
         )}
+        {end && <span className="flex shrink-0 items-center">{end}</span>}
+        {person && <CoverArt nodeId={item.id} size="thumb" radius="round" absent="none" className="size-[28px] shrink-0" />}
       </button>
-      {menuable && (selected || picking || menuOpen) && (
-        <span className="-ml-[2px] flex pr-[8px]">
-          {track && <AddToPlaylistButton nodeId={item.id} size={26} open={picking} onOpenChange={onPickingChange} />}
-          <ResultMore menu={menu} open={menuOpen} onMenu={onMenu} size={26} />
-        </span>
-      )}
+      <RowMenus
+        item={item}
+        shown={selected}
+        picking={picking}
+        onPickingChange={onPickingChange}
+        menu={menu}
+        menuOpen={menuOpen}
+        onMenu={onMenu}
+      />
     </div>
   )
 }

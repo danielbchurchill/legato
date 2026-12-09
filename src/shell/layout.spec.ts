@@ -323,6 +323,13 @@ describe('the search palette', () => {
     }
   })
 
+  // Legato v4 (#641): one column, at most 640px, as DeskSearch draws it.
+  it('is at most 640px wide, and the window less its insets under that', () => {
+    expect(computeShellLayout(1440, 900, { leftOpen: true, rightOpen: true }).paletteWidth).toBe(640)
+    expect(computeShellLayout(664, 900, { leftOpen: false, rightOpen: false }).paletteWidth).toBe(640)
+    expect(computeShellLayout(600, 900, { leftOpen: false, rightOpen: false }).paletteWidth).toBe(600 - 2 * INSET)
+  })
+
   it("follows the capsule where the capsule leaves the free space's centre", () => {
     // Only the left panel open: under 555px the capsule's floor would leave the window on cx.
     const layout = computeShellLayout(500, 900, { leftOpen: true, rightOpen: false })
@@ -363,7 +370,7 @@ describe('what hangs under the capsule', () => {
 
   it('is as wide as the palette when the panels leave room, and the free space allows otherwise', () => {
     for (const panels of PANELS.slice(0, 3)) {
-      expect(computeShellLayout(1440, 900, panels).underCapsuleWidth).toBe(720)
+      expect(computeShellLayout(1440, 900, panels).underCapsuleWidth).toBe(640)
     }
     // Both open: 1440 - 396 - 380 = 664 of free space.
     expect(computeShellLayout(1440, 900, { leftOpen: true, rightOpen: true }).underCapsuleWidth).toBe(616)

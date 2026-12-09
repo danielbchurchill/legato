@@ -308,6 +308,7 @@ export const CORE_COMMANDS: Command[] = [
     run: (ctx) => ctx.actions.setViewMode('library'),
   },
   openPanel('open.collections', 'collections', 'Open Collections', 'list', { keywords: ['playlists', 'favourites'] }),
+  openPanel('open.history', 'history', 'Open History', 'history', { keywords: ['plays', 'played', 'sessions'] }),
   openPanel('open.health', 'health', 'Open Library health', 'database'),
   openPanel('open.insights', 'insights', 'Open Insights', 'lightbulb'),
   {
