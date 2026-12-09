@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent } from 'react'
+import { Fragment, useEffect, useState, type DragEvent } from 'react'
 import { Button } from '../../ui/Button'
 import { CoverArt } from '../../ui/CoverArt'
 import { Icon } from '../../ui/Icon'
@@ -7,6 +7,7 @@ import { MOD_KEY_LABEL } from '../../shell/keys'
 import { formatClock, formatDuration, NO_VALUE } from '../../ui/format'
 import { useGraph } from '../../canvas/graphContext'
 import { getRouteHover, playUpNext, rowLit, setRouteHover, useRouteHover, useRouteShown } from '../../canvas/MapRoute'
+import { useOutward, type OutwardStep } from '../../canvas/outward'
 import type { QueueEntry, usePlayback } from '../../playback/usePlayback'
 import { sourceLine, usePlaylistName } from '../queueSource'
 import { Empty } from './Empty'
@@ -23,7 +24,12 @@ import { Empty } from './Empty'
  * While the queue shows as a route on the map (#639), a row whose stop the
  * map numbers carries its number in an accent badge, as the map's badge
  * does. Pointing at a row rings its stop on the map; pointing at a badge on
- * the map washes its row. */
+ * the map washes its row.
+ *
+ * While play outward fills the queue (#640), the line reads "outward from
+ * …" with "N so far" at the right, and a 30px header starts each step: an
+ * accent badge with the step's number and what it is ("this album", "more
+ * from Bob Dylan"). */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -45,6 +51,10 @@ export function UpNextTab({
   const [dropAt, setDropAt] = useState<number | null>(null)
   const routeShown = useRouteShown()
   const routeHover = useRouteHover()
+  // #640: the station filling this queue, while it's the queue's source.
+  const station = useOutward()
+  const source = playback.queueSource
+  const outward = source?.kind === 'outward' && station?.origin === source.nodeId ? station : null
   // A row hovered as the tab goes doesn't leave its stop ringed.
   useEffect(
     () => () => {
@@ -83,6 +93,16 @@ export function UpNextTab({
   }
 
   const total = playback.upNext.reduce((n, entry) => n + (entry.durationMs ?? 0), 0)
+  // Which rows start a step: the first of each, in the order they'll
+  // play. A track queued by hand among them has no step, and the step
+  // around it goes on without a second header.
+  const stepHeads: (OutwardStep | null)[] = []
+  let lastStep = 0
+  for (const entry of playback.upNext) {
+    const step = outward?.stepOf.get(entry.recordingNodeId)
+    stepHeads.push(step && step.step !== lastStep ? step : null)
+    if (step) lastStep = step.step
+  }
 
   return (
     <>
@@ -92,7 +112,7 @@ export function UpNextTab({
         </span>
         <span className="flex shrink-0 items-center gap-[10px]">
           <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
-            {playback.upNext.length} · {formatClock(total)}
+            {outward ? `${playback.upNext.length} so far` : `${playback.upNext.length} · ${formatClock(total)}`}
           </span>
           <Button onClick={() => void playback.clearUpNext()} disabled={playback.queueBusy}>
             clear
@@ -101,33 +121,55 @@ export function UpNextTab({
       </div>
       <ol className="flex flex-col">
         {playback.upNext.map((entry, i) => (
-          <UpNextRow
-            key={`${entry.recordingNodeId}-${i}`}
-            entry={entry}
-            index={i}
-            count={playback.upNext.length}
-            artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
-            busy={playback.queueBusy}
-            lit={rowLit(i, routeShown)}
-            pointed={routeHover?.from === 'map' && routeHover.index === i}
-            dropTarget={dropAt === i && dragFrom !== i}
-            onPlay={() => void jumpTo(i)}
-            onMove={(to) => void playback.moveUpNext(i, to)}
-            onRemove={() => void playback.removeUpNext(i)}
-            onDragStart={() => setDragFrom(i)}
-            onDragOver={(e) => {
-              e.preventDefault()
-              setDropAt(i)
-            }}
-            onDrop={(e) => onDrop(e, i)}
-            onDragEnd={() => {
-              setDragFrom(null)
-              setDropAt(null)
-            }}
-          />
+          <Fragment key={`${entry.recordingNodeId}-${i}`}>
+            {outward && stepHeads[i] && <StepHeader step={stepHeads[i]} />}
+            <UpNextRow
+              entry={entry}
+              index={i}
+              count={playback.upNext.length}
+              artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
+              busy={playback.queueBusy}
+              lit={rowLit(i, routeShown)}
+              pointed={routeHover?.from === 'map' && routeHover.index === i}
+              dropTarget={dropAt === i && dragFrom !== i}
+              onPlay={() => void jumpTo(i)}
+              onMove={(to) => void playback.moveUpNext(i, to)}
+              onRemove={() => void playback.removeUpNext(i)}
+              onDragStart={() => setDragFrom(i)}
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDropAt(i)
+              }}
+              onDrop={(e) => onDrop(e, i)}
+              onDragEnd={() => {
+                setDragFrom(null)
+                setDropAt(null)
+              }}
+            />
+          </Fragment>
         ))}
       </ol>
     </>
+  )
+}
+
+/** Play outward's step: its number in the accent badge, then what it is. */
+function StepHeader({ step }: { step: OutwardStep }) {
+  return (
+    <li
+      aria-label={`Step ${step.step}: ${step.words}`}
+      className="flex h-[30px] items-center gap-[8px] px-[8px] text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]"
+    >
+      <span
+        aria-hidden="true"
+        className="mono inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]"
+      >
+        {step.step}
+      </span>
+      <span aria-hidden="true" className="truncate">
+        {step.words}
+      </span>
+    </li>
   )
 }
 

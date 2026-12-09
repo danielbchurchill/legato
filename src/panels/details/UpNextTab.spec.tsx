@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../../canvas/graphContext'
 import { getRouteHover, setRouteHover, setRouteShown } from '../../canvas/MapRoute'
+import { setOutwardForTest, type OutwardStep } from '../../canvas/outward'
 import type { GraphNode } from '../../canvas/useGraphData'
 import type { usePlayback } from '../../playback/usePlayback'
 import { UpNextTab } from './UpNextTab'
@@ -90,5 +91,55 @@ describe('up next and the route', () => {
     act(() => root!.unmount())
     root = null
     expect(getRouteHover()).toBeNull()
+  })
+})
+
+describe('up next while playing outward (#640)', () => {
+  const step = (n: number, words: string): OutwardStep => ({ step: n, words, anchor: null, ringed: [], tracks: [] })
+  const album = step(1, 'this album')
+  const more = step(2, 'more from Bob Dylan')
+  const station = (origin: number) => ({
+    origin,
+    name: 'Highway 61 Revisited',
+    reach: 'links' as const,
+    walk: { origin, lead: null, steps: [album, more], links: [] },
+    // 103 was queued by hand among them.
+    stepOf: new Map([
+      [100, album],
+      [101, album],
+      [102, more],
+      [104, more],
+      [105, more],
+    ]),
+    plan: [],
+    queuedTo: 0,
+    stopped: false,
+    generation: 1,
+  })
+  const outward = () =>
+    ({ ...fakePlayback(), queueSource: { kind: 'outward', nodeId: 7, name: 'Highway 61 Revisited', reach: 'links' } }) as unknown as ReturnType<
+      typeof usePlayback
+    >
+  afterEach(() => act(() => setOutwardForTest(null)))
+
+  it('says where it walks from, how many so far, and heads each step with its number', () => {
+    act(() => setOutwardForTest(station(7)))
+    const container = render(outward())
+    expect(container.textContent).toContain('outward from Highway 61 Revisited')
+    expect(container.textContent).toContain('11 so far')
+    const heads = [...container.querySelectorAll('li[aria-label^="Step"]')]
+    expect(heads.map((h) => h.textContent)).toEqual(['1this album', '2more from Bob Dylan'])
+    // Each header comes right before its step's first row, and a track
+    // queued by hand among a step doesn't start it again.
+    const items = [...container.querySelector('ol')!.children]
+    expect(items.indexOf(heads[0]!)).toBe(0)
+    expect(items[items.indexOf(heads[1]!) + 1]!.textContent).toContain('Track 3')
+  })
+
+  it('heads nothing once the queue comes from somewhere else', () => {
+    act(() => setOutwardForTest(station(8)))
+    const container = render(outward())
+    expect(container.querySelectorAll('li[aria-label^="Step"]')).toHaveLength(0)
+    expect(container.textContent).toContain('11 · 36:40')
   })
 })
