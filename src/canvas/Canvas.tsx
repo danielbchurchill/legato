@@ -2229,11 +2229,6 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         )
       } else {
         groupDragOrigins = null
-        // Starting an ordinary drag on a node outside the current selection
-        // drops it, the same way clicking outside a selection would in any
-        // other app — this node is what the gesture is about now. Not while
-        // "Select several" is on: there the selection is the point.
-        if (current.length > 0 && !selectingRef.current) setMultiSelected([])
       }
     })
 
@@ -2420,6 +2415,13 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           groupDragStartPointer = renderer.viewportToGraph(e)
         } else {
           graph.setNodeAttribute(draggedNode, 'highlighted', true)
+          // Dragging a node outside the selection drops it, the same way
+          // clicking outside a selection would in any other app: this node
+          // is what the gesture is about now. Only once it's a drag (#640):
+          // a shift-click's press is on a node outside it too, and that
+          // click adds it. Not while "Select several" is on, where the
+          // selection is the point.
+          if (multiSelectedRef.current.length > 0 && !selectingRef.current) setMultiSelected([])
         }
         // Reheats the simulation for the drag's duration — held via
         // alphaTarget rather than a one-shot alpha bump (forceSimulation.ts's
