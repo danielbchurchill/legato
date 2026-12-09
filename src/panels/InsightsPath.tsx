@@ -1,10 +1,12 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useContext, useMemo, useState } from 'react'
 import { useGraph } from '../canvas/graphContext'
+import { showPath } from '../canvas/pathBetween'
+import { IconButton } from '../ui/IconButton'
 import { Combobox } from '../ui/Combobox'
 import { useTouchLayout } from '../ui/touchLayout'
 import { useFetched } from './healthData'
 import { MapButton, Name } from './InsightsParts'
-import { hiddenSteps, pathFocus, stepWords, useDrawn, type HiddenStep, type Path, type Ref } from './insightsData'
+import { hiddenSteps, InsightsActionsContext, pathFocus, stepWords, useDrawn, type HiddenStep, type Path, type Ref } from './insightsData'
 
 /* #468's "How are these connected?": two of your artists, and the shortest
  * way between them through members, producers, labels and tracks they
@@ -19,7 +21,12 @@ import { hiddenSteps, pathFocus, stepWords, useDrawn, type HiddenStep, type Path
  *
  * #504 left a step through an arranger, a conductor or a remixer unlit too,
  * since the map had no line for those credits. It has one for every role
- * since #592, so those steps light like any other. */
+ * since #592, so those steps light like any other.
+ *
+ * #640: on the desktop, "show the way on the map" draws exactly the map's
+ * own path between two (canvas/pathBetween.ts): the chain, its stops and
+ * its pill, with "play the path". The phone lights the way as before until
+ * its map tools carry the path (W11). */
 
 export function InsightsPath({ suggestion }: { suggestion: { from: Ref; to: Ref } | null }) {
   const touch = useTouchLayout()
@@ -104,12 +111,39 @@ export function InsightsPath({ suggestion }: { suggestion: { from: Ref; to: Ref 
                 </ol>
                 {hidden.length > 0 && <NotOnMap hidden={hidden} touch={touch} />}
               </div>
-              <MapButton focus={onMap} label="Show the way on the map" lights={() => pathFocus(path, drawn, edges)} />
+              {touch ? (
+                <MapButton focus={onMap} label="Show the way on the map" lights={() => pathFocus(path, drawn, edges)} />
+              ) : (
+                <PathMapButton from={Number(fromId)} to={Number(toId)} onMap={onMap} />
+              )}
             </div>
           )}
         </div>
       )}
     </div>
+  )
+}
+
+/* The way's map button on the desktop: the map's path between the two,
+ * shown on the map (from the library view too). Shown while the map draws
+ * any of the way, as MapButton is. */
+function PathMapButton({ from, to, onMap }: { from: number; to: number; onMap: number[] }) {
+  const { onShowOnMap } = useContext(InsightsActionsContext)
+  if (onMap.length === 0) return null
+  return (
+    <IconButton
+      icon="map"
+      label="Show the way on the map"
+      size={28}
+      iconSize={16}
+      tone="ink-3"
+      className="-my-[2px]"
+      onClick={() => {
+        void showPath(from, to)
+        // The map takes its path's ends as the path's, and frames it.
+        onShowOnMap([...new Set([from, to, ...onMap])])
+      }}
+    />
   )
 }
 

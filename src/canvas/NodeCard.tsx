@@ -18,6 +18,8 @@ import type { GraphNode } from './useGraphData'
 import { useNodeAnchor, type NodeAnchor } from './useNodeAnchor'
 import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from './nodeCardGeometry'
 import { releasePlacement, useIsPlaced } from './placed'
+import { canPlayOutward, startOutward } from './outward'
+import { cancelPathPick, startPathPick, usePathPick } from './pathBetween'
 import { ToastContext } from '../ui/toastContext'
 
 /* The selected node's card: a 340px glass card opening beside the node —
@@ -27,8 +29,9 @@ import { ToastContext } from '../ui/toastContext'
  *
  * Header: a 96px cover, then what it is and when ("album · 1965"), the
  * title, the artist, and a mono summary at the foot. Actions: play, add,
- * favourite, play outward and path between two (Legato v4: drawn now,
- * disabled with their tooltips until they work, W07), then, for a node
+ * favourite, play outward and path between two (Legato v4, #640: `pulse`
+ * starts play outward from here; `branch` waits for a second node, and the
+ * summary line says so, "pick another dot"), then, for a node
  * someone dragged into place (#638), "release placement" as a pin, which
  * gives it back to the layout, and "details" at the right, into the details
  * panel for everything deeper.
@@ -150,6 +153,8 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
   const { summary, detail, facts } = useCardData(node)
   const [isFavourite, toggleFavourite] = useFavourite(node.id, detail?.is_favourite ?? false)
   const placed = useIsPlaced(node.id)
+  // #640: the branch is waiting for a second node.
+  const picking = usePathPick() === node.id
   const toast = useContext(ToastContext)
   const release = () =>
     void releasePlacement(node.id).then((ok) => {
@@ -181,9 +186,18 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
             {node.subtitle && (
               <span className="truncate text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-ink-2)]">{node.subtitle}</span>
             )}
-            <span className="mono mt-auto truncate pt-[6px] text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
-              {summaryLine(summary, facts) ?? ' '}
-            </span>
+            {picking ? (
+              <span
+                role="status"
+                className="mt-auto truncate pt-[6px] text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-accent)]"
+              >
+                pick another dot
+              </span>
+            ) : (
+              <span className="mono mt-auto truncate pt-[6px] text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
+                {summaryLine(summary, facts) ?? ' '}
+              </span>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-[4px]">
@@ -202,8 +216,26 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
             aria-pressed={isFavourite}
             onClick={toggleFavourite}
           />
-          <IconButton icon="pulse" label="Play outward from here" disabled />
-          <IconButton icon="branch" label="Path from here to another node" disabled />
+          {canPlayOutward(node) && (
+            <IconButton
+              icon="pulse"
+              label="Play outward from here"
+              disabled={playback.queueBusy}
+              onClick={() => {
+                void startOutward(node.id).then((started) => {
+                  if (!started)
+                    toast?.show({ title: "couldn't play outward", description: `Nothing links out from ${node.title} to play.` })
+                })
+              }}
+            />
+          )}
+          <IconButton
+            icon="branch"
+            label={picking ? 'Stop picking a second dot' : 'Path from here to another dot'}
+            active={picking}
+            aria-pressed={picking}
+            onClick={() => (picking ? cancelPathPick() : startPathPick(node.id))}
+          />
           {placed && <IconButton icon="pin" label="Release placement" onClick={release} />}
           <button
             type="button"
