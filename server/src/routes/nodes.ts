@@ -8,6 +8,7 @@ import { rescanNode } from "../scan/scanner.js";
 import { nodeSummary } from "../summary.js";
 import { nodeCredits } from "../nodeCredits.js";
 import { nodeMetadata } from "../nodeMetadata.js";
+import { nodeWorks } from "../nodeWorks.js";
 import { broadcast } from "../ws.js";
 import { playTotal } from "../playCounts.js";
 import { CREDIT_ROLE_EDGES } from "../creditRoles.js";
@@ -222,6 +223,17 @@ export function nodesRoutes(db: Database) {
         return { error: "not found" };
       }
       return credits;
+    });
+
+    // #637: a person's tracks by album with what they did on each, and who
+    // they worked with most (nodeWorks.ts), for the details panel's person.
+    app.get<{ Params: { id: string } }>("/nodes/:id/works", async (request, reply) => {
+      const works = nodeWorks(db, Number(request.params.id));
+      if (!works) {
+        reply.code(404);
+        return { error: "not found" };
+      }
+      return works;
     });
 
     app.get<{ Params: { id: string } }>("/nodes/:id/metadata", async (request, reply) => {

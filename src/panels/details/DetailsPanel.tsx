@@ -14,6 +14,10 @@ import { DetailsHeader } from './DetailsHeader'
 import { DetailsTab } from './DetailsTab'
 import { resolveTab, tabsFor } from './detailsTabs'
 import { LYRICS_FADE, Lyrics } from './LyricsTab'
+import { PersonDetails } from './PersonDetails'
+import { PersonTracks } from './PersonTracks'
+import { PersonWorks } from './PersonWorks'
+import { creditedElsewhere, usePersonWorks, type PersonWorksData } from './personWorksData'
 import { TracksTab } from './TracksTab'
 import { UpNextTab } from './UpNextTab'
 import { useFadeIn } from './useFadeIn'
@@ -42,7 +46,7 @@ import type { Visit } from './useDetailsHistory'
 
 type Playback = ReturnType<typeof usePlayback>
 
-type Content = { data: NodeDetailsData; albumTracks: TracklistEntry[] | null }
+type Content = { data: NodeDetailsData; albumTracks: TracklistEntry[] | null; works: PersonWorksData | null }
 type Shown = Content & { visit: Visit }
 
 // Nodes drawn this session, kept to draw again at once.
@@ -56,13 +60,17 @@ function useShown(visit: Visit | null, shownId: number | null, playback: Playbac
   // stepper's neighbours.
   const albumId = fresh?.node.type === 'recording' ? fresh.albumId : null
   const albumTracks = useJsonState<TracklistEntry[]>(albumId != null ? `/nodes/${albumId}/tracklist` : null)
+  // A person's works (#637), and an artist's, whose tabs depend on whether
+  // they're credited on someone else's record.
+  const worksId = fresh != null && (fresh.node.type === 'credit' || fresh.node.type === 'artist') ? fresh.node.id : null
+  const works = usePersonWorks(worksId, fresh?.node)
   const remembered = useRef(new Map<number, Content>())
   const last = useRef<Shown | null>(null)
 
-  if (fresh != null && fresh.node.id === shownId && fresh.settled && albumTracks.settled) {
+  if (fresh != null && fresh.node.id === shownId && fresh.settled && albumTracks.settled && works.settled) {
     const map = remembered.current
     map.delete(shownId)
-    map.set(shownId, { data: fresh, albumTracks: albumTracks.value })
+    map.set(shownId, { data: fresh, albumTracks: albumTracks.value, works: works.value })
     if (map.size > REMEMBERED) map.delete(map.keys().next().value!)
   }
   const content = shownId != null ? remembered.current.get(shownId) : undefined
@@ -184,12 +192,12 @@ function Panel({
   onOpenHistory,
 }: DetailsPanelProps & { shown: Shown; scrollerRef: { current: HTMLDivElement | null } }) {
   const { history } = panel
-  const { albumTracks, visit } = shown
+  const { albumTracks, works, visit } = shown
   const data = useWithArtist(shown.data)
   const { node } = data
   const playingId = playback.status.currentRecordingNodeId
   const playing = playingId != null && node.id === playingId
-  const tabs = tabsFor(node.type, playing)
+  const tabs = tabsFor(node.type, playing, works)
   // The visit on screen is the current one, whose tab can change; or, while
   // the next node loads, the one before it, as it was.
   const current = history.current?.key === visit.key ? history.current : visit
@@ -237,6 +245,12 @@ function Panel({
       break
     case 'tracks':
     case 'albums':
+      // A person's tracks, by album with their roles (#637), and an
+      // artist's once they're credited on someone else's record.
+      if (tab === 'tracks' && works && (node.type === 'credit' || creditedElsewhere(works))) {
+        content = <PersonTracks works={works} playback={playback} onFocusNode={open} />
+        break
+      }
       content = (
         <TracksTab
           node={node}
@@ -253,6 +267,10 @@ function Panel({
       content = <CreditsTab node={node} people={data.credits.people} reload={data.reload} onFocusNode={open} />
       break
     case 'details':
+      if (node.type === 'credit' && works) {
+        content = <PersonDetails works={works} />
+        break
+      }
       content = (
         <DetailsTab
           key={node.id}
@@ -266,7 +284,7 @@ function Panel({
       )
       break
     case 'works':
-      content = null
+      content = works ? <PersonWorks works={works} onFocusNode={open} /> : null
       break
   }
 
@@ -287,6 +305,7 @@ function Panel({
       <DetailsHeader
         data={data}
         albumTracks={albumTracks}
+        works={works}
         playing={playing}
         playback={playback}
         wide={wide}

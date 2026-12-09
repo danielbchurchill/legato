@@ -40,3 +40,38 @@ describe("the map's graph, people by role (#592)", () => {
     await app.close();
   });
 });
+
+// #637: a person's works, through the route the details panel asks.
+describe("GET /nodes/:id/works", () => {
+  it("names every role a person can hold, and answers 404 for a node that doesn't exist", async () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const node = (type: string, title: string) =>
+      (db.prepare("INSERT INTO nodes (type, title) VALUES (?, ?) RETURNING id").get(type, title) as { id: number }).id;
+    const person = node("credit", "Everything at once");
+    for (const type of CREDIT_ROLE_EDGES) {
+      const track = node("recording", type);
+      db.prepare(
+        "INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size) VALUES (?, (SELECT id FROM library_roots LIMIT 1), ?, datetime('now'), 0)",
+      ).run(track, `/fake/${type}.flac`);
+      db.prepare("INSERT INTO edges (from_node, to_node, type, source) VALUES (?, ?, ?, 'musicbrainz')").run(track, person, type);
+    }
+
+    const app = Fastify();
+    await app.register(nodesRoutes(db));
+    const works = (await app.inject({ method: "GET", url: `/nodes/${person}/works` })).json() as { roles: { role: string }[] };
+    expect(works.roles.map((r) => r.role)).toEqual([
+      "producer",
+      "engineer",
+      "mixer",
+      "mastering engineer",
+      "player",
+      "arranger",
+      "conductor",
+      "remixer",
+      "DJ mixer",
+    ]);
+    expect((await app.inject({ method: "GET", url: "/nodes/99999/works" })).statusCode).toBe(404);
+    await app.close();
+  });
+});

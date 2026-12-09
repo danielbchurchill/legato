@@ -43,9 +43,10 @@ const SAID_ABOVE: Record<string, EditableKey[]> = {
   artist: ['name'],
 }
 
-type Row = { label: string; value: ReactNode; title?: string; action?: ReactNode }
+export type Row = { label: string; value: ReactNode; title?: string; action?: ReactNode }
 
-function Rows({ rows }: { rows: Row[] }) {
+/** The label and value rows, also a person's (PersonDetails.tsx). */
+export function Rows({ rows }: { rows: Row[] }) {
   return (
     <dl className="flex flex-col p-[8px]">
       {rows.map((row) => (

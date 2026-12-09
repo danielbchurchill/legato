@@ -115,6 +115,79 @@ const graph: GraphData = {
   byId: new Map(graphNodes.map((n) => [n.id, n])),
 }
 
+// #637: what GET /nodes/:id/works says. Bo Johnson produced the record's
+// three tracks and played guitar on the first; Dylan Moss's are his own
+// unless a test credits him on someone else's.
+const work = (id: number, title: string, n: number, roles: string[], roleDetail?: string) => ({
+  id,
+  title,
+  trackNo: n,
+  durationMs: n * 60_000,
+  roles,
+  ...(roleDetail ? { roleDetail } : {}),
+})
+const LIVE = { id: 2, title: 'Dylan Moss Live', year: 1965, artistId: 1, artistTitle: 'Dylan Moss', coverHash: 'live' }
+const works = vi.hoisted(() => ({ personImage: false, elsewhere: false, missing: false }))
+function worksFor(id: number) {
+  if (works.missing) return null
+  if (id === 9) {
+    return {
+      totals: { tracks: 3, albums: 1, artists: 1 },
+      roles: [
+        { role: 'producer', count: 3 },
+        { role: 'player', count: 1 },
+      ],
+      albums: [
+        {
+          release: LIVE,
+          tracks: [
+            work(3, "Dylan's Dream", 1, ['producer', 'player'], 'guitar'),
+            work(4, 'Highway Blues', 2, ['producer']),
+            work(5, 'Desolation Lane', 3, ['producer']),
+          ],
+        },
+      ],
+      loose: [],
+      with: [
+        {
+          id: 1,
+          title: 'Dylan Moss',
+          type: 'artist',
+          role: 'artist',
+          roles: ['artist'],
+          count: 3,
+          hasImage: true,
+          album: { id: 2, title: 'Dylan Moss Live' },
+          member: false,
+        },
+      ],
+      hasImage: works.personImage,
+      elsewhere: 3,
+      sources: ['musicbrainz'],
+      years: { from: 1965, to: 1965 },
+    }
+  }
+  if (id === 1) {
+    const own = { release: LIVE, tracks: TRACKLIST.map((t, i) => work(t.id, t.title, i + 1, ['artist'])) }
+    const theirs = {
+      release: { id: 20, title: 'Their Record', year: 1970, artistId: 21, artistTitle: 'Someone Else', coverHash: null },
+      tracks: [work(22, 'Guest Spot', 1, ['player'], 'harmonica')],
+    }
+    return {
+      totals: { tracks: works.elsewhere ? 4 : 3, albums: works.elsewhere ? 2 : 1, artists: works.elsewhere ? 1 : 0 },
+      roles: [{ role: 'artist', count: 3 }, ...(works.elsewhere ? [{ role: 'player', count: 1 }] : [])],
+      albums: works.elsewhere ? [own, theirs] : [own],
+      loose: [],
+      with: [],
+      hasImage: true,
+      elsewhere: works.elsewhere ? 1 : 0,
+      sources: ['local'],
+      years: { from: 1965, to: works.elsewhere ? 1970 : 1965 },
+    }
+  }
+  return null
+}
+
 function summaryFor(id: number) {
   if (id === 1) return { kind: 'artist', releases: 1, tracks: 3 }
   if (id === 2) return { kind: 'release', tracks: 3, totalDurationMs: 360_000, releaseDate: '1965-08-30' }
@@ -125,6 +198,7 @@ function summaryFor(id: number) {
 }
 
 beforeEach(() => {
+  Object.assign(works, { personImage: false, elsewhere: false, missing: false })
   details.byId = new Map([ARTIST, ALBUM, PERSON, ...TRACKS].map((n) => [n.id, n]))
   vi.stubGlobal(
     'ResizeObserver',
@@ -145,9 +219,11 @@ beforeEach(() => {
           ? { tracks: [3, 4, 5], people: [{ id: 9, title: 'Bo Johnson', type: 'credit', role: 'producer', count: 3 }] }
           : path.endsWith('/summary')
             ? summaryFor(id)
-            : /\/nodes\/\d+$/.test(path)
-              ? (details.byId.get(id) ?? null)
-              : null
+            : path.endsWith('/works')
+              ? worksFor(id)
+              : /\/nodes\/\d+$/.test(path)
+                ? (details.byId.get(id) ?? null)
+                : null
       return { ok: body != null, json: async () => body }
     }),
   )
@@ -313,7 +389,7 @@ describe("each node's tabs", () => {
   it.each([
     ['an album', 2, ['tracks', 'credits', 'details'], 'album · 1965'],
     ['an artist', 1, ['albums', 'tracks', 'credits', 'details'], 'artist'],
-    ['a person', 9, ['tracks', 'details'], 'producer'],
+    ['a person', 9, ['tracks', 'works with', 'details'], 'person · producer · player'],
   ] as const)('gives %s its own, opening on the first', async (_what, id, expected, kind) => {
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(id))
     expect(tabs(container)).toEqual(expected)
@@ -323,8 +399,100 @@ describe("each node's tabs", () => {
 
   it("draws a person's header with no image slot", async () => {
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
-    expect(container.querySelector('img')).toBeNull()
+    // No avatar element, and nothing asks for a picture of them.
+    expect(container.querySelector('img[src*="/nodes/9/cover"]')).toBeNull()
     expect(title(container)).toBe('Bo Johnson')
+    expect(container.querySelector('h2')!.className).toContain('text-display')
+    expect(container.querySelector('[data-hero-words] p.mono')?.textContent).toBe('3 tracks · 1 album · 1 artist')
+  })
+})
+
+describe('a person (#637)', () => {
+  it('gives a person with a picture of their own the round photo, and the totals under the name', async () => {
+    works.personImage = true
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
+    const photo = container.querySelector('img[src*="/nodes/9/cover"]')
+    expect(photo).not.toBeNull()
+    expect(photo!.parentElement!.className).toContain('rounded-full')
+    expect(container.querySelector('h2')!.className).toContain('text-title')
+    expect(kindLine(container)).toBe('person · producer · player')
+    expect(container.querySelector('[data-hero-words] p.mono')?.textContent).toBe('3 tracks · 1 album · 1 artist')
+  })
+
+  it('lists their tracks by album, each with what they did on it', async () => {
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
+    const group = container.querySelector('section[aria-label="Dylan Moss Live"]')!
+    expect(group.textContent).toContain('Dylan Moss · 1965')
+    expect([...group.querySelectorAll('li')].map((li) => li.querySelector('span.text-small')?.textContent)).toEqual([
+      'producer · guitar',
+      'producer',
+      'producer',
+    ])
+  })
+
+  it('plays everything they worked on, and queues it from more', async () => {
+    const playback = fakePlayback(null)
+    const { container } = await mount(playback, (s) => s.openNode(9))
+    await click(button(container, 'play'))
+    expect(playback.playTracks.mock.calls[0][0].map((t: { id: number }) => t.id)).toEqual([3, 4, 5])
+    expect(button(container, 'shuffle')).toBeDefined()
+    expect(button(container, 'Add to a playlist')).toBeUndefined()
+    await click(button(container, 'More'))
+    const items = [...document.querySelectorAll('[role="menuitem"]')].map((i) => i.textContent)
+    expect(items).toEqual(['play next', 'add to queue'])
+    await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent === 'play next'))
+    expect(playback.queueTracks).toHaveBeenCalledWith(
+      [
+        { id: 3, title: "Dylan's Dream" },
+        { id: 4, title: 'Highway Blues' },
+        { id: 5, title: 'Desolation Lane' },
+      ],
+      'next',
+    )
+  })
+
+  it('lists who they work with, and opens one', async () => {
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
+    await click([...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === 'works with'))
+    expect(container.textContent).toContain('artist · on Dylan Moss Live')
+    await click(button(container, 'Dylan Mossartist · on Dylan Moss Live3 tracks'))
+    expect(title(container)).toBe('Dylan Moss')
+  })
+
+  it('shows their totals, roles and years in details, with no edit tags', async () => {
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
+    await click([...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === 'details'))
+    expect(container.textContent).toContain('rolesproducer · player')
+    expect(container.textContent).toContain('credited1965')
+    expect(button(container, 'edit tags')).toBeUndefined()
+  })
+
+  it('keeps tracks and details for a person on a server from before /works', async () => {
+    works.missing = true
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
+    expect(tabs(container)).toEqual(['tracks', 'details'])
+    expect(kindLine(container)).toBe('person')
+    expect(container.textContent).toContain("Dylan's Dream")
+  })
+
+  it("keeps an artist's own tabs until they're credited on someone else's record", async () => {
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(1))
+    expect(tabs(container)).toEqual(['albums', 'tracks', 'credits', 'details'])
+    act(() => root?.unmount())
+    root = null
+    document.body.innerHTML = ''
+
+    works.elsewhere = true
+    const again = await mount(fakePlayback(null), (s) => s.openNode(1))
+    expect(tabs(again.container)).toEqual(['albums', 'tracks', 'works with', 'credits', 'details'])
+    expect(kindLine(again.container)).toBe('artist')
+    expect(again.container.querySelector('img[src*="/nodes/1/cover"]')!.parentElement!.className).toContain('rounded-full')
+    await click([...again.container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === 'tracks'))
+    expect([...again.container.querySelectorAll('section')].map((g) => g.getAttribute('aria-label'))).toEqual([
+      'Dylan Moss Live',
+      'Their Record',
+    ])
+    expect(again.container.textContent).toContain('harmonica')
   })
 })
 
@@ -591,10 +759,29 @@ describe('release placement', () => {
     expect(items()).toEqual(['edit tags'])
   })
 
-  it('gives a person a more only while placed, holding release placement alone', async () => {
+  it("ends a person's more with release placement while they're placed", async () => {
     resetPlacementsForTest()
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
     // The header's own more is 32px; a list's row menus are smaller.
+    const headerMore = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="More"]')].find((b) => b.style.width === '32px')
+    await click(headerMore())
+    expect(items()).toEqual(['play next', 'add to queue'])
+    await click(headerMore())
+
+    await act(async () => {
+      await placeNodes([{ id: 9, x: 0, y: 0 }])
+    })
+    await settle()
+    await click(headerMore())
+    expect(document.querySelector('[role="menu"]')!.getAttribute('aria-label')).toBe('Person')
+    expect(items()).toEqual(['play next', 'add to queue', 'release placement'])
+  })
+
+  it('gives a person on a server from before /works a more only while placed, holding release placement alone', async () => {
+    resetPlacementsForTest()
+    works.missing = true
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
     const headerMore = () =>
       [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="More"]')].find((b) => b.style.width === '32px')
     expect(headerMore()).toBeUndefined()
@@ -604,7 +791,6 @@ describe('release placement', () => {
     })
     await settle()
     await click(headerMore())
-    expect(document.querySelector('[role="menu"]')!.getAttribute('aria-label')).toBe('Person')
     expect(items()).toEqual(['release placement'])
   })
 })
