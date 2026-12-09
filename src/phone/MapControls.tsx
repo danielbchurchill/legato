@@ -1,8 +1,10 @@
 import { Fragment, type Ref } from 'react'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
+import { toggleFollow, toggleRoute, toggleTrail } from '../canvas/mapModes'
 import { PEOPLE, SHOW, isOn, type ShowKey } from '../panels/mapShow'
 import type { Settings } from '../hooks/useSettings'
+import type { MapMode } from '../shell/panels'
 import { AvatarButton } from './PhonePage'
 
 /* What floats over the map tab (Legato v4, #643): a row 12px under the top
@@ -99,18 +101,90 @@ export function MapControls({ settings, updateSettings, onOpenMapOptions, onOpen
 const TOOLS_INSET = 12
 
 /** The tool column at the map's right edge, 12px in and 12px above the
- * dock: a 52px-wide glass column with 18px corners, of 44px buttons. The
- * handoff puts follow along, the queue as a route and the trail over a
- * hairline above "fit"; until they're built (#639, #644), it's "fit" alone. */
-export function MapToolColumn({ onFit, dockTop }: { onFit: () => void; /** The dock's top, from the bottom edge. */ dockTop: string }) {
+ * dock (or above the card over it): a 52px-wide glass column with 18px
+ * corners, of 44px buttons (Legato v4, #644). Follow along, the queue as a
+ * route and the listening trail (#639: the device's modes, mapModes.ts),
+ * then a 28px hairline, then "fit".
+ *
+ * The modes look as the desktop's toolbar draws them: plain while off, ink
+ * on wash-2 while on, and follow along's glyph in the accent on wash-2
+ * while it follows. Paused keeps the wash with an ink glyph, and a tap then
+ * resumes it, so it says so. A phone has no paused pill: the button is
+ * where you see it's paused, and how you resume it. */
+export function MapToolColumn({
+  onFit,
+  dockTop,
+  mode,
+  onModeChange,
+}: {
+  onFit: () => void
+  /** The dock's top, or the card's, from the bottom edge. */
+  dockTop: string
+  mode: MapMode
+  onModeChange: (mode: MapMode) => void
+}) {
   return (
     <div
       role="toolbar"
       aria-label="Map"
+      aria-orientation="vertical"
       className="glass absolute z-10 flex w-[52px] flex-col items-center gap-[2px] rounded-[18px] p-[4px]"
       style={{ right: TOOLS_INSET, bottom: `calc(${dockTop} + ${TOOLS_INSET}px)`, boxShadow: 'var(--shadow-sm)' }}
     >
+      <ModeButton
+        icon="location"
+        label={mode.follow === 'paused' ? 'Resume follow along' : 'Follow along'}
+        state={mode.follow === 'following' ? 'accent' : mode.follow === 'paused' ? 'on' : 'off'}
+        pressed={mode.follow === 'following'}
+        onClick={() => onModeChange(toggleFollow(mode))}
+      />
+      <ModeButton
+        icon="directions"
+        label="Show the queue as a route"
+        state={mode.route ? 'on' : 'off'}
+        pressed={mode.route}
+        onClick={() => onModeChange(toggleRoute(mode))}
+      />
+      <ModeButton
+        icon="history"
+        label="Show the listening trail"
+        state={mode.trail != null ? 'on' : 'off'}
+        pressed={mode.trail != null}
+        onClick={() => onModeChange(toggleTrail(mode))}
+      />
+      <span aria-hidden="true" className="my-[2px] h-px w-[28px] shrink-0 bg-[var(--color-line)]" />
       <IconButton icon="eye" label="Fit the map" size={44} iconSize={24} tone="ink-2" tooltip={false} onClick={onFit} />
     </div>
+  )
+}
+
+/** A mode's 44px button: plain when off, ink on wash-2 when on, the accent
+ * glyph on wash-2 while following. */
+function ModeButton({
+  icon,
+  label,
+  state,
+  pressed,
+  onClick,
+}: {
+  icon: 'location' | 'directions' | 'history'
+  label: string
+  state: 'off' | 'on' | 'accent'
+  pressed: boolean
+  onClick: () => void
+}) {
+  return (
+    <IconButton
+      icon={icon}
+      label={label}
+      size={44}
+      iconSize={24}
+      tone="ink-2"
+      tooltip={false}
+      active={state !== 'off'}
+      className={state === 'accent' ? 'text-[var(--color-accent)]!' : ''}
+      aria-pressed={pressed}
+      onClick={onClick}
+    />
   )
 }
