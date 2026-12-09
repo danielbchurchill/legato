@@ -268,7 +268,7 @@ function Workspace({
   const phone = usePhoneLayout()
   // Legato v4 (#639): follow along, the queue as a route and the listening
   // trail, the device's (canvas/mapModes.ts). The desktop's map has them;
-  // the phone's gets them with its tools (#644).
+  // the phone's gets them with its tool column (the follow-up to #644).
   const mapModes = useMapModes()
   const mapMode = phone ? undefined : mapModes.mode
   const playerVisible = playback.currentTitle != null

@@ -712,7 +712,8 @@ type Props = {
   mapInsets?: MapInsets
   /** Legato v4 (#639): what the map shows about what's playing: follow
    * along, the queue as a route and the listening trail (mapModes.ts). The
-   * phone's map has none of them until its tools do (#644). */
+   * phone's map has none of them until its tool column does (the phone's
+   * follow-up to #644). */
   mapMode?: MapMode
   onMapModeChange?: (mode: MapMode) => void
   /** Settings' "show the mini-map" (#639). */

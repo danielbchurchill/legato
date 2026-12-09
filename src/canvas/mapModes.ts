@@ -24,7 +24,8 @@ import { followAfter } from './followAlong'
  *  - legato.miniMap: "show the mini-map", on unless stored "off".
  *
  * A default is stored as nothing, so someone who never changes anything
- * has no keys. The phone reads this store too (#644 brings its tools). */
+ * has no keys. The phone's map tools, Settings and History read this store
+ * too, once the phone's follow-up to #644 wires them. */
 
 export const FOLLOW_ALONG_KEY = 'legato.followAlong'
 export const QUEUE_ROUTE_KEY = 'legato.queueRoute'
@@ -227,7 +228,8 @@ export function useMapModeKeys(mode: MapMode, setMode: (mode: MapMode) => void, 
 
 /* Each is the toolbar's button, as a command. They show on the map, and
  * only where the map has its modes: the desktop's, until the phone's tools
- * arrive (#644) and its search context carries them too. */
+ * arrive (the phone's follow-up to #644) and its search context carries them
+ * too. */
 const onTheMap = (ctx: { viewMode: string; mapMode?: MapMode; actions: { setMapMode?: unknown } }) =>
   ctx.viewMode === 'map' && ctx.mapMode != null && ctx.actions.setMapMode != null
 
