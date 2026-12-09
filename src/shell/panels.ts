@@ -64,14 +64,13 @@ export function railOwner(view: LeftView | null): RailItem | null {
   }
 }
 
-export type RightView = 'queue' | 'details'
-export type NowPlayingTab = 'next' | 'lyrics' | 'details'
+/** The phone sheet's node-detail tabs (src/phone/nodeDetail.ts), still v2's.
+ * The desktop's details panel has v4's (DetailsTabV4) since #635; this goes,
+ * and DetailsTabV4 takes its name, when the phone's details move to v4 (W11). */
 export type DetailsTab = 'overview' | 'tracks' | 'credits' | 'metadata'
 
 /* Legato v4 (#633): the types the v4 briefs share, agreed up front so they
- * can be built side by side. Nothing reads them yet. The three v2 types
- * above stay until the one details panel (W02) replaces them; v4's tab type
- * is DetailsTabV4 until then, because DetailsTab is still v2's.
+ * can be built side by side.
  *
  * RailItem gained 'history' with History's own rail item (#642). */
 

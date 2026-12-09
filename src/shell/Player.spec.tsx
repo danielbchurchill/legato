@@ -60,10 +60,9 @@ function renderPlayer(
           title: 'Song',
           artist: 'Someone',
           artistId: null,
-          queueOpen: false,
-          onToggleQueue: noop,
+          detailsOpen: false,
+          onToggleDetails: noop,
           onFocusNode: noop,
-          onOpenDetails: noop,
           status: {
             playing: false,
             positionMs: 0,
@@ -151,7 +150,14 @@ describe('Player in a narrow bar', () => {
 
   it('keeps the cover, the whole transport and the scrubber at the narrowest desktop window', () => {
     const container = renderPlayer(null, undefined, computeShellLayout(1100, 700, { leftOpen: true, rightOpen: true }))
-    expect(buttons(container)).toEqual(['Show now playing', 'Shuffle off', 'Previous track', 'Play', 'Next track', 'Repeat off'])
+    expect(buttons(container)).toEqual([
+      "Show the playing track's details",
+      'Shuffle off',
+      'Previous track',
+      'Play',
+      'Next track',
+      'Repeat off',
+    ])
     expect(container.querySelector('[aria-label="Seek"]')?.children).toHaveLength(24)
     // The title column has given way on screen, but still names the track.
     expect(container.querySelector('.sr-only')?.textContent).toBe('SongSomeone')
@@ -167,9 +173,12 @@ describe('Player in a narrow bar', () => {
   })
 })
 
-// #449: the cover opens and closes now playing, as the queue button does.
+// #449, Legato v4 (#635): the cover opens and closes the playing track's
+// details, as info does.
 describe('Player cover', () => {
-  const cover = (container: HTMLElement) => container.querySelector<HTMLButtonElement>('button[aria-label$=" now playing"]')
+  const cover = (container: HTMLElement) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="Show the playing track's details"]`)
+  const info = (container: HTMLElement) => container.querySelector<HTMLButtonElement>(`button[aria-label="The playing track's details"]`)
 
   // A window for each set of parts that still has the cover (DESIGN.md
   // "The player as it narrows"): the whole bar, compact, without the title,
@@ -182,31 +191,34 @@ describe('Player cover', () => {
     ['the narrowest desktop window', computeShellLayout(1100, 700, { leftOpen: true, rightOpen: true })],
   ]
 
-  it.each(widths)('toggles now playing in %s', (_, layout) => {
+  it.each(widths)("toggles the playing track's details in %s", (_, layout) => {
     expect(layout.playerParts.cover).toBe(true)
-    const onToggleQueue = vi.fn()
-    const container = renderPlayer(null, undefined, layout, false, { onToggleQueue })
+    const onToggleDetails = vi.fn()
+    const container = renderPlayer(null, undefined, layout, false, { onToggleDetails })
     const button = cover(container)!
-    expect(button.getAttribute('aria-label')).toBe('Show now playing')
     expect(button.getAttribute('aria-pressed')).toBe('false')
     act(() => button.click())
-    expect(onToggleQueue).toHaveBeenCalledOnce()
+    expect(onToggleDetails).toHaveBeenCalledOnce()
   })
 
-  it('is pressed while now playing is open, with the queue button', () => {
-    const container = renderPlayer(null, undefined, undefined, false, { queueOpen: true })
-    const button = cover(container)!
-    expect(button.getAttribute('aria-label')).toBe('Hide now playing')
-    expect(button.getAttribute('aria-pressed')).toBe('true')
-    expect(container.querySelector('[aria-label="Hide queue"]')?.getAttribute('aria-pressed')).toBe('true')
+  it('is pressed while the details panel is on the playing track, with info', () => {
+    const container = renderPlayer(null, undefined, undefined, false, { detailsOpen: true })
+    expect(cover(container)!.getAttribute('aria-pressed')).toBe('true')
+    expect(info(container)!.getAttribute('aria-pressed')).toBe('true')
+    expect(info(container)!.className).toContain('bg-[var(--color-wash-2)]')
   })
 
-  it('calls the same toggle as the queue button', () => {
-    const onToggleQueue = vi.fn()
-    const container = renderPlayer(null, undefined, undefined, false, { onToggleQueue })
+  it('calls the same toggle as info', () => {
+    const onToggleDetails = vi.fn()
+    const container = renderPlayer(null, undefined, undefined, false, { onToggleDetails })
     act(() => cover(container)!.click())
-    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Show queue"]')!.click())
-    expect(onToggleQueue).toHaveBeenCalledTimes(2)
+    act(() => info(container)!.click())
+    expect(onToggleDetails).toHaveBeenCalledTimes(2)
+  })
+
+  it("has no queue button: up next is the playing track's first tab", () => {
+    const container = renderPlayer(null)
+    expect(container.querySelector('[aria-label$=" queue"]')).toBeNull()
   })
 
   it('works from the keyboard: a real button in the tab order', () => {
@@ -223,7 +235,7 @@ describe('Player cover', () => {
     const button = cover(container)!
     expect(button.className).not.toMatch(/\b(border|outline|ring|bg-)/)
     expect(button.className).toContain('hover:shadow-[0_0_0_4px_var(--color-wash)]')
-    expect(container.querySelector('[aria-label="Show queue"]')!.className).toContain('hover:bg-[var(--color-wash)]')
+    expect(info(container)!.className).toContain('hover:bg-[var(--color-wash)]')
   })
 
   it('goes with the cover where the bar is too narrow for it', () => {
@@ -247,12 +259,12 @@ describe('Player title and artist', () => {
   const link = (container: HTMLElement, name: string) =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name)
 
-  it("opens the playing track's article from the title, and the artist from the artist line", () => {
-    const onOpenDetails = vi.fn()
+  it("opens the playing track's details from the title, and the artist from the artist line", () => {
+    const onToggleDetails = vi.fn()
     const onFocusNode = vi.fn()
-    const container = renderPlayer(null, undefined, undefined, false, { status: playing, artistId: 7, onOpenDetails, onFocusNode })
+    const container = renderPlayer(null, undefined, undefined, false, { status: playing, artistId: 7, onToggleDetails, onFocusNode })
     act(() => link(container, 'Song')!.click())
-    expect(onOpenDetails).toHaveBeenCalledWith(42)
+    expect(onToggleDetails).toHaveBeenCalledOnce()
     act(() => link(container, 'Someone')!.click())
     expect(onFocusNode).toHaveBeenCalledWith(7)
   })
@@ -287,10 +299,10 @@ describe('Player geometry', () => {
     expect(width('Play')).toBe(px(geometry.PLAYER_PLAY_SIZE))
     expect(width('Next track')).toBe(px(geometry.PLAYER_SKIP_SIZE))
     expect(width('Repeat off')).toBe(px(geometry.PLAYER_REPEAT_SIZE))
-    expect(width('Show queue')).toBe(px(geometry.PLAYER_QUEUE_SIZE))
+    expect(width("The playing track's details")).toBe(px(geometry.PLAYER_QUEUE_SIZE))
     expect(width('Volume, 100%')).toBe(px(geometry.PLAYER_VOLUME_SIZE))
     // #449: the cover's button is the cover, not a box around it.
-    const cover = container.querySelector<HTMLElement>('[aria-label="Show now playing"]')!
+    const cover = container.querySelector<HTMLElement>(`[aria-label="Show the playing track's details"]`)!
     expect(cover.style.width).toBe(px(geometry.PLAYER_COVER_SIZE))
     expect(cover.style.height).toBe(px(geometry.PLAYER_COVER_SIZE))
     expect((cover.firstElementChild as HTMLElement).style.width).toBe(px(geometry.PLAYER_COVER_SIZE))
@@ -309,7 +321,7 @@ describe('Player geometry', () => {
 
     const transport = container.querySelector('[aria-label="Previous track"]')!.closest('div')!
     expect(transport.style.gap).toBe(px(geometry.PLAYER_TRANSPORT_GAP))
-    const queueAndVolume = container.querySelector('[aria-label="Show queue"]')!.closest('div')!
+    const queueAndVolume = container.querySelector(`[aria-label="The playing track's details"]`)!.closest('div')!
     expect(queueAndVolume.style.gap).toBe(px(geometry.PLAYER_QUEUE_VOLUME_GAP))
 
     const seek = container.querySelector<HTMLElement>('[aria-label="Seek"]')!

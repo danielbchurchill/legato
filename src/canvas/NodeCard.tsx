@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import type Sigma from 'sigma'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
+import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
 import { useMountFade } from '../ui/useMountFade'
 import { formatClock, formatDuration, plural } from '../ui/format'
 import { useFavourite } from '../panels/useFavourite'
 import { AddToPlaylistButton } from '../panels/AddToPlaylistButton'
+import { DetailsPanelOpenContext } from '../panels/details/detailsPanelContext'
 import type { ShellLayout } from '../shell/layout'
 import { INSET, CAPSULE_HEIGHT } from '../shell/layout'
 import { API_BASE as API } from '../config/serverHost'
@@ -23,8 +25,12 @@ import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from './nodeCardGeometry'
  *
  * Header: a 96px cover, then what it is and when ("album · 1965"), the
  * title, the artist, and a mono summary at the foot. Actions: play, add,
- * favourite, and "details ›" into the right-hand panel for everything
- * deeper. */
+ * favourite, play outward and path between two (Legato v4: drawn now,
+ * disabled with their tooltips until they work, W07), and "details" at the
+ * right, into the details panel for everything deeper.
+ *
+ * It's the selection's while the details panel is closed. With the panel
+ * open, a selection shows there instead (#635), so there's no card. */
 
 // For clamping against the bottom of the free space before the card has
 // measured itself: 12 + 96 + 12 + 32 + 12.
@@ -120,7 +126,12 @@ type NodeCardProps = {
   playback: Pick<ReturnType<typeof usePlayback>, 'playNode' | 'playAlbum' | 'playTracks' | 'queueBusy'>
 }
 
-export function NodeCard({ renderer, node, nodeKey, layout, onOpenDetails, playback }: NodeCardProps) {
+export function NodeCard(props: NodeCardProps) {
+  const panelOpen = useContext(DetailsPanelOpenContext)
+  return panelOpen ? null : <Card {...props} />
+}
+
+function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: NodeCardProps) {
   const ref = useNodeAnchor(renderer, nodeKey, (element: HTMLDivElement, { x, y }: NodeAnchor) => {
     const height = element.offsetHeight || CARD_HEIGHT_ESTIMATE
     const minX = layout.leftOccupancy + CLAMP_MARGIN
@@ -165,9 +176,9 @@ export function NodeCard({ renderer, node, nodeKey, layout, onOpenDetails, playb
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-[2px]">
+        <div className="flex items-center gap-[4px]">
           {playable && (
-            <Button variant="primary" icon="play" onClick={play} disabled={playback.queueBusy} className="mr-[6px]">
+            <Button variant="primary" icon="play" onClick={play} disabled={playback.queueBusy}>
               play
             </Button>
           )}
@@ -181,9 +192,16 @@ export function NodeCard({ renderer, node, nodeKey, layout, onOpenDetails, playb
             aria-pressed={isFavourite}
             onClick={toggleFavourite}
           />
-          <Button className="ml-auto pr-[2px]" onClick={onOpenDetails}>
-            details ›
-          </Button>
+          <IconButton icon="pulse" label="Play outward from here" disabled />
+          <IconButton icon="branch" label="Path from here to another node" disabled />
+          <button
+            type="button"
+            onClick={onOpenDetails}
+            className="ml-auto inline-flex items-center gap-[4px] text-[13px] leading-[18px] font-medium whitespace-nowrap text-[var(--color-ink-2)] hover:text-[var(--color-ink)]"
+          >
+            details
+            <Icon name="chevron-right" size={16} />
+          </button>
         </div>
       </div>
     </div>

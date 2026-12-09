@@ -6,17 +6,33 @@ import type { QueueSource, usePlayback } from '../playback/usePlayback'
 import { API, release, useNodeDetail, type NodeDetail } from './useNodeDetail'
 
 /* What both node-detail surfaces read about a node: the desktop's details
- * panel (NodeDetails.tsx) and the phone's sheet (#389, phone/PhoneNode.tsx).
+ * panel (details/DetailsPanel.tsx) and the phone's sheet (#389,
+ * phone/PhoneNode.tsx).
  * They ask the same endpoints, GET /nodes/:id and its summary, tracklist
  * and credits, and must never disagree about a node. */
 
 type Playback = ReturnType<typeof usePlayback>
 
-export type TracklistEntry = { id: number; title: string; track_no: number | null; canonical_duration_ms: number | null }
+/** A track in a record's list. `plays` is how often it was played (W09,
+ * Legato v4); absent from a server that doesn't count them yet. */
+export type TracklistEntry = { id: number; title: string; track_no: number | null; canonical_duration_ms: number | null; plays?: number }
+
+/** How often a node was played, and when last (W09, Legato v4): ISO 8601
+ * times, parsed with `new Date`. `recent`, a track's alone, is its last
+ * three plays, newest first. Absent from a server that doesn't count them. */
+export type PlayStats = { count: number; lastPlayedAt: string | null; recent?: string[] }
+
 export type Summary =
-  | { kind: 'artist'; releases: number; tracks: number }
-  | { kind: 'release'; tracks: number; totalDurationMs: number; releaseDate: string | null }
-  | { kind: 'recording'; trackNo: number | null; durationMs: number | null; releaseDate: string | null }
+  | { kind: 'artist'; releases: number; tracks: number; plays?: PlayStats }
+  | { kind: 'release'; tracks: number; totalDurationMs: number; releaseDate: string | null; plays?: PlayStats; addedAt?: string | null }
+  | {
+      kind: 'recording'
+      trackNo: number | null
+      durationMs: number | null
+      releaseDate: string | null
+      plays?: PlayStats
+      addedAt?: string | null
+    }
   | { kind: 'other' }
 
 export const TYPE_WORD: Record<string, string> = { artist: 'artist', release: 'album', recording: 'track', credit: 'producer' }
@@ -28,6 +44,13 @@ export const TYPE_WORD: Record<string, string> = { artist: 'artist', release: 'a
 // doesn't blank it.
 // Each loads again after an outage (#119), keeping what it showed until then.
 export function useJson<T>(path: string | null, version?: unknown): T | null {
+  return useJsonState<T>(path, version).value
+}
+
+/** useJson, and whether this path has answered yet, a failure included: the
+ * details panel holds the last node up until the next one has all it
+ * shows, so nothing in its header moves as the parts arrive (#635). */
+export function useJsonState<T>(path: string | null, version?: unknown): { value: T | null; settled: boolean } {
   const [state, setState] = useState<{ path: string; version: unknown; value: T | null } | null>(null)
   const reconnects = useReconnectEpoch()
   useEffect(() => {
@@ -41,7 +64,8 @@ export function useJson<T>(path: string | null, version?: unknown): T | null {
       cancelled = true
     }
   }, [path, version, reconnects])
-  return state && state.path === path ? state.value : null
+  const current = state != null && state.path === path
+  return { value: current ? state.value : null, settled: path == null || current }
 }
 
 export function shuffle<T>(items: T[]): T[] {
@@ -69,6 +93,8 @@ const NO_CREDITS: NodeCredits = { tracks: [], people: [] }
  * loaded. */
 export type NodeDetailsData = {
   node: NodeDetail
+  /** Its summary, a record's tracklist and its credits have all answered. */
+  settled: boolean
   reload: () => void
   summary: Summary | null
   tracklist: TracklistEntry[] | null
@@ -86,6 +112,8 @@ export type NodeDetailsData = {
   canShuffle: boolean
   play: () => void
   shuffle: () => void
+  /** The phone sheet's tabs, v2's. The desktop panel's are v4's
+   * (details/detailsTabs.ts). */
   tabs: readonly { value: DetailsTab; label: string }[]
 }
 
@@ -96,9 +124,15 @@ export function useNodeDetails(nodeId: number | null, playback: Playback): NodeD
   // again too: a renamed track's title, an album's count once a file it
   // couldn't write has left it.
   const [reloads, setReloads] = useState(0)
-  const summary = useJson<Summary>(nodeId != null ? `/nodes/${nodeId}/summary` : null, reloads)
-  const releaseTracks = useJson<TracklistEntry[]>(nodeId != null && node?.type === 'release' ? `/nodes/${nodeId}/tracklist` : null, reloads)
-  const credits = useJson<NodeCredits>(nodeId != null ? `/nodes/${nodeId}/credits` : null, reloads) ?? NO_CREDITS
+  const summaryState = useJsonState<Summary>(nodeId != null ? `/nodes/${nodeId}/summary` : null, reloads)
+  const releaseTracksState = useJsonState<TracklistEntry[]>(
+    nodeId != null && node?.type === 'release' ? `/nodes/${nodeId}/tracklist` : null,
+    reloads,
+  )
+  const creditsState = useJsonState<NodeCredits>(nodeId != null ? `/nodes/${nodeId}/credits` : null, reloads)
+  const summary = summaryState.value
+  const releaseTracks = releaseTracksState.value
+  const credits = creditsState.value ?? NO_CREDITS
 
   if (!node || node.id !== nodeId) return null
 
@@ -149,6 +183,7 @@ export function useNodeDetails(nodeId: number | null, playback: Playback): NodeD
 
   return {
     node,
+    settled: summaryState.settled && releaseTracksState.settled && creditsState.settled,
     reload: () => {
       reload()
       setReloads((n) => n + 1)
