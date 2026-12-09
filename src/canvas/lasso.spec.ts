@@ -194,9 +194,9 @@ describe("search's command", () => {
     ).toBe(false)
   })
 
-  it("isn't on the phone until its map tools carry a selection", () => {
+  it('is on the phone too, whose hold menu and bar carry a selection (#644)', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
-    expect(matchCommands('select several', context({ mapMode: mode(false) })).some((r) => r.command.id === 'map.select')).toBe(false)
+    expect(matchCommands('select several', context({ mapMode: mode(false) })).some((r) => r.command.id === 'map.select')).toBe(true)
     vi.unstubAllGlobals()
   })
 })
