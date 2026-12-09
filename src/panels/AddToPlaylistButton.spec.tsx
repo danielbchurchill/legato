@@ -5,7 +5,7 @@
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AddToPlaylistButton, RowAddToPlaylist } from './AddToPlaylistButton'
+import { AddToPlaylistButton, PlaylistPicker, RowAddToPlaylist } from './AddToPlaylistButton'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -207,5 +207,20 @@ describe('an album', () => {
     expect(posts()).toEqual([{ url: '/playlists/9/tracks', body: { nodeIds: [31, 32, 33, 34, 35, 36, 37, 38, 39] } }])
     expect(popup()!.textContent).toContain('Night bus')
     expect(popup()!.textContent).toContain('added 9 tracks')
+  })
+})
+
+describe('several tracks (#640)', () => {
+  it('adds them in the order given, in one request, and says how many went in', async () => {
+    const onDone = vi.fn()
+    await render(<PlaylistPicker nodeIds={[41, 12, 7]} onDone={onDone} />)
+    await settle()
+    await act(async () => {
+      ;[...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Road trip'))!.click()
+      await flush()
+    })
+    expect(posts()).toEqual([{ url: '/playlists/7/tracks', body: { nodeIds: [41, 12, 7] } }])
+    expect(container.textContent).toContain('added 3 tracks')
+    expect(container.querySelector('[role="status"]')!.textContent).toBe('Added 3 tracks to Road trip')
   })
 })
