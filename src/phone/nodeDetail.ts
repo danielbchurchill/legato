@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { DetailsTabV4 } from '../shell/panels'
+import type { DetailsTab } from '../shell/panels'
 import { currentPhonePlace, popPhonePage, pushPhoneEntry, replacePhoneEntry, topPhoneEntry } from './navigation'
 
 /* The ways into a node on the phone (#389, #643, Legato v4 #644).
@@ -66,19 +66,19 @@ export function visitPhoneNodeInPlace(id: number) {
 }
 
 export type PhoneNodeTab = {
-  tab: DetailsTabV4 | null
-  setTab: (tab: DetailsTabV4) => void
+  tab: DetailsTab | null
+  setTab: (tab: DetailsTab) => void
   /** Chooses another node's tab before it shows: the stepper's next track
    * starts on the tab this one is on. */
-  setTabOf: (id: number, tab: DetailsTabV4) => void
+  setTabOf: (id: number, tab: DetailsTab) => void
 }
 
 /** A page's chosen tab, per node, kept while the page is: going back in
  * place to a node finds the tab it had. Null until one is chosen, which
  * resolves to the node's first (details/detailsTabs.ts). */
 export function usePhoneNodeTab(id: number | null): PhoneNodeTab {
-  const [tabs, setTabs] = useState<ReadonlyMap<number, DetailsTabV4>>(new Map())
-  const setTabOf = (of: number, tab: DetailsTabV4) => setTabs((was) => (was.get(of) === tab ? was : new Map(was).set(of, tab)))
+  const [tabs, setTabs] = useState<ReadonlyMap<number, DetailsTab>>(new Map())
+  const setTabOf = (of: number, tab: DetailsTab) => setTabs((was) => (was.get(of) === tab ? was : new Map(was).set(of, tab)))
   return {
     tab: id != null ? (tabs.get(id) ?? null) : null,
     setTab: (tab) => id != null && setTabOf(id, tab),

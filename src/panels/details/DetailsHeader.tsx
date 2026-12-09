@@ -8,7 +8,7 @@ import { Tabs } from '../../ui/Tabs'
 import { useMenu, type MenuAction } from '../../ui/useMenu'
 import { useToast } from '../../ui/toastContext'
 import { releasePlacement, useIsPlaced } from '../../canvas/placed'
-import type { DetailsTabV4 } from '../../shell/panels'
+import type { DetailsTab } from '../../shell/panels'
 import type { QueuePlace, TrackToPlay, usePlayback } from '../../playback/usePlayback'
 import { AddToPlaylistButton } from '../AddToPlaylistButton'
 import { MusicMenu } from '../MusicMenu'
@@ -59,9 +59,9 @@ export type DetailsHeaderProps = {
   playing: boolean
   playback: Playback
   wide: boolean
-  tabs: readonly DetailsTabV4[]
-  tab: DetailsTabV4
-  onTabChange: (tab: DetailsTabV4) => void
+  tabs: readonly DetailsTab[]
+  tab: DetailsTab
+  onTabChange: (tab: DetailsTab) => void
   /** A link: a visit. */
   onOpenNode: (id: number) => void
   /** The stepper: a visit that keeps the tab. */

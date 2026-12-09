@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useReducer, useRef } from 'react'
-import type { DetailsFocus, DetailsTabV4 } from '../../shell/panels'
+import type { DetailsFocus, DetailsTab } from '../../shell/panels'
 
 /* The details panel's own history (Legato v4, #635): every node it has shown,
  * in order, with the tab each was on and how far down it was scrolled, so
@@ -19,7 +19,7 @@ export type Visit = {
   key: number
   focus: DetailsFocus
   /** The tab chosen there; null until one is, which means the node's first. */
-  tab: DetailsTabV4 | null
+  tab: DetailsTab | null
   /** The body's scroll position when the visit was left. */
   scroll: number
 }
@@ -31,10 +31,10 @@ export const EMPTY_HISTORY: HistoryState = { entries: [], index: -1, nextKey: 1 
 export type HistoryAction =
   /** `scroll` is where the visit being left was, or null to keep what it
    * last said (the panel was closed, so nothing scrolled). */
-  | { type: 'visit'; focus: DetailsFocus; tab?: DetailsTabV4 | null; scroll: number | null }
+  | { type: 'visit'; focus: DetailsFocus; tab?: DetailsTab | null; scroll: number | null }
   | { type: 'back'; scroll: number | null }
   | { type: 'forward'; scroll: number | null }
-  | { type: 'tab'; tab: DetailsTabV4 }
+  | { type: 'tab'; tab: DetailsTab }
   /** Nodes that are gone (deleted): their visits go with them. */
   | { type: 'forget'; ids: number[] }
 
@@ -96,10 +96,10 @@ export type DetailsHistory = {
   current: Visit | null
   canBack: boolean
   canForward: boolean
-  visit: (focus: DetailsFocus, tab?: DetailsTabV4 | null) => void
+  visit: (focus: DetailsFocus, tab?: DetailsTab | null) => void
   back: () => void
   forward: () => void
-  setTab: (tab: DetailsTabV4) => void
+  setTab: (tab: DetailsTab) => void
   forget: (ids: number[]) => void
   /** The panel sets this to read its body's scroll position, which each
    * step away saves into the visit it leaves. Null while nothing's drawn. */
@@ -111,12 +111,12 @@ export function useDetailsHistory(): DetailsHistory {
   const readScroll = useRef<(() => number) | null>(null)
 
   const visit = useCallback(
-    (focus: DetailsFocus, tab?: DetailsTabV4 | null) => dispatch({ type: 'visit', focus, tab, scroll: readScroll.current?.() ?? null }),
+    (focus: DetailsFocus, tab?: DetailsTab | null) => dispatch({ type: 'visit', focus, tab, scroll: readScroll.current?.() ?? null }),
     [],
   )
   const back = useCallback(() => dispatch({ type: 'back', scroll: readScroll.current?.() ?? null }), [])
   const forward = useCallback(() => dispatch({ type: 'forward', scroll: readScroll.current?.() ?? null }), [])
-  const setTab = useCallback((tab: DetailsTabV4) => dispatch({ type: 'tab', tab }), [])
+  const setTab = useCallback((tab: DetailsTab) => dispatch({ type: 'tab', tab }), [])
   const forget = useCallback((ids: number[]) => dispatch({ type: 'forget', ids }), [])
 
   const current = state.index >= 0 ? (state.entries[state.index] ?? null) : null

@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { CoverArt } from '../../ui/CoverArt'
 import { Equaliser } from '../../ui/Equaliser'
 import { Icon } from '../../ui/Icon'
@@ -35,69 +34,12 @@ import { useJson, type TracklistEntry } from '../nodeDetailsData'
 type Playback = ReturnType<typeof usePlayback>
 type Graph = ReturnType<typeof useGraph>
 
-/* In the phone's sheet, a track is the handoff's 44px row: the number in a
- * 20px column, the title at 15px, 12px apart. */
-export const SHEET_TRACK_ROW = 'h-[44px] grid-cols-[20px_minmax(0,1fr)] gap-[12px] pl-[4px]'
-export const SHEET_TRACK_TITLE = 'text-[15px] leading-[20px]'
-
-/* A track in an album's (or a person's) list: its play button (the
- * number and the title), then its end, the duration. On the desktop, hover
- * or focus swaps the duration for add to playlist and "more" (#447, #588),
- * so the end sits beside the button rather than inside it; more, a
- * right-click on the row or Shift+F10 on its play button opens the track's
- * menu (musicActions.tsx). In the phone's sheet the duration stays, and a hold
- * on the row opens its menu instead (phone/TrackHoldMenu.tsx), which reads
- * the row's data-hold-* attributes. */
-export function TrackListRow({
-  track,
-  sheet,
-  height,
-  albumId,
-  queueTracks,
-  children,
-}: {
-  track: Pick<TracklistEntry, 'id' | 'title' | 'canonical_duration_ms'>
-  sheet: boolean
-  /** The desktop row's height: the overview's 34px, the tracks tab's 42. */
-  height: string
-  /** The album a phone row's go to album opens, where the list knows it. */
-  albumId: number | null
-  queueTracks: QueueTracks
-  /** The row's play button. */
-  children: ReactNode
-}) {
-  const menu = useMenu()
-  const duration = (
-    <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{formatDuration(track.canonical_duration_ms)}</span>
-  )
-  return (
-    <li
-      {...(sheet ? holdAttributes({ kind: 'track', id: track.id, albumId, title: track.title }) : menu.rowProps)}
-      className={`group grid grid-cols-[minmax(0,1fr)_auto] items-center rounded-[var(--radius-control)] transition-colors duration-[var(--motion-fast)] hover:bg-[var(--color-wash)] data-[held]:bg-[var(--color-wash-2)] ${
-        sheet ? 'h-[44px] gap-[12px] pr-[4px]' : `${height} gap-[10px] pr-[6px]`
-      }`}
-    >
-      {children}
-      {sheet ? (
-        duration
-      ) : (
-        <>
-          <RowAddToPlaylist nodeId={track.id} menu={menu}>
-            {duration}
-          </RowAddToPlaylist>
-          <MusicMenu menu={menu} target={{ kind: 'track', id: track.id, title: track.title }} queueTracks={queueTracks} />
-        </>
-      )}
-    </li>
-  )
-}
-
 /* An artist's albums. In the panel, 48px rows 8px in, as its other lists
  * are: a 36px cover, the title over the year and the count, the length. On
  * the phone (#644), a record is a two-line touch row: 52px, a 44px cover,
  * the title at 16px over 13px, and a hold opens the album's menu (#588,
  * phone/TrackHoldMenu.tsx). */
-export function ReleaseRows({
+function ReleaseRows({
   releases,
   onFocusNode,
   sheet = false,

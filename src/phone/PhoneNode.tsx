@@ -30,7 +30,7 @@ import { PersonWorks } from '../panels/details/PersonWorks'
 import { creditedElsewhere, everything, personKindLine, totalsLine, usePersonWorks, type PersonWorksData } from '../panels/details/personWorksData'
 import { TAB_LABEL, resolveTab, tabsFor } from '../panels/details/detailsTabs'
 import { TracksTab } from '../panels/details/TracksTab'
-import type { DetailsTabV4 } from '../shell/panels'
+import type { DetailsTab as TabName } from '../shell/panels'
 import type { QueuePlace, RepeatMode, TrackToPlay, usePlayback } from '../playback/usePlayback'
 import { PlayingHeader } from './NowPlayingScreen'
 import { PageScroller, PhonePage, UNDER_DOCK } from './PhonePage'
@@ -306,7 +306,7 @@ function Loaded({
   // The playing page keeps its tab as the track changes; a pinned page
   // keeps each node's, so going back in place finds the tab it had.
   const pinned = usePhoneNodeTab(node.id)
-  const [followed, setFollowed] = useState<DetailsTabV4 | null>(null)
+  const [followed, setFollowed] = useState<TabName | null>(null)
   const chosen = follows ? followed : pinned.tab
   const setChosen = follows ? setFollowed : pinned.setTab
   const tab = resolveTab(tabs, chosen)
@@ -935,11 +935,11 @@ function useScrollPlaces(
   scrollerRef: RefObject<HTMLDivElement | null>,
   sentinelRef: RefObject<HTMLDivElement | null>,
   id: number,
-  tab: DetailsTabV4,
+  tab: TabName,
   stick: number,
 ) {
   const places = useRef(new Map<number, number>())
-  const last = useRef<{ id: number; tab: DetailsTabV4; top: number } | null>(null)
+  const last = useRef<{ id: number; tab: TabName; top: number } | null>(null)
   useEffect(() => {
     const scroller = scrollerRef.current
     if (!scroller) return

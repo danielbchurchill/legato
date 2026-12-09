@@ -1,4 +1,4 @@
-import type { DetailsTabV4 } from '../../shell/panels'
+import type { DetailsTab } from '../../shell/panels'
 import { creditedElsewhere, type PersonWorksData } from './personWorksData'
 
 /* Which tabs a node has in the details panel (DESIGN.md, "Legato v4" › One
@@ -12,7 +12,7 @@ import { creditedElsewhere, type PersonWorksData } from './personWorksData'
  * record gains works with after their tracks, which then list everything
  * they worked on (DESIGN.md, "People"). */
 
-export const TAB_LABEL: Record<DetailsTabV4, string> = {
+export const TAB_LABEL: Record<DetailsTab, string> = {
   next: 'up next',
   lyrics: 'lyrics',
   tracks: 'tracks',
@@ -22,7 +22,7 @@ export const TAB_LABEL: Record<DetailsTabV4, string> = {
   details: 'details',
 }
 
-export function tabsFor(type: string, playing: boolean, works: PersonWorksData | null = null): DetailsTabV4[] {
+export function tabsFor(type: string, playing: boolean, works: PersonWorksData | null = null): DetailsTab[] {
   switch (type) {
     case 'recording':
       return playing ? ['next', 'lyrics', 'credits', 'details'] : ['lyrics', 'credits', 'details']
@@ -39,6 +39,6 @@ export function tabsFor(type: string, playing: boolean, works: PersonWorksData |
 
 /** The tab a visit shows: the one chosen there, if this node has it, or
  * else the node's first. */
-export function resolveTab(tabs: readonly DetailsTabV4[], chosen: DetailsTabV4 | null): DetailsTabV4 {
+export function resolveTab(tabs: readonly DetailsTab[], chosen: DetailsTab | null): DetailsTab {
   return chosen != null && tabs.includes(chosen) ? chosen : tabs[0]
 }

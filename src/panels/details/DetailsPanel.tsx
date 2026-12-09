@@ -4,7 +4,7 @@ import { ErrorBoundary, RenderError } from '../../ui/ErrorBoundary'
 import { ScrollArea } from '../../ui/ScrollArea'
 import { useGraph } from '../../canvas/graphContext'
 import { Skeleton } from '../../ui/Skeleton'
-import type { DetailsTabV4 } from '../../shell/panels'
+import type { DetailsTab as TabName } from '../../shell/panels'
 import type { usePlayback } from '../../playback/usePlayback'
 import { CoverPicker } from '../CoverPicker'
 import { useJsonState, useNodeDetails, type NodeDetailsData, type TracklistEntry } from '../nodeDetailsData'
@@ -83,7 +83,7 @@ function useShown(visit: Visit | null, shownId: number | null, playback: Playbac
  * for, for a moment, unless someone scrolls first. */
 function useScrollPlace(
   scrollerRef: { current: HTMLDivElement | null },
-  place: { key: number; id: number; tab: DetailsTabV4; scroll: number },
+  place: { key: number; id: number; tab: TabName; scroll: number },
   /** Changes when the scroller is another element (the lyrics have their own). */
   scrollerKey: string,
 ) {

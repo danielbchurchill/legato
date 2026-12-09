@@ -227,9 +227,8 @@ export function useMapModeKeys(mode: MapMode, setMode: (mode: MapMode) => void, 
 /* ---- Commands in search (#641) ------------------------------------------------------- */
 
 /* Each is the toolbar's button, as a command. They show on the map, and
- * only where the map has its modes: the desktop's, until the phone's tools
- * arrive (the phone's follow-up to #644) and its search context carries them
- * too. */
+ * only where the search context carries the map's modes: the desktop's, and
+ * the phone's since its map tools arrived (#644, phone/PhoneShell.tsx). */
 const onTheMap = (ctx: { viewMode: string; mapMode?: MapMode; actions: { setMapMode?: unknown } }) =>
   ctx.viewMode === 'map' && ctx.mapMode != null && ctx.actions.setMapMode != null
 

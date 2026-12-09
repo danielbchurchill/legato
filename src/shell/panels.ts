@@ -64,11 +64,6 @@ export function railOwner(view: LeftView | null): RailItem | null {
   }
 }
 
-/** The phone sheet's node-detail tabs (src/phone/nodeDetail.ts), still v2's.
- * The desktop's details panel has v4's (DetailsTabV4) since #635; this goes,
- * and DetailsTabV4 takes its name, when the phone's details move to v4 (W11). */
-export type DetailsTab = 'overview' | 'tracks' | 'credits' | 'metadata'
-
 /* Legato v4 (#633): the types the v4 briefs share, agreed up front so they
  * can be built side by side.
  *
@@ -80,7 +75,7 @@ export type DetailsFocus = { kind: 'playing' } | { kind: 'node'; id: number }
 
 /** The details panel's tabs. Which of them a node has depends on what it is
  * (DESIGN.md, "Legato v4" › One details panel). */
-export type DetailsTabV4 = 'next' | 'lyrics' | 'tracks' | 'albums' | 'credits' | 'works' | 'details'
+export type DetailsTab = 'next' | 'lyrics' | 'tracks' | 'albums' | 'credits' | 'works' | 'details'
 
 /** What the map is doing besides being looked at: following the playing
  * track, drawing the queue as a route and the listening trail, and whether

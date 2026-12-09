@@ -7,15 +7,14 @@ import { ToastProvider } from '../ui/Toast'
 import { ToastContext } from '../ui/toastContext'
 import type { MenuAction } from '../ui/useMenu'
 import { DeleteMusicHost } from './DeleteMusic'
-import { DeleteNodeButton } from './DeleteNodeButton'
 import { useMusicActions, type MusicTarget, type QueueTracks } from './musicActions'
 import { closeDeleteRequest, requestDelete, type DeletePreview } from './trashApi'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-/* Deleting a track or an album (#593): the row menu's item and the details'
- * button, only for the owner; the confirmation that names what goes; and
- * the toast after it, with undo. */
+/* Deleting a track or an album (#593): the row menu's item, only for the
+ * owner, which the details panel's more menu shows too (#635); the
+ * confirmation that names what goes; and the toast after it, with undo. */
 
 const OWNER: AccountUser = { role: 'owner', provider: 'local', displayName: null, email: null }
 const LEGACY: AccountUser = { role: 'legacy', provider: 'github', displayName: 'Sam', email: null }
@@ -153,21 +152,6 @@ describe('the delete item', () => {
   it('is offered to no other account', () => {
     expect(labels(LEGACY, TRACK)).not.toContain('delete')
     expect(labels(null, ALBUM)).not.toContain('delete')
-  })
-
-  it("is a button on a track's and an album's details, for the owner only", () => {
-    mount(OWNER, [
-      createElement(DeleteNodeButton, { key: 'a', node: { id: 2, type: 'release', title: 'Night Ferry' } }),
-      createElement(DeleteNodeButton, { key: 't', node: { id: 7, type: 'recording', title: 'Harbour Lights' } }),
-      createElement(DeleteNodeButton, { key: 'r', node: { id: 9, type: 'artist', title: 'The Crossing' } }),
-    ])
-    expect([...document.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Delete this album',
-      'Delete this track',
-    ])
-    act(() => root!.unmount())
-    mount(LEGACY, createElement(DeleteNodeButton, { node: { id: 2, type: 'release', title: 'Night Ferry' } }))
-    expect(document.querySelectorAll('button[aria-label^="Delete"]')).toHaveLength(0)
   })
 })
 
