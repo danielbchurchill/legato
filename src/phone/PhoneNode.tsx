@@ -350,14 +350,17 @@ function Loaded({
       break
     case 'lyrics':
       body = (
-        <Lyrics
+        <>
+          {playing && <LyricsLead scrollerRef={scrollerRef} tabsRef={tabsRef} stick={stick} />}
+          <Lyrics
           panel
           wide
           follow={playing}
           nodeId={node.id}
           positionMs={playing ? playback.status.positionMs : 0}
           scroller={scrollerRef as RefObject<HTMLElement | null>}
-        />
+          />
+        </>
       )
       break
     case 'tracks':
@@ -889,6 +892,40 @@ function useCollapse({ scrollerRef, sentinelRef, tabsRef, bodyRef, stripRef, sti
       observer?.disconnect()
     }
   }, [scrollerRef, sentinelRef, tabsRef, bodyRef, stripRef, stick, reduced, collapsing])
+}
+
+/** The space over the playing track's lyrics. The follow puts the sung
+ * line's middle a third of the way down the page's scroller
+ * (useLyricsFollow), so the lyrics start low enough that the first line
+ * is there just as the header has collapsed, less the list's own 18px and
+ * half a 30px line; following the song then keeps it collapsed, as
+ * PhoneLyrics draws it. Before the first line the page sits at its top.
+ * Sized in a layout effect of its own, ahead of the lyrics' follow. */
+function LyricsLead({
+  scrollerRef,
+  tabsRef,
+  stick,
+}: {
+  scrollerRef: RefObject<HTMLDivElement | null>
+  tabsRef: RefObject<HTMLDivElement | null>
+  stick: number
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current
+    const tabs = tabsRef.current
+    const lead = ref.current
+    if (!scroller || !tabs || !lead) return
+    const size = () => {
+      lead.style.height = `${Math.max(0, Math.round(scroller.clientHeight / 3 - stick - tabs.offsetHeight - 18 - 15))}px`
+    }
+    size()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(size)
+    observer.observe(scroller)
+    return () => observer.disconnect()
+  }, [scrollerRef, tabsRef, stick])
+  return <div ref={ref} aria-hidden="true" />
 }
 
 /** Where each node was scrolled to, kept as the page moves in place, and

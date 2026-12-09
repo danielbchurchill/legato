@@ -47,9 +47,9 @@ vi.mock('./NodeCardSheet', async () => {
   const { useLayoutEffect } = await import('react')
   return {
     CARD_GAP: 8,
-    NodeCardSheet: ({ nodeId, onHeight }: { nodeId: number; onHeight: (h: number) => void }) => {
+    NodeCardSheet: ({ nodeId, onHeight, onDetails }: { nodeId: number; onHeight: (h: number) => void; onDetails: () => void }) => {
       useLayoutEffect(() => onHeight(146), [onHeight])
-      return createElement('section', { 'data-map-card': '', 'aria-label': `card ${nodeId}` })
+      return createElement('section', { 'data-map-card': '', 'aria-label': `card ${nodeId}` }, createElement('button', { onClick: onDetails }, 'details'))
     },
   }
 })
@@ -320,6 +320,13 @@ describe('a node on the map (#644)', () => {
     act(() => holdPhoneNode(5))
     expect(container.querySelector('section[aria-label="tools 5"]')).not.toBeNull()
     expect(props.onCentreNode).toHaveBeenLastCalledWith(5, { bottomInset: 8 + 116 + 8 + 230, topInset: 72 })
+  })
+
+  it("opens the playing track's page from the card's details on the playing node", () => {
+    const { container } = render(fakePlayback('Low Tide'))
+    act(() => openPhoneNode(7))
+    act(() => container.querySelector<HTMLButtonElement>('section[aria-label="card 7"] button')!.click())
+    expect(history.state).toMatchObject({ legatoPhone: { stacks: { map: [{ kind: 'card', id: 7 }, { kind: 'page', page: 'now-playing' }] } } })
   })
 
   it('closes the card on a tap on the empty map, and selects nothing', async () => {

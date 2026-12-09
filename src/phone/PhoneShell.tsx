@@ -310,6 +310,9 @@ export function PhoneShell({
   }, [commandContext, onFitMap])
 
   const openYou = () => pushPhonePage('you')
+  // "details" on the card: the node's page, or for the playing track, the
+  // playing track's page, which follows the music on.
+  const openDetails = (id: number) => (id === playingId ? openPlaying() : openPhoneNode(id, { push: true }))
   const openNode = (id: number) => openPhoneNode(id, { push: true })
   const openPlaylist = (playlistId: number) => pushPhoneEntry({ kind: 'playlist', playlistId })
   const rootShows = (t: PhoneTab) => tab === t && top == null
@@ -359,7 +362,7 @@ export function PhoneShell({
                   playback={playback}
                   onHeight={measureCard}
                   onClose={popPhonePage}
-                  onDetails={() => openPhoneNode(card.id, { push: true })}
+                  onDetails={() => openDetails(card.id)}
                 />
               ) : (
                 <NodeCardSheet
@@ -369,7 +372,7 @@ export function PhoneShell({
                   playback={playback}
                   onHeight={measureCard}
                   onClose={popPhonePage}
-                  onDetails={() => openPhoneNode(card.id, { push: true })}
+                  onDetails={() => openDetails(card.id)}
                 />
               ))}
           </div>
