@@ -8,6 +8,8 @@ import type { AttentionRow } from './libraryHealth'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const health = vi.hoisted(() => ({ rows: null as AttentionRow[] | null }))
+// The newest session GET /plays/history?scope=session sends.
+const history = vi.hoisted(() => ({ sessions: [] as { startedAt: string; plays: unknown[] }[] }))
 vi.mock('./libraryHealth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./libraryHealth')>()),
   useAttention: () => ({ rows: health.rows, fixes: null, written: null }),
@@ -34,6 +36,11 @@ beforeEach(() => {
     'matchMedia',
     vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })),
   )
+  history.sessions = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(JSON.stringify({ sessions: history.sessions }), { status: 200, headers: { 'Content-Type': 'application/json' } })),
+  )
 })
 
 afterEach(() => {
@@ -45,7 +52,14 @@ afterEach(() => {
 const OWNER = { role: 'owner', provider: 'password', displayName: 'Robin', email: null } as AccountUser
 
 function render() {
-  const handlers = { onOpenAccount: vi.fn(), onOpenHealth: vi.fn(), onOpenSettings: vi.fn() }
+  const handlers = {
+    onOpenAccount: vi.fn(),
+    onOpenHealth: vi.fn(),
+    onOpenSettings: vi.fn(),
+    onOpenHistory: vi.fn(),
+    onOpenInsights: vi.fn(),
+    onOpenFolders: vi.fn(),
+  }
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
@@ -60,8 +74,8 @@ function render() {
 }
 
 describe('You', () => {
-  it('holds the account, the connection, Library health and Settings, under "You"', () => {
-    const { container, button, onOpenAccount, onOpenHealth, onOpenSettings } = render()
+  it('holds the account, the connection, and the rail\'s places, under "You"', () => {
+    const { container, button, onOpenAccount, onOpenHealth, onOpenSettings, onOpenHistory, onOpenInsights, onOpenFolders } = render()
     expect(container.querySelector('h1')?.textContent).toBe('You')
     expect(container.querySelector('h1')?.className).toContain('text-display')
     const account = button('Account: Robin')
@@ -73,9 +87,26 @@ describe('You', () => {
     expect(onOpenAccount).toHaveBeenCalledOnce()
     expect(onOpenHealth).toHaveBeenCalledOnce()
     expect(onOpenSettings).toHaveBeenCalledOnce()
-    // History, Insights and "Folders and tags" come with their pages (#644).
-    for (const missing of ['History', 'Insights', 'Folders and tags']) expect(container.textContent).not.toContain(missing)
+    // #644: History, Insights and Folders and tags, in the board's order.
+    const places = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim()).slice(2)
+    expect(places.map((p) => p?.replace(/\d.*$/, ''))).toEqual(['History', 'Library health', 'Insights', 'Folders and tags', 'Settings'])
+    act(() => button('History').click())
+    act(() => button('Insights').click())
+    act(() => button('Folders and tags').click())
+    expect(onOpenHistory).toHaveBeenCalledOnce()
+    expect(onOpenInsights).toHaveBeenCalledOnce()
+    expect(onOpenFolders).toHaveBeenCalledOnce()
+    // What stays on the desktop, as DESIGN.md lists it.
     expect(container.textContent).toContain('Only what belongs to a computer stays there')
+    expect(container.textContent).toContain('the mini-map and volume levelling')
+  })
+
+  it("says how many tracks the newest session has had while it's from today or yesterday", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 8, 22, 0), toFake: ['Date'] })
+    history.sessions = [{ startedAt: new Date(2026, 11, 8, 20, 58).toISOString(), plays: new Array(10).fill({}) }]
+    const { button } = render()
+    await vi.waitFor(() => expect(button('History').textContent).toBe('History10 tracks tonight'))
+    vi.useRealTimers()
   })
 
   it('names where this device reaches the server, and opens the explanation', () => {
