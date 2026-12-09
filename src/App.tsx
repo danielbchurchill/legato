@@ -632,6 +632,8 @@ function Workspace({
           }}
           onSelectNode={setSelectedNodeId}
           onCentreNode={(id, options) => canvasRef.current?.centreNodeAbove(id, options)}
+          onFitMap={() => canvasRef.current?.fitMap()}
+          commandContext={commandContext}
           selectedNodeId={selectedNodeId}
           settings={settings}
           updateSettings={updateSettings}

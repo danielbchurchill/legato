@@ -1,4 +1,5 @@
-/* The phone sheet's arithmetic (#389), kept apart from the component so the
+/* The phone sheet's arithmetic (#389), the map options' sheet since Legato
+ * v4 (#643), kept apart from the component so the
  * gesture's decisions can be tested on their own: where each detent sits,
  * where a release lands, and when a drag in the content moves the sheet
  * rather than scrolling it.
@@ -15,10 +16,8 @@ export const DETENTS: readonly Detent[] = ['peek', 'medium', 'large']
 export type DetentHeights = Record<Detent, number>
 
 /* Large leaves this strip of map under the status bar (the handoff's
- * "status bar + 64"). Search's results leave a little more, under its
- * field ("status bar + 70"). */
+ * "status bar + 64"). */
 export const LARGE_TOP_GAP = 64
-export const SEARCH_TOP_GAP = 70
 /* Medium puts the sheet's top edge this far down the viewport: the
  * handoff's node detail frame draws it at 40% of the screen's height. */
 export const MEDIUM_TOP_FRACTION = 0.4
@@ -28,17 +27,14 @@ export function detentHeights({
   safeTop,
   safeBottom,
   peekContent,
-  largeTopGap = LARGE_TOP_GAP,
 }: {
   viewportHeight: number
   safeTop: number
   safeBottom: number
-  /** The header and the peek line, measured: what peek has to show. */
+  /** The header, measured: what peek has to show. */
   peekContent: number
-  /** How much map large leaves under the status bar. */
-  largeTopGap?: number
 }): DetentHeights {
-  const large = Math.max(0, viewportHeight - safeTop - largeTopGap)
+  const large = Math.max(0, viewportHeight - safeTop - LARGE_TOP_GAP)
   // Peek clears the home indicator or gesture bar.
   const peek = Math.min(large, peekContent + safeBottom)
   const medium = Math.min(large, Math.max(peek, viewportHeight - Math.round(viewportHeight * MEDIUM_TOP_FRACTION)))
@@ -131,11 +127,4 @@ export const DRAG_SLOP = 6
 export function contentDragMovesSheet({ detent, dy, scrolledToTop }: { detent: Detent; dy: number; scrolledToTop: boolean }): boolean {
   if (dy < 0) return detent !== 'large'
   return scrolledToTop
-}
-
-/** Whether a drag that asks for `next` from `current` opens up next at
- * large instead: dragging the mini player up does, as the handoff's screen 6
- * has it. A drag that starts anywhere else, or goes down, keeps its tab. */
-export function dragOpensUpNext({ current, next, fromMiniPlayer }: { current: Detent; next: Detent; fromMiniPlayer: boolean }): boolean {
-  return fromMiniPlayer && DETENTS.indexOf(next) > DETENTS.indexOf(current)
 }

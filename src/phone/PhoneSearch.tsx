@@ -1,27 +1,38 @@
-import { useMemo, useRef, type ReactNode, type RefObject } from 'react'
+import { useMemo, type ReactNode, type RefObject } from 'react'
 import { CoverArt } from '../ui/CoverArt'
 import { Icon } from '../ui/Icon'
 import { PlayCircle } from '../ui/PlayCircle'
 import { SectionLabel } from '../ui/SectionLabel'
 import { formatDuration, plural } from '../ui/format'
 import { useGraph, type GraphData } from '../canvas/graphContext'
+import { PhoneCommandList } from '../search/CommandRow'
+import { runCommand, useCommandRows, type CommandContext, type CommandRow } from '../search/commands'
+import { addRecentSearch, useRecentSearches } from '../search/recents'
 import { playItem, useReleaseYears, useSearchRelations, type Group, type Item, type SearchRelations } from '../search/searchData'
 import type { usePlayback } from '../playback/usePlayback'
 import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
+import { PageScroller, TabHeader } from './PhonePage'
 import type { PhoneSearchState } from './searchState'
 
-/* Search on the phone (#389, Legato Mobile v2 screen 4). A tap on the
- * capsule over the map turns it into a solid field, with Cancel beside it,
- * and the sheet comes up under it with the results. It's the palette's
+/* The phone's search tab (#389; Legato v4, #643). A full-height page: the
+ * header, "Search" with the avatar opposite, a 44px field across the width
+ * with its text at 16px, and the results under it. It's the palette's
  * search (searchData.ts): the same matches, ranked the same way, with the
- * same top result, laid out as the handoff draws it. Under the top result,
- * the palette's groups in the palette's order (#463): artists, albums,
- * tracks, producers (the producers and engineers credited on tracks), then
- * playlists.
+ * same top result. Under the top result, the palette's groups in the
+ * palette's order (#463): artists, albums, tracks, producers (the producers
+ * and engineers credited on tracks), then playlists.
  *
- * Search is an overlay in the sheet (navigation.ts), so back closes it as
- * Cancel does, and back from a result opened from it comes back to it with
- * the query still there. Enter opens the top result. */
+ * The field takes the focus in the tap that selects the tab (PhoneShell),
+ * so iOS raises the keyboard. A result pushes its details on this tab, so
+ * back comes back to the results with the query still there. Enter opens
+ * the top result.
+ *
+ * It runs commands too, the palette's (#641, search/commands.ts): an empty
+ * query lists the recent searches (search/recents.ts, the store the palette
+ * keeps) and then commands, the most recently run first; ">" first lists
+ * commands alone; and a music query ends with the commands it matches. A
+ * toggle flips and stays; any other command runs, and the field empties as
+ * the palette closes. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -33,69 +44,115 @@ const GROUP_LABEL: Record<Group['type'], string> = {
   playlist: 'playlists',
 }
 
-type SearchFieldProps = {
+type SearchTabProps = {
   search: PhoneSearchState
-  onCancel: () => void
-  /** Enter: open the top result. */
-  onSubmit: () => void
-  inputRef?: RefObject<HTMLInputElement | null>
+  playback: Playback
+  onOpenYou: () => void
+  /** The field, which the shell focuses as the tab opens. */
+  inputRef: RefObject<HTMLInputElement | null>
+  onOpenNode: (id: number) => void
+  onOpenPlaylist: (id: number) => void
+  /** What commands read and run against, with the phone's own actions
+   * (PhoneShell). The tab adds its top result. */
+  commandContext: Omit<CommandContext, 'topResult'>
 }
 
-/* The capsule as a field: solid, with a 1.5px accent border and an accent
- * caret, 6px under the status bar where the capsule was. Its 16px text is
- * the smallest iOS focuses without zooming the page. */
-export function SearchField({ search, onCancel, onSubmit, inputRef }: SearchFieldProps) {
-  const ownRef = useRef<HTMLInputElement>(null)
-  const ref = inputRef ?? ownRef
+/** The search tab's root. */
+export function SearchTab({ search, playback, onOpenYou, inputRef, onOpenNode, onOpenPlaylist, commandContext }: SearchTabProps) {
+  const graph = useGraph()
+  const { top } = search
+  const topResult = top && top.kind !== 'playlist' ? (graph.byId.get(top.id) ?? null) : null
+  const ctx: CommandContext = { ...commandContext, topResult }
+  const { commandsOnly, rows } = useCommandRows(search.query, ctx)
+  const open = (item: Item) => {
+    addRecentSearch(item)
+    if (item.kind === 'playlist') onOpenPlaylist(item.id)
+    else onOpenNode(item.id)
+  }
+  // A toggle stays, to show its new state. Anything else is done with
+  // search, as the palette closes: the field empties and lets go.
+  const run = (row: CommandRow) => {
+    if (runCommand(row.command, ctx) === 'stays') return
+    search.setQuery('')
+    inputRef.current?.blur()
+  }
+  const submit = () => {
+    if (commandsOnly) {
+      if (rows[0]) run(rows[0])
+    } else if (top) open(top)
+  }
   return (
-    <div className="absolute inset-x-[16px] top-[calc(env(safe-area-inset-top)+6px)] z-[25] flex items-center gap-[12px]">
-      <div
-        className="flex h-[48px] min-w-0 flex-1 items-center gap-[10px] rounded-[24px] border-[1.5px] border-[var(--color-accent)] bg-[var(--color-solid)] pr-[8px] pl-[16px]"
-        style={{ boxShadow: 'var(--shadow-sm)' }}
-      >
-        <Icon name="search" size={20} className="shrink-0 text-[var(--color-ink)]" />
-        <input
-          ref={ref}
-          autoFocus
-          type="text"
-          aria-label="Search artists, albums, people"
-          placeholder="Search artists, albums, people"
-          enterKeyHint="search"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-          value={search.query}
-          onChange={(e) => search.setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              onSubmit()
-            } else if (e.key === 'Escape') {
-              e.preventDefault()
-              onCancel()
-            }
-          }}
-          className="h-full min-w-0 flex-1 bg-transparent text-[16px] leading-[20px] text-[var(--color-ink)] caret-[var(--color-accent)] outline-none placeholder:text-[var(--color-ink-3)]"
-        />
-        {search.query !== '' && (
-          // 32px, in a 44px target.
-          <button
-            type="button"
-            aria-label="Clear search"
-            onClick={() => {
-              search.setQuery('')
-              ref.current?.focus()
-            }}
-            className="relative grid size-[32px] shrink-0 place-items-center rounded-full bg-[var(--color-wash-2)] text-[var(--color-ink-2)] before:absolute before:-inset-[6px] before:content-['']"
-          >
-            <Icon name="cancel" size={14} />
-          </button>
-        )}
+    <>
+      <TabHeader title="Search" onOpenYou={onOpenYou} />
+      <div className="shrink-0 px-[16px] pt-[8px] pb-[4px]">
+        <SearchField search={search} inputRef={inputRef} onSubmit={submit} />
       </div>
-      <button type="button" onClick={onCancel} className="h-[44px] shrink-0 text-heading text-[var(--color-accent)]">
-        Cancel
-      </button>
-    </div>
+      <PageScroller>
+        <SearchResultsList
+          search={search}
+          playback={playback}
+          onOpenNode={onOpenNode}
+          onOpenPlaylist={onOpenPlaylist}
+          commands={{ commandsOnly, rows, onRun: run }}
+        />
+      </PageScroller>
+    </>
+  )
+}
+
+type SearchFieldProps = {
+  search: PhoneSearchState
+  /** Enter: open the top result. */
+  onSubmit: () => void
+  inputRef: RefObject<HTMLInputElement | null>
+}
+
+/* The phone's text field (TextField's lg well): 44px, sunk into the page,
+ * its text at 16px, the smallest iOS focuses without zooming the page. The
+ * well is the field's label, so a tap on its border lands in the field too.
+ * A clear button shows while there's something to clear. Escape clears it,
+ * then lets the field go. */
+export function SearchField({ search, onSubmit, inputRef }: SearchFieldProps) {
+  return (
+    <label className="focus-ring-well flex h-[44px] min-w-0 items-center gap-[6px] rounded-[var(--radius-control)] border border-[var(--color-line)] bg-[var(--color-sunken)] pr-[6px] pl-[12px] transition-[border-color] duration-[var(--motion-fast)]">
+      <input
+        ref={inputRef}
+        type="text"
+        aria-label="Search music and people, or run a command"
+        placeholder="Music, people, or a command"
+        enterKeyHint="search"
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        value={search.query}
+        onChange={(e) => search.setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            onSubmit()
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            if (search.query !== '') search.setQuery('')
+            else e.currentTarget.blur()
+          }
+        }}
+        className="h-full min-w-0 flex-1 bg-transparent text-[16px] leading-[20px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-3)]"
+      />
+      {search.query !== '' && (
+        // 28px, in a 44px target.
+        <button
+          type="button"
+          aria-label="Clear search"
+          onClick={() => {
+            search.setQuery('')
+            inputRef.current?.focus()
+          }}
+          className="touch-target grid size-[28px] shrink-0 place-items-center rounded-full bg-[var(--color-wash-2)] text-[var(--color-ink-2)]"
+        >
+          <Icon name="cancel" size={14} />
+        </button>
+      )}
+    </label>
   )
 }
 
@@ -104,17 +161,33 @@ type SearchResultsProps = {
   playback: Playback
   onOpenNode: (id: number) => void
   onOpenPlaylist: (id: number) => void
-  /** After a play from the results: back to the map, with the player. */
-  onPlayed: () => void
+  /** The commands the query asks for (useCommandRows), and running one. */
+  commands?: { commandsOnly: boolean; rows: readonly CommandRow[]; onRun: (row: CommandRow) => void }
 }
 
-/* The results, in the sheet. */
-export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist, onPlayed }: SearchResultsProps) {
+const NO_COMMANDS = { commandsOnly: false, rows: [], onRun: () => undefined }
+
+/* What's under the field: the recent searches and commands for an empty
+ * query, commands alone after ">", and otherwise the results, then the
+ * commands they match. */
+export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist, commands = NO_COMMANDS }: SearchResultsProps) {
   const graph = useGraph()
   const relations = useSearchRelations()
   const { query, results, top, groups } = search
   const people = usePeopleFacts(graph, relations)
-  const shown = [...(top ? [top] : []), ...groups.flatMap((g) => g.rows)]
+  const { commandsOnly, rows: commandRows, onRun } = commands
+  const empty = !commandsOnly && !query.trim()
+  // The last results opened from search, on an empty query, while the
+  // library still has them, as the palette lists them.
+  const allRecents = useRecentSearches()
+  const recents = empty
+    ? allRecents.filter((item) =>
+        item.kind === 'playlist'
+          ? results.playlists.length === 0 || results.playlists.some((p) => p.id === item.id)
+          : graph.byId.has(item.id),
+      )
+    : []
+  const shown = empty ? recents : [...(top ? [top] : []), ...groups.flatMap((g) => g.rows)]
   const years = useReleaseYears(shown.filter((item) => item.kind === 'release').map((item) => item.id))
   // A held track or album opens its menu (TrackHoldMenu.tsx, #588); a tap
   // still opens it.
@@ -126,7 +199,11 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
         ? holdAlbumProps(item.id, item.title)
         : {}
 
-  const open = (item: Item) => (item.kind === 'playlist' ? onOpenPlaylist(item.id) : onOpenNode(item.id))
+  const open = (item: Item) => {
+    addRecentSearch(item)
+    if (item.kind === 'playlist') onOpenPlaylist(item.id)
+    else onOpenNode(item.id)
+  }
 
   const subtitle = (item: Item): string => {
     const node = graph.byId.get(item.id)
@@ -150,18 +227,60 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
     }
   }
 
-  if (!query.trim()) {
-    return <p className="px-[20px] pt-[12px] text-secondary text-[var(--color-ink-3)]">Artists, albums, tracks and people</p>
-  }
+  const row = (item: Item) => (
+    <ResultRow
+      key={item.key}
+      item={item}
+      subtitle={subtitle(item)}
+      trailing={
+        item.kind === 'recording'
+          ? formatDuration(graph.byId.get(item.id)?.canonical_duration_ms)
+          : item.kind === 'credit'
+            ? plural(people.credit(item.id).tracks, 'track')
+            : null
+      }
+      holdProps={holdProps(item)}
+      onOpen={() => open(item)}
+    />
+  )
 
-  if (results.hits != null && !results.pending && results.items.length === 0) {
+  // Commands as the palette lists them, in 52px rows: a glyph, the title,
+  // a toggle's state at the right, and no keys.
+  const commandSection = (first: boolean) =>
+    commandRows.length > 0 && (
+      <section aria-label="commands" className="flex flex-col">
+        <GroupLabel first={first}>commands</GroupLabel>
+        <div className="px-[4px]">
+          <PhoneCommandList rows={commandRows} onRun={onRun} />
+        </div>
+      </section>
+    )
+
+  if (empty || commandsOnly) {
+    const text = query.trim().slice(1).trim()
+    if (recents.length === 0 && commandRows.length === 0) {
+      return commandsOnly && text ? (
+        <Nothing title={`No commands match “${text}”`} body="Try another word, or leave out the “>” to look for music." />
+      ) : (
+        <p className="px-[20px] pt-[12px] text-secondary text-[var(--color-ink-3)]">Artists, albums, tracks and people</p>
+      )
+    }
     return (
-      <div className="flex flex-col items-center gap-[8px] px-[24px] pt-[40px] pb-[40px] text-center">
-        <Icon name="search" size={28} className="text-[var(--color-ink-3)]" />
-        <span className="text-heading text-[var(--color-ink)]">No matches for “{query.trim()}”</span>
-        <span className="text-secondary text-[var(--color-ink-2)]">Try fewer words, or part of an artist or album name.</span>
+      <div ref={holdRef} className="flex flex-col px-[16px] pb-[20px] [-webkit-touch-callout:none]">
+        {recents.length > 0 && (
+          <section aria-label="recent" className="flex flex-col">
+            <GroupLabel first>recent</GroupLabel>
+            {recents.map(row)}
+          </section>
+        )}
+        {commandSection(recents.length === 0)}
+        {menu}
       </div>
     )
+  }
+
+  if (results.hits != null && !results.pending && results.items.length === 0 && commandRows.length === 0) {
+    return <Nothing title={`No matches for “${query.trim()}”`} body="Try fewer words, or part of an artist or album name." />
   }
 
   return (
@@ -187,8 +306,8 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
                 label={`Play ${top.title}`}
                 disabled={playback.queueBusy}
                 onClick={() => {
+                  addRecentSearch(top)
                   playItem(top, playback, graph, relations)
-                  onPlayed()
                 }}
               />
             )}
@@ -200,31 +319,28 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
         .map((group) => (
           <section key={group.type} aria-label={GROUP_LABEL[group.type]} className="flex flex-col">
             <GroupLabel>{GROUP_LABEL[group.type]}</GroupLabel>
-            {group.rows.map((item) => (
-              <ResultRow
-                key={item.key}
-                item={item}
-                subtitle={subtitle(item)}
-                trailing={
-                  item.kind === 'recording'
-                    ? formatDuration(graph.byId.get(item.id)?.canonical_duration_ms)
-                    : item.kind === 'credit'
-                      ? plural(people.credit(item.id).tracks, 'track')
-                      : null
-                }
-                holdProps={holdProps(item)}
-                onOpen={() => open(item)}
-              />
-            ))}
+            {group.rows.map(row)}
           </section>
         ))}
+      {commandSection(top == null && groups.every((group) => group.rows.length === 0))}
       {menu}
     </div>
   )
 }
 
+/* Nothing found, said in the middle of the page. */
+function Nothing({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="flex flex-col items-center gap-[8px] px-[24px] pt-[40px] pb-[40px] text-center">
+      <Icon name="search" size={28} className="text-[var(--color-ink-3)]" />
+      <span className="text-heading text-[var(--color-ink)]">{title}</span>
+      <span className="text-secondary text-[var(--color-ink-2)]">{body}</span>
+    </div>
+  )
+}
+
 /* The handoff's group labels: 12/500 ink-2, 16px above each group but the
- * first, which sits 4px under the handle's row. */
+ * first, which sits 4px under the field. */
 function GroupLabel({ children, first = false }: { children: ReactNode; first?: boolean }) {
   return <SectionLabel className={`px-[4px] ${first ? 'pt-[4px] pb-[6px]' : 'pt-[16px] pb-[4px]'}`}>{children}</SectionLabel>
 }

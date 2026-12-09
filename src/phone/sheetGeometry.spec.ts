@@ -4,7 +4,6 @@ import {
   LARGE_TOP_GAP,
   contentDragMovesSheet,
   detentHeights,
-  dragOpensUpNext,
   largeProgress,
   nextDetent,
   peekProgress,
@@ -24,14 +23,6 @@ describe('detentHeights', () => {
     // The sheet's top edge at 40% of 844 (338), so 506 of it shows.
     expect(IPHONE.medium).toBe(844 - 338)
     expect(IPHONE.peek).toBe(171 + 34)
-  })
-
-  it("leaves search's 70px of map at large when asked, with medium and peek where they were", () => {
-    expect(detentHeights({ viewportHeight: 844, safeTop: 54, safeBottom: 34, peekContent: 150, largeTopGap: 70 })).toEqual({
-      peek: 184,
-      medium: 506,
-      large: 720,
-    })
   })
 
   it('keeps the detents in order on a short screen', () => {
@@ -192,18 +183,5 @@ describe('contentDragMovesSheet', () => {
     expect(contentDragMovesSheet({ detent: 'large', dy: 10, scrolledToTop: true })).toBe(true)
     expect(contentDragMovesSheet({ detent: 'large', dy: 10, scrolledToTop: false })).toBe(false)
     expect(contentDragMovesSheet({ detent: 'medium', dy: 10, scrolledToTop: false })).toBe(false)
-  })
-})
-
-describe('dragOpensUpNext', () => {
-  it('opens up next when the mini player is dragged up, to whichever detent', () => {
-    expect(dragOpensUpNext({ current: 'peek', next: 'medium', fromMiniPlayer: true })).toBe(true)
-    expect(dragOpensUpNext({ current: 'peek', next: 'large', fromMiniPlayer: true })).toBe(true)
-    expect(dragOpensUpNext({ current: 'medium', next: 'large', fromMiniPlayer: true })).toBe(true)
-  })
-
-  it('keeps the tab for a drag down, or one that starts anywhere else', () => {
-    expect(dragOpensUpNext({ current: 'large', next: 'peek', fromMiniPlayer: true })).toBe(false)
-    expect(dragOpensUpNext({ current: 'peek', next: 'large', fromMiniPlayer: false })).toBe(false)
   })
 })

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { act, createElement } from 'react'
+import { act, createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
-import type { usePlayback } from '../playback/usePlayback'
 import type { Favourite, PlaylistSummary } from '../panels/collectionsData'
-import { PhoneCollections } from './PhoneCollections'
+import { FavouritesView, PhoneCollections } from './PhoneCollections'
+import { topPhoneEntry } from './navigation'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -88,92 +88,62 @@ async function settle() {
   }
 }
 
-async function render() {
+async function render(node: ReactElement = createElement(PhoneCollections, { onOpenYou: () => undefined })) {
   const container = document.createElement('div')
   document.body.appendChild(container)
-  const onOpenNode = vi.fn()
-  const playback = { playPlaylist: vi.fn(), queueBusy: false, status: { currentRecordingNodeId: null, playing: false } }
   await act(async () => {
     root = createRoot(container)
-    root.render(
-      createElement(
-        GraphDataContext.Provider,
-        { value: GRAPH },
-        createElement(PhoneCollections, { onOpenNode, playback: playback as unknown as ReturnType<typeof usePlayback> }),
-      ),
-    )
+    root.render(createElement(GraphDataContext.Provider, { value: GRAPH }, node))
   })
   await settle()
-  return { container, onOpenNode }
+  return { container }
 }
 
-const tiles = (container: HTMLElement) => [...container.querySelectorAll('[aria-label="Collections"] > li')].map((li) => li.textContent)
+const tiles = (container: HTMLElement) =>
+  [...container.querySelectorAll('[aria-label="Collections"] > li')].map((li) => li.textContent?.trim())
 const button = (container: HTMLElement, text: string) =>
   [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes(text))!
 
-/* jsdom fires popstate for history.back() on a later task, as a browser does. */
-async function back() {
-  await act(async () => {
-    const popped = new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true }))
-    history.back()
-    await popped
-  })
-  await settle()
-}
-
 describe('the phone collections tab', () => {
-  it('counts favourites as one collection, first, then the playlists', async () => {
+  it('heads the page with its title, "new" and the avatar', async () => {
     const { container } = await render()
-    expect(container.textContent).toContain('3 collections')
+    expect(container.querySelector('h1')?.textContent).toBe('Collections')
+    expect(button(container, 'new').className).toContain('h-[36px]')
+    expect(container.querySelector('button[aria-label="You"]')).not.toBeNull()
+  })
+
+  it('counts favourites as one collection, first, then the playlists, under "playlists"', async () => {
+    const { container } = await render()
+    expect(container.textContent).toContain('playlists3')
     expect(tiles(container)).toEqual(['Favourites2 favourites', 'Sunday mornings6 tracks', 'Road trip1 track'])
   })
 
-  it("draws each tile's cover from the server's cells, asking for no tracks", async () => {
+  it("draws Favourites as the heart and each playlist's cover from the server's cells, asking for no tracks", async () => {
     const { container } = await render()
-    const covers = [...container.querySelectorAll('[aria-label="Collections"] > li')].map((li) =>
-      [...li.querySelectorAll('img')].map((img) => new URL(img.src).pathname.replace(/^.*\/api\/v1/, '')),
-    )
-    expect(covers).toEqual([
-      ['/nodes/11/cover', '/nodes/10/cover'],
-      ['/nodes/21/cover', '/nodes/22/cover', '/nodes/23/cover', '/nodes/24/cover'],
-      ['/nodes/25/cover'],
-    ])
+    const tilesNow = [...container.querySelectorAll('[aria-label="Collections"] > li')]
+    const covers = tilesNow.map((li) => [...li.querySelectorAll('img')].map((img) => new URL(img.src).pathname.replace(/^.*\/api\/v1/, '')))
+    expect(covers).toEqual([[], ['/nodes/21/cover', '/nodes/22/cover', '/nodes/23/cover', '/nodes/24/cover'], ['/nodes/25/cover']])
+    // The heart, filled, in the accent, on wash-2.
+    const art = tilesNow[0].querySelector<HTMLElement>('[class*="aspect-square"]')!
+    expect(art.querySelector('svg')).not.toBeNull()
+    expect(art.className).toContain('text-[var(--color-accent)]')
+    expect(art.className).toContain('bg-[var(--color-wash-2)]')
     expect(asked.some((route) => /^\/playlists\/\d+\/tracks$/.test(route))).toBe(false)
   })
 
   it('leaves favourites out when there are none', async () => {
     favourites = []
     const { container } = await render()
-    expect(container.textContent).toContain('2 collections')
+    expect(container.textContent).toContain('playlists2')
     expect(tiles(container)).toEqual(['Sunday mornings6 tracks', 'Road trip1 track'])
   })
 
-  it('opens Favourites inside the tab, which the system back leaves', async () => {
-    const { container, onOpenNode } = await render()
-    await act(async () => button(container, 'Favourites').click())
-    await settle()
-    const list = container.querySelector('ul[aria-label="Favourites"]')!
-    expect(list.textContent).toContain('Bob Dylan')
-    expect(list.textContent).toContain('album')
-    await act(async () => button(list as HTMLElement, 'Highway 61 Revisited').click())
-    expect(onOpenNode).toHaveBeenCalledWith(11)
-
-    await back()
-    expect(container.querySelector('ul[aria-label="Favourites"]')).toBeNull()
-    expect(container.textContent).toContain('3 collections')
-  })
-
-  it("opens a playlist on the desktop's page, whose back leaves it", async () => {
+  it('pushes Favourites and a playlist as pages on the tab', async () => {
     const { container } = await render()
+    await act(async () => button(container, 'Favourites').click())
+    expect(topPhoneEntry()).toEqual({ kind: 'favourites' })
     await act(async () => button(container, 'Road trip').click())
-    await settle()
-    expect(history.state).toMatchObject({ legatoSheetView: { kind: 'playlist', playlistId: 2 } })
-    const backRow = button(container, 'Collections')
-    const popped = new Promise<void>((resolve) => window.addEventListener('popstate', () => resolve(), { once: true }))
-    await act(async () => backRow.click())
-    await act(async () => popped)
-    await settle()
-    expect(container.textContent).toContain('3 collections')
+    expect(topPhoneEntry()).toEqual({ kind: 'playlist', playlistId: 2 })
   })
 
   it('names a new playlist from "new" and opens it', async () => {
@@ -191,7 +161,7 @@ describe('the phone collections tab', () => {
     await act(async () => button(container, 'Create').click())
     await settle()
     expect(created).toEqual(['Late night'])
-    expect(history.state).toMatchObject({ legatoSheetView: { kind: 'playlist', playlistId: 99 } })
+    expect(topPhoneEntry()).toEqual({ kind: 'playlist', playlistId: 99 })
   })
 
   it("says there's nothing yet, with the desktop's two ways to start, at a phone's size", async () => {
@@ -205,7 +175,18 @@ describe('the phone collections tab', () => {
       expect(button(container, name).className).toContain('touch-target')
     }
     await act(async () => button(container, 'Import').click())
-    await settle()
-    expect(history.state).toMatchObject({ legatoSheetView: { kind: 'import' } })
+    expect(topPhoneEntry()).toEqual({ kind: 'import' })
+  })
+})
+
+describe("Favourites' page", () => {
+  it("lists what was favourited, in the library's words, and opens it", async () => {
+    const onOpenNode = vi.fn()
+    const { container } = await render(createElement(FavouritesView, { onOpenNode }))
+    const list = container.querySelector('ul[aria-label="Favourites"]')!
+    expect(list.textContent).toContain('Bob Dylan')
+    expect(list.textContent).toContain('album')
+    await act(async () => button(list as HTMLElement, 'Highway 61 Revisited').click())
+    expect(onOpenNode).toHaveBeenCalledWith(11)
   })
 })

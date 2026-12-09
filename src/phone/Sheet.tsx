@@ -22,24 +22,19 @@ import {
   rubberBand,
   snapDetent,
   type Detent,
-  type DetentHeights,
   type Sample,
 } from './sheetGeometry'
 
-/* The phone's bottom sheet (#389, Legato Mobile v2 "The sheet"): one glass
- * sheet over the map that everything but the map lives in. Later steps put
- * node detail, the library and up next in it, so it knows nothing about
- * what it holds.
+/* The phone's bottom sheet (#389, Legato Mobile v2 "The sheet"). Since
+ * Legato v4 (#643) the tabs are pages of their own and the map options are
+ * what's left in a sheet, over the map tab, because you watch the map change
+ * behind them. It knows nothing about what it holds.
  *
- * Three detents. Peek is the header and the peek line, as tall as they are,
- * over the home indicator. Medium puts the sheet's top 40% of the way down
- * the screen. Large leaves a 64px strip of map under the status bar, and
- * the map behind dims. The caller owns the detent; a drag or the handle
- * asks for a new one through onDetentChange.
- *
- * An overlay (search's results, a node's detail) covers the content in its
- * place, with a scroll of its own, while the content stays mounted under it
- * out of reach: back from the overlay finds the tab where it was left.
+ * Three detents. Peek is the header alone, over the home indicator; the
+ * map options take it as closing. Medium puts the sheet's top 40% of the
+ * way down the screen. Large leaves a 64px strip of map under the status
+ * bar, and the map behind dims. The caller owns the detent; a drag or the
+ * handle asks for a new one through onDetentChange.
  *
  * The header, under the handle, always drags the sheet. The content drags
  * it as a native sheet's does: up until the sheet is large, then the
@@ -59,56 +54,25 @@ type SheetProps = {
   /** The sheet's accessible name; the handle is named after it. */
   label: string
   detent: Detent
-  /** A drag asks with the element it started on, so where it began can
-   * decide where it goes: the mini player dragged up opens up next. */
-  onDetentChange: (detent: Detent, origin?: Element | null) => void
+  onDetentChange: (detent: Detent) => void
   /** Under the handle, and always on screen: the part that drags. */
   header: ReactNode
-  /** Under the header at peek only, in place of the content. */
-  peek?: ReactNode
   /** The content, mounted the first time the sheet leaves peek. It scrolls
    * inside the sheet; a child with a scroller of its own works too. */
   children: ReactNode
-  /** Drawn over the content, in its place, scrolling on its own. */
-  overlay?: ReactNode
-  /** Names what the overlay shows: a new one starts at its top. */
-  overlayKey?: string
-  /** How much map large leaves under the status bar: 64px, or search's 70. */
-  largeTopGap?: number
-  /** Whether the map dims behind the sheet at large. Search's results
-   * don't: the handoff draws the map under its field as it is. */
+  /** Whether the map dims behind the sheet at large. */
   dim?: boolean
-  /** Live, as the sheet moves: 0 at medium or lower, 1 at large, the dim's
-   * own progress. `animate` says whether the sheet is springing there or
-   * following a finger. */
-  onExpansion?: (progress: number, animate: boolean) => void
-  /** Each detent's height, whenever they change. */
-  onHeightsChange?: (heights: DetentHeights) => void
-  /** A background over the glass from the sheet's top edge, under
-   * everything in it: up next's cover-colour wash. */
-  wash?: string
 }
 
 type Drag = {
   source: 'pointer' | 'touch'
   id: number
-  /** What the drag started on. */
-  origin: Element | null
   startX: number
   startY: number
   startHeight: number
   samples: Sample[]
   /** The drag is moving the sheet. */
   active: boolean
-}
-
-/* What a drag started on. The handle's 44px target lies over the top of the
- * header, the mini player's included, so a drag that starts on the handle
- * started on whatever it covers. */
-function dragOrigin(target: EventTarget | null, x: number, y: number, handle: HTMLElement | null): Element | null {
-  const el = target instanceof Element ? target : null
-  if (!el || !handle?.contains(el) || typeof document.elementsFromPoint !== 'function') return el
-  return document.elementsFromPoint(x, y).find((under) => !handle.contains(under)) ?? null
 }
 
 /* Whether everything between a touch and the content's root is scrolled to
@@ -121,29 +85,12 @@ function scrolledToTop(target: EventTarget | null, root: HTMLElement): boolean {
   return true
 }
 
-export function Sheet({
-  label,
-  detent,
-  onDetentChange,
-  header,
-  peek,
-  children,
-  overlay,
-  overlayKey,
-  largeTopGap,
-  dim = true,
-  onExpansion,
-  onHeightsChange,
-  wash,
-}: SheetProps) {
+export function Sheet({ label, detent, onDetentChange, header, children, dim = true }: SheetProps) {
   const stageRef = useRef<HTMLDivElement>(null)
   const sheetRef = useRef<HTMLElement>(null)
   const headerRef = useRef<HTMLDivElement>(null)
-  const handleRef = useRef<HTMLButtonElement>(null)
-  const peekRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
-  const overlayRef = useRef<HTMLDivElement>(null)
   const dimRef = useRef<HTMLDivElement>(null)
 
   const safe = useSafeArea()
@@ -151,8 +98,8 @@ export function Sheet({
   const [viewportHeight, setViewportHeight] = useState(0)
   const [peekContent, setPeekContent] = useState(0)
   const heights = useMemo(
-    () => detentHeights({ viewportHeight, safeTop: safe.top, safeBottom: safe.bottom, peekContent, largeTopGap }),
-    [viewportHeight, safe.top, safe.bottom, peekContent, largeTopGap],
+    () => detentHeights({ viewportHeight, safeTop: safe.top, safeBottom: safe.bottom, peekContent }),
+    [viewportHeight, safe.top, safe.bottom, peekContent],
   )
 
   // The content waits for the first time it could be seen.
@@ -170,8 +117,6 @@ export function Sheet({
   reducedRef.current = reduced
   const onDetentChangeRef = useRef(onDetentChange)
   onDetentChangeRef.current = onDetentChange
-  const onExpansionRef = useRef(onExpansion)
-  onExpansionRef.current = onExpansion
   const dimsRef = useRef(dim)
   dimsRef.current = dim
 
@@ -187,36 +132,27 @@ export function Sheet({
     sheet.style.transform = `translate3d(0, ${hs.large - height}px, 0)`
     for (const [el, opacity] of [
       [dimRef.current, dimsRef.current ? expansion : 0],
-      [peekRef.current, 1 - opened],
       [bodyRef.current, opened],
-      [overlayRef.current, opened],
     ] as const) {
       if (!el) continue
       el.style.transition = transition('opacity')
       el.style.opacity = String(opacity)
     }
-    onExpansionRef.current?.(expansion, animate)
   }, [])
 
-  // The viewport, and what peek has to show. Peek is measured at peek or
-  // medium, where the header is the height it is at peek, so a header that
-  // changes at medium (a node's detail in place of the player) brings peek
-  // with it. Not at large: the player's header is shorter there.
+  // The viewport, and what peek has to show: the header.
   useLayoutEffect(() => {
     const stage = stageRef.current
     const head = headerRef.current
     if (!stage || !head) return
     const measure = () => {
       setViewportHeight(stage.clientHeight)
-      if (detentRef.current !== 'large' && !dragRef.current?.active) {
-        setPeekContent(head.offsetHeight + (peekRef.current?.offsetHeight ?? 0))
-      }
+      if (!dragRef.current?.active) setPeekContent(head.offsetHeight)
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(stage)
     observer.observe(head)
-    if (peekRef.current) observer.observe(peekRef.current)
     return () => observer.disconnect()
   }, [detent])
 
@@ -227,10 +163,6 @@ export function Sheet({
     apply(heights[detent], placed.current && !reduced)
     placed.current = true
   }, [detent, heights, reduced, apply])
-
-  useEffect(() => {
-    onHeightsChange?.(heights)
-  }, [heights, onHeightsChange])
 
   const begin = useCallback((drag: Drag, y: number, t: number) => {
     drag.active = true
@@ -256,7 +188,7 @@ export function Sheet({
       const hs = heightsRef.current
       const target = snapDetent(hs, heightRef.current, cancelled ? 0 : releaseVelocity(drag.samples, t))
       apply(hs[target], !reducedRef.current)
-      if (target !== detentRef.current) onDetentChangeRef.current(target, drag.origin)
+      if (target !== detentRef.current) onDetentChangeRef.current(target)
     },
     [apply],
   )
@@ -269,7 +201,6 @@ export function Sheet({
     dragRef.current = {
       source: 'pointer',
       id: e.pointerId,
-      origin: dragOrigin(e.target, e.clientX, e.clientY, handleRef.current),
       startX: e.clientX,
       startY: e.clientY,
       startHeight: heightRef.current,
@@ -317,7 +248,6 @@ export function Sheet({
       dragRef.current = {
         source: 'touch',
         id: touch.identifier,
-        origin: e.target instanceof Element ? e.target : null,
         startX: touch.clientX,
         startY: touch.clientY,
         startHeight: heightRef.current,
@@ -368,7 +298,7 @@ export function Sheet({
   const atPeek = detent === 'peek'
 
   return (
-    <div ref={stageRef} className="pointer-events-none absolute inset-0 z-20">
+    <div ref={stageRef} className="pointer-events-none absolute inset-0">
       {/* The handoff's dim at large, the same in both themes: it darkens
        * whatever map is behind. A tap on it goes back to the map. */}
       <div
@@ -394,13 +324,6 @@ export function Sheet({
           visibility: heights.large > 0 ? undefined : 'hidden',
         }}
       >
-        {wash && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 rounded-t-[var(--radius-sheet)]"
-            style={{ background: wash }}
-          />
-        )}
         <div
           ref={headerRef}
           className="relative shrink-0 touch-none pt-[23px] select-none"
@@ -413,7 +336,6 @@ export function Sheet({
            * detents, for a keyboard or a screen reader; its target is 44px
            * tall, over the top of the header. */}
           <button
-            ref={handleRef}
             type="button"
             aria-label={`${label}, ${DETENT_NAME[detent]}`}
             onClick={() => onDetentChange(nextDetent(detent))}
@@ -424,35 +346,14 @@ export function Sheet({
           {header}
         </div>
         <div ref={contentRef} className="relative min-h-0 flex-1">
-          {peek != null && (
-            <div
-              ref={peekRef}
-              aria-hidden={!atPeek}
-              className="absolute inset-x-0 top-0"
-              style={{ pointerEvents: atPeek ? undefined : 'none' }}
-            >
-              {peek}
-            </div>
-          )}
           <div
             ref={bodyRef}
-            inert={atPeek || overlay != null}
+            inert={atPeek}
             className="absolute inset-0 overflow-y-auto overscroll-contain"
-            style={{ paddingBottom: 'env(safe-area-inset-bottom)', opacity: 0, visibility: overlay != null ? 'hidden' : undefined }}
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)', opacity: 0 }}
           >
             {opened && children}
           </div>
-          {overlay != null && (
-            <div
-              key={overlayKey}
-              ref={overlayRef}
-              inert={atPeek}
-              className="absolute inset-0 overflow-y-auto overscroll-contain"
-              style={{ paddingBottom: 'env(safe-area-inset-bottom)', opacity: atPeek ? 0 : 1 }}
-            >
-              {overlay}
-            </div>
-          )}
         </div>
       </section>
     </div>

@@ -2,7 +2,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MapControls } from './MapControls'
+import { MapControls, MapToolColumn } from './MapControls'
 import type { Settings } from '../hooks/useSettings'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -14,19 +14,18 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-function render(settings: Settings, hidden = false) {
+function render(settings: Settings) {
   const updateSettings = vi.fn(async () => undefined)
-  const onOpenSearch = vi.fn()
-  const onOpenSettings = vi.fn()
+  const onOpenYou = vi.fn()
   const onOpenMapOptions = vi.fn()
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
   roots.push(root)
-  act(() => root.render(createElement(MapControls, { settings, updateSettings, onOpenSearch, onOpenSettings, onOpenMapOptions, hidden })))
+  act(() => root.render(createElement(MapControls, { settings, updateSettings, onOpenYou, onOpenMapOptions })))
   const chip = (label: string) =>
     [...container.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find((b) => b.textContent === label)!
-  return { container, chip, updateSettings, onOpenSearch, onOpenSettings, onOpenMapOptions }
+  return { container, chip, updateSettings, onOpenYou, onOpenMapOptions }
 }
 
 describe('MapControls', () => {
@@ -68,13 +67,20 @@ describe('MapControls', () => {
     expect(chip('artists').className).toContain('text-[var(--color-ink)]')
   })
 
-  it('opens search from the capsule and settings from the button beside it', () => {
-    const { container, onOpenSearch, onOpenSettings } = render({})
-    const capsule = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Search artists, albums, people')!
-    act(() => capsule.click())
-    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')!.click())
-    expect(onOpenSearch).toHaveBeenCalledOnce()
-    expect(onOpenSettings).toHaveBeenCalledOnce()
+  // Legato v4 (#643): one row, 12px under the top inset: map options, the
+  // chips, and the avatar, which opens You. Search is a tab, and Settings
+  // is in You.
+  it('opens You from the avatar at the end of the row, with no search capsule or settings button', () => {
+    const { container, onOpenYou } = render({})
+    const row = container.firstElementChild as HTMLElement
+    expect(row.className).toContain('top-[calc(env(safe-area-inset-top)+12px)]')
+    const you = row.lastElementChild as HTMLButtonElement
+    expect(you.getAttribute('aria-label')).toBe('You')
+    expect(you.className).toContain('size-[44px]')
+    act(() => you.click())
+    expect(onOpenYou).toHaveBeenCalledOnce()
+    expect(container.textContent).not.toContain('Search')
+    expect(container.querySelector('button[aria-label="Settings"]')).toBeNull()
   })
 
   // #467: the rest of the map options, in the sheet.
@@ -88,8 +94,30 @@ describe('MapControls', () => {
     expect(onOpenMapOptions).toHaveBeenCalledOnce()
   })
 
-  it('takes itself out of reach while the sheet is large', () => {
-    const { container } = render({}, true)
-    expect(container.firstElementChild!.hasAttribute('inert')).toBe(true)
+  it('makes the map options a 44px round button', () => {
+    const { container } = render({})
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Map options"]')!
+    expect(button.className).toContain('size-[44px]')
+    expect(button.className).toContain('rounded-full')
+  })
+})
+
+describe('MapToolColumn', () => {
+  it('fits the map from a 52px glass column 12px in, 12px above the dock', () => {
+    const onFit = vi.fn()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    roots.push(root)
+    act(() => root.render(createElement(MapToolColumn, { onFit, dockTop: '158px' })))
+    const column = container.querySelector<HTMLElement>('[role="toolbar"]')!
+    expect(column.className).toContain('w-[52px]')
+    expect(column.className).toContain('rounded-[18px]')
+    expect(column.style.right).toBe('12px')
+    expect(column.style.bottom).toBe('calc(170px)')
+    const fit = column.querySelector<HTMLButtonElement>('button[aria-label="Fit the map"]')!
+    expect([fit.style.width, fit.style.height]).toEqual(['44px', '44px'])
+    act(() => fit.click())
+    expect(onFit).toHaveBeenCalledOnce()
   })
 })

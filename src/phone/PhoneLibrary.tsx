@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Button } from '../ui/Button'
-import { Chip } from '../ui/Chip'
 import { CoverArt } from '../ui/CoverArt'
 import { Icon } from '../ui/Icon'
 import { Skeleton } from '../ui/Skeleton'
+import { Tabs } from '../ui/Tabs'
 import { TouchLayoutContext } from '../ui/touchLayout'
 import { NO_VALUE, formatDuration, plural } from '../ui/format'
 import { useGraph } from '../canvas/graphContext'
@@ -31,52 +31,49 @@ import {
   type TrackSort,
 } from '../library/types'
 import type { usePlayback } from '../playback/usePlayback'
+import { TabHeader, UNDER_DOCK } from './PhonePage'
 import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
 
-/* The phone's library tab (#389, Legato Mobile v2 screen 2), in the sheet
- * at its large detent: chips for albums, artists, tracks and credits, a
- * sort line naming the order, and the layout under them.
+/* The phone's library tab (#389; Legato v4, #643), a full-height page: the
+ * header, "Library" with the avatar opposite, then the xl segmented control
+ * for albums, artists, tracks and people across the width, a 44px sort line
+ * naming the order, and the layout under them.
  *
  * The same library the desktop's view pages through (useLibraryPage, the
  * GET /library/* routes) and the same virtualised cover grid (CoverGrid),
- * at the handoff's two columns. Tracks and credits are rows, as the
- * handoff's search results draw a track and a person.
+ * at the handoff's two columns. Tracks and people are 52px rows, as
+ * search's results draw a track and a person.
  *
- * The chips and the sort line stay put and the layout scrolls under them,
- * in a scroller of its own. That's what lets the sheet tell a scroll from
- * a drag (Sheet.tsx): a drag down on the layout scrolls it until it's back
- * at its top, and only then moves the sheet. The tab is laid over the
- * sheet's whole body, under the home indicator too, so the layout scrolls
- * to the bottom edge, as the handoff's frame cuts its covers off there.
+ * The header, the control and the sort line stay put and the layout
+ * scrolls under them, down to the screen's bottom edge, under the dock,
+ * padding its end by the dock's height and 21px.
  *
- * Opening an album, an artist or a person opens its detail over the tab
- * (PhoneShell's onOpenNode, openPhoneNode). A track plays: tapping a row is
- * how a phone plays a song. */
+ * Opening an album, an artist or a person pushes its details on this tab
+ * (openPhoneNode). A track plays: tapping a row is how a phone plays a
+ * song. */
 
 export type PhoneLibraryEntity = 'albums' | 'artists' | 'tracks' | 'credits'
 
-const ENTITIES: readonly PhoneLibraryEntity[] = ['albums', 'artists', 'tracks', 'credits']
-// The fourth is saved, and asked of the server, as "credits". It's drawn as
-// "people", the app's one name for them (panels/mapShow.ts).
-const ENTITY_LABEL: Record<PhoneLibraryEntity, string> = { albums: 'albums', artists: 'artists', tracks: 'tracks', credits: 'people' }
+// The fourth is asked of the server as "credits". It's drawn as "people",
+// the app's one name for them (panels/mapShow.ts).
+const ENTITIES = [
+  { value: 'albums', label: 'albums' },
+  { value: 'artists', label: 'artists' },
+  { value: 'tracks', label: 'tracks' },
+  { value: 'credits', label: 'people' },
+] as const satisfies readonly { value: PhoneLibraryEntity; label: string }[]
 
-/* Under a grid cover, from the frame: 8px, then a 19px title line and a
- * 16px artist line. */
-const CELL_TEXT = 8 + 19 + 16
-/* The frame's rows: a track as the search results draw one, 52px with a
- * 40px cover; a person 60px with a 48px avatar. */
+/* Under a grid cover, from the handoff: 6px, then a 20px title line (15/500)
+ * and an 18px artist line (13), 2px apart. */
+const CELL_TEXT = 6 + 2 + 20 + 2 + 18
+/* The rows: a track as the search results draw one, 52px with a 40px
+ * cover; a person 52px, their name leading (#633). */
 const TRACK_ROW = 52
-const PERSON_ROW = 60
+const PERSON_ROW = 52
 
 /* The frame's grid gaps: 16px between rows, 14px between the columns. The
  * desktop's --library-* gaps, set for this grid alone. */
 const GRID_GAPS = { '--library-row-gap': '16px', '--library-column-gap': '14px' } as CSSProperties
-
-/* A chip's target: 13px above it, none below, 45px in all. A pixel over
- * 44, because the row under it takes the edge they share. Not the shared,
- * centred touch-target (touchLayout.ts): the frame leaves no room under
- * the chips for its lower half without taking the sort line's. */
-const CHIP_TARGET = "relative before:absolute before:inset-x-0 before:-top-[13px] before:bottom-0 before:content-['']"
 
 /* Artists and people sort by name alone, as the desktop's artists do. */
 const BY_NAME = [{ id: 'name', label: 'name' }] as const
@@ -90,9 +87,10 @@ type PhoneLibraryProps = {
   noLibrary: boolean
   /** Back to the map, where "Add your music" is. */
   onShowMap: () => void
+  onOpenYou: () => void
 }
 
-export function PhoneLibrary({ onOpenNode, playback, noLibrary, onShowMap }: PhoneLibraryProps) {
+export function PhoneLibrary({ onOpenNode, playback, noLibrary, onShowMap, onOpenYou }: PhoneLibraryProps) {
   const { nodes, loading } = useGraph()
   const scan = useScanStatus()
   const [entity, setEntity] = useState<PhoneLibraryEntity>('albums')
@@ -100,12 +98,18 @@ export function PhoneLibrary({ onOpenNode, playback, noLibrary, onShowMap }: Pho
   // DESIGN.md's library states, in the desktop library's words: a folder
   // whose scan hasn't matched anything yet has no map either.
   const empty = !noLibrary && !loading && nodes.length === 0
+  const header = <TabHeader title="Library" onOpenYou={onOpenYou} />
   if (noLibrary || empty) {
     // A touch layout, as the pushed pages are: its buttons take taps across
     // 44px (touchLayout.ts).
     return (
       <TouchLayoutContext.Provider value={true}>
-        <div className="absolute inset-0 overflow-y-auto overscroll-contain px-[20px]">
+        {header}
+        <div
+          data-tab-scroller
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[20px]"
+          style={{ paddingBottom: UNDER_DOCK }}
+        >
           {noLibrary ? (
             <LibraryEmpty title="Nothing here yet" body="Add a folder of music and your albums, artists and tracks collect here.">
               <Button variant="primary" size="lg" icon="add" onClick={onShowMap}>
@@ -129,34 +133,26 @@ export function PhoneLibrary({ onOpenNode, playback, noLibrary, onShowMap }: Pho
   }
 
   return (
-    <div className="absolute inset-0 flex flex-col">
-      {/* A row that scrolls sideways if a narrow phone can't fit all four.
-       * The frame's chips are 15px under the tabs (its outlined ones are
-       * 34px, their borders outside the 32). Each chip's target takes 13px
-       * of that gap, so the sort line under it has a whole row of its own:
-       * the frame leaves 43px between the chips and the grid. */}
-      <div role="group" aria-label="Show" className="scrollbar-none flex shrink-0 gap-[6px] overflow-x-auto px-[16px] pt-[15px]">
-        {ENTITIES.map((value) => (
-          <Chip key={value} size="lg" active={value === entity} onClick={() => setEntity(value)} className={CHIP_TARGET}>
-            {ENTITY_LABEL[value]}
-          </Chip>
-        ))}
+    <>
+      {header}
+      {/* 8px under the header, across the width: the xl segments share it
+       * equally, each taking taps across 44px. */}
+      <div className="shrink-0 px-[16px] pt-[8px]">
+        <Tabs label="Show" size="xl" options={ENTITIES} value={entity} onChange={setEntity} />
       </div>
       {entity === 'albums' && <Albums playback={playback} onOpen={onOpenNode} />}
       {entity === 'artists' && <Artists onOpen={onOpenNode} />}
       {entity === 'tracks' && <Tracks playback={playback} onOpenNode={onOpenNode} />}
       {entity === 'credits' && <Credits onOpen={onOpenNode} />}
-    </div>
+    </>
   )
 }
 
-/* "312 albums · recently added", with the sort glyph at the end, as the
- * frame draws it. The line opens the desktop's sort list (SortPill), and
- * choosing the active order again flips it, as there. It's a 45px row,
- * a pixel over 44 for the edge the grid's scroller takes, with the text
- * where the frame centres it. The frame's 12px over the grid is inside
- * it, so the grid starts 2px lower than the frame's, and no target
- * covers another. */
+/* "312 albums · recently added", with the sort glyph after it, a line at
+ * the left as the handoff draws it. It opens the desktop's sort list
+ * (SortPill), and choosing the active order again flips it, as there. It's
+ * 45px, a pixel over the handoff's 44, because the grid under it takes the
+ * edge they share, so its target is still 44 all the way along. */
 function SortLine<T extends string>({
   count,
   options,
@@ -175,7 +171,7 @@ function SortLine<T extends string>({
   const label = options.find((o) => o.id === value)?.label ?? ''
   const text = `${count} · ${orderWords(label, kindOf(value), dir)}`
   return (
-    <div className="flex shrink-0 px-[20px]">
+    <div className="flex shrink-0 px-[16px]">
       <SortPill
         large
         options={options}
@@ -188,12 +184,12 @@ function SortLine<T extends string>({
             type="button"
             {...props}
             aria-label={`Sort: ${text}`}
-            className={`flex h-[45px] w-full items-center justify-between gap-[12px] text-small ${
+            className={`flex h-[45px] max-w-full min-w-0 items-center gap-[4px] text-[length:var(--text-secondary)] leading-[18px] font-medium ${
               open ? 'text-[var(--color-ink)]' : 'text-[var(--color-ink-2)]'
             }`}
           >
             <span className="truncate">{text}</span>
-            <Icon name="filter" size={18} className="shrink-0" />
+            <Icon name="filter" size={16} className="shrink-0" />
           </button>
         )}
       />
@@ -208,14 +204,15 @@ function orderWords(label: string, kind: SortKind, dir: SortDir): string {
   return `${label} ${directionLabel(kind, dir)}`
 }
 
-/* The layout's scroller, under the sort line. Its bottom clears the home
- * indicator and a little more. */
+/* The layout's scroller, under the sort line, down under the dock. */
 function Scroller({ scrollRef, label, children }: { scrollRef: RefObject<HTMLDivElement | null>; label: string; children: ReactNode }) {
   return (
     <div
       ref={scrollRef}
       aria-label={label}
-      className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-[16px] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+      data-tab-scroller
+      className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-[16px]"
+      style={{ paddingBottom: UNDER_DOCK }}
     >
       {children}
     </div>
@@ -247,13 +244,11 @@ const AlbumCell = memo(function AlbumCell({ album, onOpen }: { album: AlbumRow; 
       onClick={() => onOpen(album.id)}
       aria-label={`${album.title}${album.artistName ? `, ${album.artistName}` : ''}`}
       {...holdAlbumProps(album.id, album.title)}
-      className="-m-[4px] flex w-[calc(100%+8px)] min-w-0 flex-col gap-[8px] rounded-[12px] p-[4px] text-left transition-colors duration-[var(--motion-fast)] data-[held]:bg-[var(--color-wash-2)]"
+      className="-m-[4px] flex w-[calc(100%+8px)] min-w-0 flex-col gap-[2px] rounded-[12px] p-[4px] text-left transition-colors duration-[var(--motion-fast)] data-[held]:bg-[var(--color-wash-2)]"
     >
-      <CoverArt nodeId={album.id} size="thumb" radius="none" className="aspect-square w-full rounded-[8px]" />
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate text-[length:var(--text-body)] leading-[19px] font-medium text-[var(--color-ink)]">{album.title}</span>
-        <span className="truncate text-small text-[var(--color-ink-2)]">{album.artistName ?? NO_VALUE}</span>
-      </span>
+      <CoverArt nodeId={album.id} size="thumb" radius="art" className="mb-[6px] aspect-square w-full" />
+      <span className="truncate text-[15px] leading-[20px] font-medium text-[var(--color-ink)]">{album.title}</span>
+      <span className="truncate text-secondary text-[var(--color-ink-2)]">{album.artistName ?? NO_VALUE}</span>
     </button>
   )
 })
@@ -312,12 +307,10 @@ function Albums({ playback, onOpen }: { playback: Playback; onOpen: (id: number)
  * photo, as the desktop's grid does: on the map a circle is an artist. */
 const ArtistCell = memo(function ArtistCell({ artist, onOpen }: { artist: ArtistRow; onOpen: (id: number) => void }) {
   return (
-    <button type="button" onClick={() => onOpen(artist.id)} className="flex w-full min-w-0 flex-col items-center gap-[8px] text-center">
-      <CoverArt nodeId={artist.id} size="thumb" radius="round" alt="" className="aspect-square w-full" />
-      <span className="flex w-full min-w-0 flex-col">
-        <span className="truncate text-[length:var(--text-body)] leading-[19px] font-medium text-[var(--color-ink)]">{artist.name}</span>
-        <span className="truncate text-small text-[var(--color-ink-2)]">{plural(artist.releases, 'album')}</span>
-      </span>
+    <button type="button" onClick={() => onOpen(artist.id)} className="flex w-full min-w-0 flex-col items-center gap-[2px] text-center">
+      <CoverArt nodeId={artist.id} size="thumb" radius="round" alt="" className="mb-[6px] aspect-square w-full" />
+      <span className="w-full truncate text-[15px] leading-[20px] font-medium text-[var(--color-ink)]">{artist.name}</span>
+      <span className="w-full truncate text-secondary text-[var(--color-ink-2)]">{plural(artist.releases, 'album')}</span>
     </button>
   )
 })

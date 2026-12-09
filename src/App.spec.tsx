@@ -516,7 +516,7 @@ describe('App across an outage', () => {
     }))
     await mount()
     expect(container.querySelector('[data-phone-shell]')).not.toBeNull()
-    expect(container.textContent).toContain('Swipe up for 8 albums')
+    expect(container.querySelector('[data-phone-dock] nav[aria-label="Legato"]')).not.toBeNull()
     expect(harness.railMounts).toBe(0)
 
     phone = false

@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { act, createElement, type ReactNode } from 'react'
+import { act, createElement, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
 import type { GraphEdge, GraphNode } from '../canvas/useGraphData'
 import type { usePlayback } from '../playback/usePlayback'
 import { ToastProvider } from '../ui/Toast'
-import { SearchField, SearchResultsList } from './PhoneSearch'
+import { SearchField, SearchResultsList, SearchTab } from './PhoneSearch'
+import { clearRecentSearches, readRecentSearches } from '../search/recents'
+import type { CommandContext } from '../search/commands'
 import { usePhoneSearch, type PhoneSearchState } from './searchState'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -74,6 +76,8 @@ const roots: Root[] = []
 beforeEach(() => {
   hits = HITS
   asked.length = 0
+  localStorage.clear()
+  clearRecentSearches()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -125,29 +129,70 @@ function fakePlayback(): Playback {
 }
 
 type Handlers = {
-  onCancel?: () => void
   onSubmit?: (search: PhoneSearchState) => void
   onOpenNode?: (id: number) => void
   onOpenPlaylist?: (id: number) => void
-  onPlayed?: () => void
 }
 
 function Search({ query, playback, handlers = {} }: { query?: string; playback: Playback; handlers?: Handlers }) {
   const search = usePhoneSearch(true)
+  const inputRef = useRef<HTMLInputElement>(null)
   if (query != null && search.query === '' && query !== '') search.setQuery(query)
   return (
     <>
-      <SearchField search={search} onCancel={handlers.onCancel ?? (() => undefined)} onSubmit={() => handlers.onSubmit?.(search)} />
+      <SearchField search={search} inputRef={inputRef} onSubmit={() => handlers.onSubmit?.(search)} />
       <SearchResultsList
         search={search}
         playback={playback}
         onOpenNode={handlers.onOpenNode ?? (() => undefined)}
         onOpenPlaylist={handlers.onOpenPlaylist ?? (() => undefined)}
-        onPlayed={handlers.onPlayed ?? (() => undefined)}
       />
     </>
   )
 }
+
+/* The whole tab, with a command context whose actions are spies and a
+ * layout lock that flips, as App.tsx's does. */
+function Tab({ playback, onOpenNode = () => undefined }: { playback: Playback; onOpenNode?: (id: number) => void }) {
+  const search = usePhoneSearch(true)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [locked, setLocked] = useState(false)
+  const actions = useMemo(() => ({ ...tabActions, setLayoutLocked: (next: boolean) => setLocked(next) }), [])
+  const commandContext: Omit<CommandContext, 'topResult'> = {
+    viewMode: 'map',
+    playingNode: null,
+    selectedNode: null,
+    theme: 'dark',
+    layoutLocked: locked,
+    actions,
+  }
+  return createElement(SearchTab, {
+    search,
+    playback,
+    onOpenYou: () => undefined,
+    inputRef,
+    onOpenNode,
+    onOpenPlaylist: () => undefined,
+    commandContext,
+  })
+}
+
+let tabActions: CommandContext['actions']
+
+function renderTab(onOpenNode?: (id: number) => void) {
+  tabActions = {
+    setViewMode: vi.fn(),
+    openLeft: vi.fn(),
+    shuffleLibrary: vi.fn(),
+    fitMap: vi.fn(),
+    openMapOptions: vi.fn(),
+    setTheme: vi.fn(),
+    setLayoutLocked: vi.fn(),
+  }
+  return render(createElement(ToastProvider, null, createElement(Tab, { playback: fakePlayback(), onOpenNode })))
+}
+
+const section = (container: HTMLElement, label: string) => container.querySelector<HTMLElement>(`section[aria-label="${label}"]`)
 
 const input = (container: HTMLElement) => container.querySelector<HTMLInputElement>('input')!
 const button = (container: HTMLElement, text: string) =>
@@ -171,25 +216,27 @@ function press(container: HTMLElement, key: string) {
 }
 
 describe('the phone search field', () => {
-  it('takes the focus as it opens, with a 16px field iOS needs no zoom for', () => {
+  // Legato v4 (#643): the tab's 44px field, its text 16px. The shell
+  // focuses it in the tap that selects the tab (PhoneShell.spec).
+  it('is a 44px field across the width, with the 16px text iOS needs no zoom for', () => {
     const container = render(<Search playback={fakePlayback()} />)
-    expect(document.activeElement).toBe(input(container))
     expect(input(container).className).toContain('text-[16px]')
+    expect(input(container).parentElement!.className).toContain('h-[44px]')
   })
 
-  it('opens the top result on Enter, and cancels on Escape or Cancel', async () => {
+  it('opens the top result on Enter; Escape clears the query, then lets the field go', async () => {
     const submitted: (string | undefined)[] = []
-    const onCancel = vi.fn()
-    const container = render(
-      <Search playback={fakePlayback()} handlers={{ onCancel, onSubmit: (search) => submitted.push(search.top?.title) }} />,
-    )
+    const container = render(<Search playback={fakePlayback()} handlers={{ onSubmit: (search) => submitted.push(search.top?.title) }} />)
+    act(() => input(container).focus())
     type(container, 'dyl')
     await answered()
     press(container, 'Enter')
     expect(submitted).toEqual(['Dylan Moss'])
     press(container, 'Escape')
-    act(() => button(container, 'Cancel').click())
-    expect(onCancel).toHaveBeenCalledTimes(2)
+    expect(input(container).value).toBe('')
+    expect(document.activeElement).toBe(input(container))
+    press(container, 'Escape')
+    expect(document.activeElement).not.toBe(input(container))
   })
 
   it('clears the query from its clear button, shown only with something to clear', () => {
@@ -198,6 +245,7 @@ describe('the phone search field', () => {
     type(container, 'dyl')
     act(() => button(container, 'Clear search').click())
     expect(input(container).value).toBe('')
+    expect(button(container, 'Clear search')).toBeUndefined()
     expect(document.activeElement).toBe(input(container))
   })
 })
@@ -245,13 +293,12 @@ describe('the phone search results', () => {
   it('opens a node or a playlist, and plays the top result', async () => {
     const opened: number[] = []
     const playlists: number[] = []
-    const onPlayed = vi.fn()
     const playback = fakePlayback()
     const container = render(
       <Search
         query="dyl"
         playback={playback}
-        handlers={{ onOpenNode: (id) => opened.push(id), onOpenPlaylist: (id) => playlists.push(id), onPlayed }}
+        handlers={{ onOpenNode: (id) => opened.push(id), onOpenPlaylist: (id) => playlists.push(id) }}
       />,
     )
     await answered()
@@ -268,7 +315,6 @@ describe('the phone search results', () => {
       0,
       { kind: 'artist', nodeId: 1, name: 'Dylan Moss' },
     )
-    expect(onPlayed).toHaveBeenCalled()
   })
 
   it('offers no play for a producer at the top', async () => {
@@ -332,5 +378,108 @@ describe('holding a result on the phone', () => {
     hold(button(container, "Dylan's Dream"))
     expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Track')
     expect(items()).toEqual(['play next', 'add to queue', 'add to playlist', 'go to album'])
+  })
+})
+
+// #641: the palette's recents and commands, on the phone's tab.
+describe('the search tab, empty', () => {
+  it('lists recent searches the library still has, then commands, each row 52px or more', async () => {
+    localStorage.setItem(
+      'legato:recent-searches',
+      JSON.stringify([
+        { key: 'n2', kind: 'release', id: 2, title: 'Dylan Moss Live' },
+        { key: 'n99', kind: 'artist', id: 99, title: 'Gone from the library' },
+        { key: 'n5', kind: 'credit', id: 5, title: 'Dylan Hart' },
+      ]),
+    )
+    const container = renderTab()
+    await answered()
+    expect([...container.querySelectorAll('section')].map((s) => s.getAttribute('aria-label'))).toEqual(['recent', 'commands'])
+    const recent = section(container, 'recent')!
+    expect([...recent.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+      expect.stringContaining('Dylan Moss Live'),
+      expect.stringContaining('Dylan Hart'),
+    ])
+    // As its result row would be: an album at 60px, a person at 60px.
+    for (const row of recent.querySelectorAll('button')) expect(row.className).toMatch(/h-\[(52|60)px\]/)
+    const commands = section(container, 'commands')!.querySelectorAll('button')
+    expect(commands.length).toBe(4)
+    for (const row of commands) expect(row.className).toContain('min-h-[52px]')
+    // No keys on the phone.
+    expect(section(container, 'commands')!.querySelector('kbd')).toBeNull()
+  })
+
+  it('says "Music, people, or a command" in a field with 16px text', () => {
+    const container = renderTab()
+    expect(input(container).getAttribute('placeholder')).toBe('Music, people, or a command')
+  })
+
+  it('keeps a result opened from search as the first recent', async () => {
+    const opened: number[] = []
+    const container = renderTab((id) => opened.push(id))
+    type(container, 'dyl')
+    await answered()
+    act(() => button(container, 'Dylan Moss Live').click())
+    expect(opened).toEqual([2])
+    expect(readRecentSearches().map((item) => item.title)).toEqual(['Dylan Moss Live'])
+    type(container, '')
+    await answered()
+    expect(section(container, 'recent')!.textContent).toContain('Dylan Moss Live')
+  })
+})
+
+describe('the search tab, running commands', () => {
+  it('lists commands alone after ">", asking the server nothing', async () => {
+    const container = renderTab()
+    type(container, '>lock')
+    await answered()
+    expect(asked.some((url) => url.includes('/search?'))).toBe(false)
+    expect([...container.querySelectorAll('section')].map((s) => s.getAttribute('aria-label'))).toEqual(['commands'])
+    expect(section(container, 'commands')!.textContent).toBe('commands' + 'Lock layout' + 'off')
+  })
+
+  it('says so when nothing matches after ">"', async () => {
+    const container = renderTab()
+    type(container, '>zzz')
+    await answered()
+    expect(container.textContent).toContain('No commands match “zzz”')
+  })
+
+  it('flips a toggle and stays, query and all', async () => {
+    const container = renderTab()
+    type(container, '>lock')
+    await answered()
+    act(() => button(container, 'Lock layout').click())
+    expect(section(container, 'commands')!.textContent).toContain('on')
+    expect(input(container).value).toBe('>lock')
+  })
+
+  it('runs anything else and empties the field, as the palette closes', async () => {
+    const container = renderTab()
+    act(() => input(container).focus())
+    type(container, '>settings')
+    await answered()
+    act(() => button(container, 'Open Settings').click())
+    expect(tabActions.openLeft).toHaveBeenCalledWith('settings')
+    expect(input(container).value).toBe('')
+    expect(document.activeElement).not.toBe(input(container))
+  })
+
+  it('runs the first command on Enter after ">"', async () => {
+    const container = renderTab()
+    type(container, '>shuffle')
+    await answered()
+    press(container, 'Enter')
+    expect(tabActions.shuffleLibrary).toHaveBeenCalledOnce()
+  })
+
+  it("ends a music query's results with the commands it matches", async () => {
+    hits = [{ id: 1, type: 'artist', title: 'Dylan Moss' }]
+    const container = renderTab()
+    type(container, 'map')
+    await answered()
+    const labels = [...container.querySelectorAll('section')].map((s) => s.getAttribute('aria-label'))
+    expect(labels.at(-1)).toBe('commands')
+    expect(section(container, 'commands')!.textContent).toContain('Map options')
   })
 })
