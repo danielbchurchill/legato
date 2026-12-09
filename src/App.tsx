@@ -8,6 +8,7 @@ import { useWsEvent } from './hooks/useWs'
 import Canvas, { type CanvasHandle } from './canvas/Canvas'
 import { GraphDataProvider } from './canvas/graphData'
 import { useMapModeKeys, useMapModes } from './canvas/mapModes'
+import { useOutwardStation } from './canvas/outward'
 import { useGraph } from './canvas/graphContext'
 import { resolveEdgeColorOverrides } from './canvas/edgeTypes'
 import { resolveNodeSizeMultipliers } from './canvas/nodeTypes'
@@ -234,6 +235,8 @@ function Workspace({
   // lives inside usePlayback.
   const repeatMode = (settings.repeatMode as RepeatMode) || 'off'
   const playback = usePlayback(replaygainMode, repeatMode)
+  // #640: play outward tops its queue up as tracks play, in either view.
+  useOutwardStation(playback)
   useLookupsNotice()
   // #131: media keys and the OS's now-playing widget for native playback.
   // The browser's lock screen is usePlayback's own (mediaSession.ts).
