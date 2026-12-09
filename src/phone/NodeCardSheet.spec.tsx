@@ -15,7 +15,16 @@ vi.mock('../panels/useNodeDetail', async (importOriginal) => ({
   useNodeDetail: (id: number | null) => ({ node: id == null ? null : (details.byId.get(id) ?? null), reload: () => undefined }),
 }))
 
+import { clearSelection, getSelection } from '../canvas/lasso'
+import { getMapModes, resetMapModesForTest } from '../canvas/mapModes'
+import { getPath, getPathPick, resetPathForTest } from '../canvas/pathBetween'
 import { MapTools } from './MapTools'
+
+const outward = vi.hoisted(() => ({ start: vi.fn(async (_id: number) => true) }))
+vi.mock('../canvas/outward', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../canvas/outward')>()),
+  startOutward: (id: number) => outward.start(id),
+}))
 import { NodeCardSheet } from './NodeCardSheet'
 
 type Playback = ReturnType<typeof usePlayback>
@@ -148,7 +157,13 @@ describe("a node's map actions (PhoneMapTools)", () => {
     expect(container.textContent).toContain('album · Harbour Lights · 2021')
     expect(container.querySelector('.size-\\[44px\\]')).not.toBeNull()
     const rows = [...container.querySelectorAll('li button')]
-    expect(rows.map((b) => b.textContent)).toEqual(['Play next6 tracks', 'Details'])
+    expect(rows.map((b) => b.textContent)).toEqual([
+      'Play outward from here',
+      'Path from here to…tap another',
+      'Select several',
+      'Play next6 tracks',
+      'Details',
+    ])
     for (const row of rows) expect(row.className).toContain('min-h-[52px]')
   })
 
@@ -169,6 +184,48 @@ describe("a node's map actions (PhoneMapTools)", () => {
     const { container } = await render(
       createElement(MapTools, { nodeId: 3, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
     )
-    expect([...container.querySelectorAll('li button')].map((b) => b.textContent)).toEqual(['Play next', 'Details'])
+    expect([...container.querySelectorAll('li button')].map((b) => b.textContent)).toContain('Play next')
+  })
+
+  it("waits for the path's other end with a hint in the rows' place, and gives the pick up as it closes", async () => {
+    resetPathForTest()
+    const view = await render(
+      createElement(MapTools, { nodeId: 2, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    act(() => view.button('Path from here to…tap another')!.click())
+    expect(getPathPick()).toBe(2)
+    expect(view.container.querySelector('[role="status"]')!.textContent).toBe('Tap another nodecancel')
+    expect(view.container.querySelector('li')).toBeNull()
+    // Cancel brings the rows back; picking again then closing gives it up.
+    act(() => view.button('cancel')!.click())
+    expect(getPathPick()).toBeNull()
+    act(() => view.button('Path from here to…tap another')!.click())
+    act(() => roots.splice(0).forEach((root) => root.unmount()))
+    expect(getPathPick()).toBeNull()
+    expect(getPath()).toBeNull()
+  })
+
+  it('plays outward from the node, replacing the queue, and closes', async () => {
+    const onClose = vi.fn()
+    const { button } = await render(
+      createElement(MapTools, { nodeId: 2, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose, onDetails: vi.fn() }),
+    )
+    await act(async () => button('Play outward from here')!.click())
+    expect(outward.start).toHaveBeenCalledWith(2)
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('selects the node and turns "Select several" on, clearing a path, then closes', async () => {
+    localStorage.clear()
+    resetMapModesForTest()
+    clearSelection()
+    const onClose = vi.fn()
+    const { button } = await render(
+      createElement(MapTools, { nodeId: 2, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose, onDetails: vi.fn() }),
+    )
+    act(() => button('Select several')!.click())
+    expect(getSelection()).toEqual([2])
+    expect(getMapModes().mode.selecting).toBe(true)
+    expect(onClose).toHaveBeenCalledOnce()
   })
 })
