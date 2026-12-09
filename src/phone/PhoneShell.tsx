@@ -16,8 +16,9 @@ import { AwayNoticeSheet } from './AwayNoticeSheet'
 import { DOCK_ALONE, DOCK_INSET, DOCK_WITH_PLAYER, Dock } from './Dock'
 import { MAP_CONTROLS_CLEARANCE, MapControls, MapToolColumn } from './MapControls'
 import { MapOptionsBody, MapOptionsHeader } from './MapOptionsSheet'
+import { MapTools } from './MapTools'
 import { MiniPlayer } from './MiniPlayer'
-import { NowPlayingScreen } from './NowPlayingScreen'
+import { CARD_GAP, NodeCardSheet } from './NodeCardSheet'
 import { PhoneCollections } from './PhoneCollections'
 import { PhoneLibrary } from './PhoneLibrary'
 import { TabRoot } from './PhonePage'
@@ -28,8 +29,8 @@ import { TabBar } from './TabBar'
 import {
   PHONE_TAB_TITLE,
   currentPhonePlace,
+  pagesOf,
   popPhonePage,
-  popPhonePageThen,
   pushPhoneEntry,
   pushPhonePage,
   selectPhoneTab,
@@ -42,7 +43,7 @@ import { phonePlatform, phoneShellLayout } from './phoneLayout'
 import { useSafeArea } from './safeArea'
 import { usePhoneSearch } from './searchState'
 import type { Detent } from './sheetGeometry'
-import { usePlayingFrom, usePlayingTrack } from './usePlayingTrack'
+import { usePlayingTrack } from './usePlayingTrack'
 
 /* The phone layout (#389; Legato v4, #643): the desktop app at phone width.
  * Four tabs, map, library, search and collections, each filling the
@@ -55,16 +56,17 @@ import { usePlayingFrom, usePlayingTrack } from './usePlayingTrack'
  * Library, search and collections are pages of their own (PhoneLibrary,
  * PhoneSearch, PhoneCollections), each mounted the first time it's shown
  * and kept, so each keeps its scroll. Each tab has its own stack of pushed
- * pages (navigation.ts, PhonePages.tsx): a node's details, a playlist, You
- * and Settings and its children, up next. Back walks the tab showing.
- * The map options are a sheet over the map tab, because you watch the map
- * change behind them, and Now playing rises over everything.
+ * pages (navigation.ts, PhonePages.tsx): a node's details, the playing
+ * track's page, a playlist, You and what it holds, Settings and its
+ * children. Back walks the tab showing. The map options are a sheet over
+ * the map tab, because you watch the map change behind them, and a tap on
+ * a node opens its card over the dock (#644), a hold its map actions.
  *
- * The node on top of a tab's stack is the map's selection: opening a node's
- * details selects it, and going back from them selects whatever's under
- * them, or nothing. Switching tabs leaves the selection alone. "Show on the
- * map" from any page shows the map tab and flies to the node, leaving the
- * page on its own tab. */
+ * The node on top of a tab's stack, a card's or a page's, is the map's
+ * selection: opening it selects it, and going back from it selects
+ * whatever's under it, or nothing. Switching tabs leaves the selection
+ * alone. "Show on the map" from any page shows the map tab with the node's
+ * card, leaving the page on its own tab. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -85,8 +87,8 @@ type PhoneShellProps = {
   onFocusNodes: (ids: number[]) => void
   /** Select a node, or nothing, without moving the map. */
   onSelectNode: (id: number | null) => void
-  /** Centre the map on a node above something so tall (CanvasHandle): for
-   * the map's node card (#644). */
+  /** Centre the map on a node above something so tall (CanvasHandle): the
+   * map's node card (#644). */
   onCentreNode: (id: number, options: { bottomInset: number; topInset?: number }) => void
   /** Frame the whole map (CanvasHandle.fitMap). */
   onFitMap?: () => void
@@ -119,6 +121,7 @@ export function PhoneShell({
   onFocusNode,
   onFocusNodes,
   onSelectNode,
+  onCentreNode,
   onFitMap,
   commandContext,
   settings,
@@ -146,27 +149,28 @@ export function PhoneShell({
   const searchInput = useRef<HTMLInputElement>(null)
 
   const track = usePlayingTrack(playback, playingArtist)
-  const playingFrom = usePlayingFrom(playback, track.album)
   const repeatMode = (settings.repeatMode as RepeatMode) || 'off'
   const cycleRepeat = () => void updateSettings({ repeatMode: NEXT_REPEAT_MODE[repeatMode] })
 
-  // Now playing stays mounted while it slides away.
-  const nowPlayingOpen = top?.kind === 'page' && top.page === 'now-playing'
-  const [nowPlayingShown, setNowPlayingShown] = useState(nowPlayingOpen)
-  if (nowPlayingOpen && !nowPlayingShown) setNowPlayingShown(true)
-  const openNowPlaying = useCallback(() => pushPhonePage('now-playing'), [])
-  const openUpNext = useCallback(() => pushPhonePage('up-next'), [])
+  // The playing track's page (#644): the mini player's cover, its words and
+  // a swipe up it all open it, on up next, its first tab.
+  const playingPageOpen = top?.kind === 'page' && top.page === 'now-playing'
+  const openPlaying = useCallback(() => pushPhonePage('now-playing'), [])
   // With nothing playing there's nothing to show: a reload, or the queue
   // running out.
   const nothingPlaying = playback.currentTitle == null
   useEffect(() => {
-    if (nowPlayingOpen && nothingPlaying) popPhonePage()
-  }, [nowPlayingOpen, nothingPlaying])
+    if (playingPageOpen && nothingPlaying) popPhonePage()
+  }, [playingPageOpen, nothingPlaying])
 
-  // The mini player folds away while up next, which has the full transport,
-  // is showing: the playing track's page, until #644 builds it.
-  const withMiniPlayer = !(top?.kind === 'page' && top.page === 'up-next')
+  // The mini player folds away while the page on top draws the transport:
+  // the playing track's page, or any page whose node is the playing track.
+  const playingId = nothingPlaying ? null : playback.status.currentRecordingNodeId
+  const withMiniPlayer = !(playingPageOpen || (top?.kind === 'node' && top.id === playingId))
   const dock = withMiniPlayer ? DOCK_WITH_PLAYER : DOCK_ALONE
+  // While the playing page is dragged down by its cover, the page under it
+  // shows.
+  const [peeking, setPeeking] = useState(false)
 
   const safe = useSafeArea()
   const windowSize = useWindowSize()
@@ -174,13 +178,15 @@ export function PhoneShell({
   const dockTop = safe.bottom + DOCK_INSET + dock
   const layout = useMemo(() => phoneShellLayout(windowSize.width, windowSize.height, dockTop, mapTop), [windowSize, dockTop, mapTop])
 
-  // The map shows on its tab with nothing over it but the options' sheet.
+  // The map shows on its tab with nothing over it but the options' sheet
+  // or a node's card.
   const mapOptionsOpen = tab === 'map' && top?.kind === 'map-options'
-  const mapShowing = tab === 'map' && (top == null || mapOptionsOpen)
+  const card = tab === 'map' && top?.kind === 'card' ? top : null
+  const mapShowing = tab === 'map' && (top == null || mapOptionsOpen || card != null)
 
-  // The selection follows the node on top of the tab showing, as its stack
-  // changes, not as tabs switch.
-  const topNodeId = top?.kind === 'node' ? top.id : null
+  // The selection follows the node on top of the tab showing, a card's or a
+  // page's, as its stack changes, not as tabs switch.
+  const topNodeId = top?.kind === 'node' || top?.kind === 'card' ? top.id : null
   const followed = useRef({ tab, topNodeId })
   useEffect(() => {
     const before = followed.current
@@ -189,9 +195,26 @@ export function PhoneShell({
     onSelectNode(topNodeId)
   }, [tab, topNodeId, onSelectNode])
 
+  // The card centres its node in the map left above it, once it has been
+  // measured, and again for another node or the other kind of card.
+  // Its height is kept with the card it was measured on, so another card
+  // never centres by the last one's.
+  const cardKey = card ? `${card.id}:${card.tools ? 'tools' : 'card'}` : null
+  const [cardSize, setCardSize] = useState<{ key: string; height: number } | null>(null)
+  const cardHeight = cardSize != null && cardSize.key === cardKey ? cardSize.height : null
+  const measureCard = useCallback((height: number) => cardKey != null && setCardSize({ key: cardKey, height }), [cardKey])
+  const cardBottom = safe.bottom + DOCK_INSET + dock + CARD_GAP
+  const centred = useRef<string | null>(null)
+  useEffect(() => {
+    if (card == null) centred.current = null
+    if (card == null || cardHeight == null || centred.current === cardKey) return
+    centred.current = cardKey
+    onCentreNode(card.id, { bottomInset: cardBottom + cardHeight, topInset: mapTop })
+  }, [card, cardKey, cardHeight, cardBottom, mapTop, onCentreNode])
+
   // "Show on the map": the map tab, its own stack closed so the map shows,
-  // then the map flies, once the switch has drawn and the selection above
-  // has followed it.
+  // with the node's card (which centres it), or several nodes lit and
+  // framed together once the switch has drawn.
   const toShow = useRef<readonly number[] | null>(null)
   const [showAsked, setShowAsked] = useState(0)
   useEffect(() => {
@@ -202,8 +225,12 @@ export function PhoneShell({
     else onFocusNodes([...ids])
   }, [showAsked, mapShowing, onFocusNode, onFocusNodes])
   const showOnMap = useCallback((ids: readonly number[]) => {
-    toShow.current = ids
     selectPhoneTab('map', { clear: true })
+    if (ids.length === 1) {
+      pushPhoneEntry({ kind: 'card', id: ids[0]! })
+      return
+    }
+    toShow.current = ids
     setShowAsked((n) => n + 1)
   }, [])
 
@@ -235,9 +262,9 @@ export function PhoneShell({
     else selectTabRef.current('search')
   }, [searchOpen, onSearchOpenChange])
 
-  // Escape goes back, as back does. A field, a menu and a dialog answer
-  // their own; Now playing closes itself.
-  const canGoBack = top != null && !nowPlayingOpen
+  // Escape goes back, as back does: a card, a page, the playing track's
+  // page. A field, a menu and a dialog answer their own.
+  const canGoBack = top != null
   useEffect(() => {
     if (!canGoBack) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -261,8 +288,7 @@ export function PhoneShell({
     const showMap = () => selectPhoneTab('map', { clear: true })
     const openOnPhone = (item: RailItem) => {
       if (item === 'collections') return selectPhoneTab('collections')
-      // History is reached from You (#644).
-      pushPhonePage(item === 'history' ? 'you' : item)
+      pushPhonePage(item)
     }
     return {
       ...commandContext,
@@ -287,15 +313,16 @@ export function PhoneShell({
   const openNode = (id: number) => openPhoneNode(id, { push: true })
   const openPlaylist = (playlistId: number) => pushPhoneEntry({ kind: 'playlist', playlistId })
   const rootShows = (t: PhoneTab) => tab === t && top == null
+  // Under the playing page while it's dragged down, when it's the tab's
+  // only page.
+  const rootPeeks = (t: PhoneTab) => tab === t && peeking && pagesOf(place.stacks[t]).length === 1
 
   return (
     <ShellLayoutContext.Provider value={layout}>
       <AppShell>
-        {/* Under Now playing, everything is out of reach. */}
         <div
           ref={shellRef}
           data-phone-shell
-          inert={nowPlayingOpen}
           className="absolute inset-0"
           style={{ '--dock-height': `${dock}px` } as CSSProperties}
         >
@@ -316,12 +343,39 @@ export function PhoneShell({
               onOpenYou={openYou}
             />
             {stage != null && onFitMap && (
-              <MapToolColumn onFit={onFitMap} dockTop={`calc(env(safe-area-inset-bottom) + ${DOCK_INSET + dock}px)`} />
+              <MapToolColumn
+                onFit={onFitMap}
+                dockTop={`calc(env(safe-area-inset-bottom) + ${DOCK_INSET + dock + (card != null && cardHeight != null ? CARD_GAP + cardHeight : 0)}px)`}
+              />
             )}
+            {/* A tap on a node: its card, 8px above the dock; a hold: its
+             * map actions there (#644). */}
+            {card != null &&
+              (card.tools ? (
+                <MapTools
+                  key={`tools:${card.id}`}
+                  nodeId={card.id}
+                  bottom={`calc(env(safe-area-inset-bottom) + ${DOCK_INSET + dock + CARD_GAP}px)`}
+                  playback={playback}
+                  onHeight={measureCard}
+                  onClose={popPhonePage}
+                  onDetails={() => openPhoneNode(card.id, { push: true })}
+                />
+              ) : (
+                <NodeCardSheet
+                  key={`card:${card.id}`}
+                  nodeId={card.id}
+                  bottom={`calc(env(safe-area-inset-bottom) + ${DOCK_INSET + dock + CARD_GAP}px)`}
+                  playback={playback}
+                  onHeight={measureCard}
+                  onClose={popPhonePage}
+                  onDetails={() => openPhoneNode(card.id, { push: true })}
+                />
+              ))}
           </div>
 
           {visited.has('library') && (
-            <TabRoot label={PHONE_TAB_TITLE.library} visible={rootShows('library')}>
+            <TabRoot label={PHONE_TAB_TITLE.library} visible={rootShows('library')} peek={rootPeeks('library')}>
               <PhoneLibrary
                 onOpenNode={openNode}
                 playback={playback}
@@ -332,7 +386,7 @@ export function PhoneShell({
             </TabRoot>
           )}
           {visited.has('search') && (
-            <TabRoot label={PHONE_TAB_TITLE.search} visible={rootShows('search')}>
+            <TabRoot label={PHONE_TAB_TITLE.search} visible={rootShows('search')} peek={rootPeeks('search')}>
               <SearchTab
                 search={search}
                 playback={playback}
@@ -345,7 +399,7 @@ export function PhoneShell({
             </TabRoot>
           )}
           {visited.has('collections') && (
-            <TabRoot label={PHONE_TAB_TITLE.collections} visible={rootShows('collections')}>
+            <TabRoot label={PHONE_TAB_TITLE.collections} visible={rootShows('collections')} peek={rootPeeks('collections')}>
               <PhoneCollections onOpenYou={openYou} />
             </TabRoot>
           )}
@@ -358,14 +412,13 @@ export function PhoneShell({
             themePreference={themePreference}
             onSetThemePreference={onSetThemePreference}
             playback={playback}
-            track={track}
-            playingFrom={playingFrom}
             repeatMode={repeatMode}
             onCycleRepeat={cycleRepeat}
             onShuffleLibrary={onShuffleLibrary}
-            onOpenNowPlaying={openNowPlaying}
             onShowOnMap={(id) => showOnMap([id])}
             onShowAllOnMap={showOnMap}
+            peeking={peeking}
+            onPeek={setPeeking}
           />
 
           {/* Over whatever page shows, under the dock, so whatever's
@@ -377,46 +430,23 @@ export function PhoneShell({
           )}
         </div>
 
-        <div inert={nowPlayingOpen}>
-          <Dock
-            miniPlayer={
-              withMiniPlayer ? (
-                <MiniPlayer
-                  playback={playback}
-                  artist={playingArtist}
-                  canShuffle={canShuffle}
-                  onShuffleLibrary={onShuffleLibrary}
-                  onOpenNowPlaying={openNowPlaying}
-                  onOpenUpNext={openUpNext}
-                />
-              ) : null
-            }
-            tabBar={<TabBar tab={tab} onSelect={selectTab} />}
-          />
-        </div>
+        <Dock
+          miniPlayer={
+            withMiniPlayer ? (
+              <MiniPlayer
+                playback={playback}
+                artist={playingArtist}
+                canShuffle={canShuffle}
+                onShuffleLibrary={onShuffleLibrary}
+                onOpenNowPlaying={openPlaying}
+                onOpenUpNext={openPlaying}
+              />
+            ) : null
+          }
+          tabBar={<TabBar tab={tab} onSelect={selectTab} />}
+        />
 
         {mapOptionsOpen && <MapOptionsOverMap settings={settings} updateSettings={updateSettings} mapPresets={mapPresets} />}
-
-        {/* Each way out closes it first, a back in the history, and only
-         * then goes on: opening a node adds an entry of its own. */}
-        {nowPlayingShown && (
-          <div className="absolute inset-0 z-50">
-            <NowPlayingScreen
-              open={nowPlayingOpen}
-              onClose={popPhonePage}
-              onClosed={() => setNowPlayingShown(false)}
-              playback={playback}
-              track={track}
-              from={playingFrom}
-              platform={platform}
-              repeatMode={repeatMode}
-              onCycleRepeat={cycleRepeat}
-              onShowOnMap={(id) => popPhonePageThen(() => showOnMap([id]))}
-              onOpenNode={(id) => popPhonePageThen(() => openPhoneNode(id, { push: true }))}
-              onOpenUpNext={() => popPhonePageThen(openUpNext)}
-            />
-          </div>
-        )}
 
         {/* #593: a delete from a hold menu or a node's More asks here, over
          * everything. A node's details showing what went go back. */}
@@ -424,11 +454,11 @@ export function PhoneShell({
           onDeleted={({ recordings, releases }) => {
             const gone = new Set([...recordings, ...releases])
             const now = topPhoneEntry()
-            if (now?.kind === 'node' && gone.has(now.id)) popPhonePage()
+            if ((now?.kind === 'node' || now?.kind === 'card') && gone.has(now.id)) popPhonePage()
           }}
         />
 
-        {/* #412: over everything above, a page and Now playing alike. */}
+        {/* #412: over everything above, every page and card alike. */}
         {awayNotice && <AwayNoticeSheet view={awayNotice} playback={playback} track={track} />}
       </AppShell>
     </ShellLayoutContext.Provider>

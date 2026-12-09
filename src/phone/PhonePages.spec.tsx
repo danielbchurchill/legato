@@ -21,14 +21,27 @@ vi.mock('./HealthPage', () => ({
   },
 }))
 vi.mock('./YouPage', () => ({ YouPage: () => createElement('p', null, 'you page') }))
-vi.mock('./PhoneNode', () => ({
-  NodeHeader: ({ node }: { node: { id: number } }) => createElement('p', null, `node ${node.id} header`),
-  NodeBody: () => null,
-}))
-vi.mock('./nodeDetail', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./nodeDetail')>()),
-  usePhoneNode: (id: number) => ({ id, details: null, tab: 'overview', setTab: () => undefined }),
-}))
+// A node's page draws what it shows and whether it follows playback, in
+// the page frame, with its own back and "Show on the map".
+vi.mock('./PhoneNode', async () => {
+  const { PhonePage } = await import('./PhonePage')
+  return {
+    DetailsPage: (props: { nodeId: number | null; follows: boolean; visible: boolean; peek?: boolean; back: string; onShowOnMap: (id: number) => void }) =>
+      createElement(PhonePage, {
+        label: `node ${props.nodeId}`,
+        visible: props.visible,
+        peek: props.peek,
+        children: [
+          createElement('p', { key: 'p' }, `node ${props.nodeId}${props.follows ? ' follows' : ''}`),
+          createElement('button', { key: 'back', 'aria-label': `Back to ${props.back}` }, props.back),
+          createElement('button', { key: 'map', 'aria-label': 'Show on the map', onClick: () => props.onShowOnMap(props.nodeId!) }),
+        ],
+      }),
+  }
+})
+vi.mock('./HistoryPage', () => ({ HistoryPage: () => createElement('p', null, 'history page') }))
+vi.mock('./InsightsPage', () => ({ InsightsPage: () => createElement('p', null, 'insights page') }))
+vi.mock('./FoldersPage', () => ({ FoldersPage: () => createElement('p', null, 'folders page') }))
 vi.mock('../panels/Worklists', () => ({
   Worklist: ({
     kind,
@@ -49,12 +62,25 @@ vi.mock('../panels/Worklists', () => ({
 import { PhonePages } from './PhonePages'
 import { pushPhoneEntry, pushPhonePage, selectPhoneTab, usePhonePlace, type PhonePlace } from './navigation'
 import type { PhonePlatform } from './phoneLayout'
-import type { PlayingTrack } from './usePlayingTrack'
+import type { usePlayback } from '../playback/usePlayback'
 
 const roots: Root[] = []
 const now: { place: PhonePlace | null } = { place: null }
 
-function Pages({ platform, onShowOnMap }: { platform: PhonePlatform; onShowOnMap: (id: number) => void }) {
+const NOTHING_PLAYING = { currentTitle: null, status: {} } as unknown as ReturnType<typeof usePlayback>
+const playing = (id: number) => ({ currentTitle: 'Low Tide', status: { currentRecordingNodeId: id } }) as unknown as ReturnType<typeof usePlayback>
+
+function Pages({
+  platform,
+  onShowOnMap,
+  playback = NOTHING_PLAYING,
+  peeking = false,
+}: {
+  platform: PhonePlatform
+  onShowOnMap: (id: number) => void
+  playback?: ReturnType<typeof usePlayback>
+  peeking?: boolean
+}) {
   const place = usePhonePlace()
   now.place = place
   return createElement(PhonePages, {
@@ -64,15 +90,14 @@ function Pages({ platform, onShowOnMap }: { platform: PhonePlatform; onShowOnMap
     updateSettings: async () => undefined,
     themePreference: 'dark',
     onSetThemePreference: () => undefined,
-    playback: { currentTitle: null, status: {} } as never,
-    track: { nodeId: null, detail: null, artist: null, album: null } as unknown as PlayingTrack,
-    playingFrom: null,
+    playback,
     repeatMode: 'off',
     onCycleRepeat: () => undefined,
     onShuffleLibrary: () => undefined,
-    onOpenNowPlaying: () => undefined,
     onShowOnMap,
     onShowAllOnMap: () => undefined,
+    peeking,
+    onPeek: () => undefined,
   })
 }
 
@@ -82,7 +107,9 @@ function render(platform: PhonePlatform, onShowOnMap = vi.fn()) {
   const root = createRoot(container)
   roots.push(root)
   act(() => root.render(createElement(Pages, { platform, onShowOnMap })))
-  return { container, onShowOnMap }
+  const rerender = (props: { playback?: ReturnType<typeof usePlayback>; peeking?: boolean }) =>
+    act(() => root.render(createElement(Pages, { platform, onShowOnMap, ...props })))
+  return { container, onShowOnMap, rerender }
 }
 
 /* The next popstate, waited for in an act of its own once awaited. */
@@ -213,6 +240,64 @@ describe('pages under the dock (Legato v4)', () => {
     act(() => pushPhonePage('settings'))
     const scroller = shown(container)!.querySelector<HTMLElement>('[data-tab-scroller]')!
     expect(scroller.style.paddingBottom).toBe('calc(env(safe-area-inset-bottom) + var(--dock-height, 0px) + 21px)')
+  })
+
+  it('draws visits made in place in the page under them, the same page, until back walks them', async () => {
+    const { container } = render('ios')
+    act(() => selectPhoneTab('library'))
+    act(() => pushPhoneEntry({ kind: 'node', id: 4 }))
+    const page = shown(container)
+    act(() => pushPhoneEntry({ kind: 'node', id: 2, inPlace: true }))
+    expect(container.querySelectorAll('section')).toHaveLength(1)
+    expect(shown(container)).toBe(page)
+    expect(page!.textContent).toContain('node 2')
+    const back = popped()
+    act(() => history.back())
+    await back
+    expect(shown(container)).toBe(page)
+    expect(page!.textContent).toContain('node 4')
+  })
+
+  it("follows the playing track on the playing page, and a node's page stays on its node", () => {
+    const { container, rerender } = render('ios')
+    rerender({ playback: playing(7) })
+    act(() => selectPhoneTab('search'))
+    act(() => pushPhoneEntry({ kind: 'node', id: 7 }))
+    act(() => pushPhonePage('now-playing'))
+    expect(shown(container)!.textContent).toContain('node 7 follows')
+    rerender({ playback: playing(8) })
+    expect(shown(container)!.textContent).toContain('node 8 follows')
+    const pinned = [...container.querySelectorAll('section')].find((s) => s.getAttribute('aria-label') === 'node 7')
+    expect(pinned).toBeDefined()
+  })
+
+  it('shows the page under the playing page while it is dragged down, still out of reach', () => {
+    const { container, rerender } = render('ios')
+    rerender({ playback: playing(7) })
+    act(() => selectPhoneTab('library'))
+    act(() => pushPhoneEntry({ kind: 'node', id: 4 }))
+    act(() => pushPhonePage('now-playing'))
+    const under = [...container.querySelectorAll<HTMLElement>('section')].find((s) => s.getAttribute('aria-label') === 'node 4')!
+    expect(under.style.visibility).toBe('hidden')
+    rerender({ playback: playing(7), peeking: true })
+    expect(under.style.visibility).toBe('')
+    expect(under.hasAttribute('inert')).toBe(true)
+  })
+
+  it("pushes History, Insights and Folders and tags from You, each with the handoff's back row", () => {
+    const { container } = render('ios')
+    act(() => selectPhoneTab('collections'))
+    act(() => pushPhonePage('you'))
+    for (const [page, text, label] of [
+      ['history', 'history page', 'History'],
+      ['insights', 'insights page', 'Insights'],
+      ['folders', 'folders page', 'Folders and tags'],
+    ] as const) {
+      act(() => pushPhonePage(page))
+      expect(shown(container)!.getAttribute('aria-label')).toBe(label)
+      expect(shown(container)!.textContent).toContain(text)
+      expect(backButton(container).className).toContain('h-[44px]')
+    }
   })
 
   it("shows a node on the map from its page's own button", () => {
