@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AccountAvatar } from '../auth/AccountAvatar'
 import { useAccount } from '../auth/accountContext'
+import { useMapModes, type TrailScope } from '../canvas/mapModes'
 import { RELAY_SERVER_ID, SERVER_ORIGIN } from '../config/serverHost'
 import { neverUseRelay, setNeverUseRelay } from '../connect/connectionPath'
 import { AWAY_QUALITY_OPTIONS, awayApplies, awayFromHome, useAwayFromHome } from '../connect/awayFromHome'
@@ -35,12 +36,23 @@ import { TrashSettingsRow } from './TrashPage'
  * tray (the desktop app's own), shortcuts (no keyboard), focus on hover (no
  * hover) and volume levelling (only the native player applies ReplayGain).
  * The library's folders are You's "Folders and tags" (FoldersPage.tsx), and
- * Insights is in You too (#644). The handoff's gapless,
+ * Insights is in You too (#644). Map & motion leads with the map's modes
+ * (#639), the device's, as the desktop's map group does: follow along when
+ * playback starts, the queue as a route and the listening trail, and while
+ * the trail shows, which stretch of it, since a phone has no trail pill to
+ * choose it on. The mini-map stays on the desktop. The handoff's gapless,
  * crossfade, lyrics and "download over cellular" switches have nothing
  * behind them yet, and DESIGN.md rules out a switch that does nothing. */
 
 // The themes' own canvases, as the desktop's theme tiles draw them: a
 // preview of paper has to stay paper while the app is in ink.
+// The trail pill's words on the desktop (MapChrome.tsx).
+const TRAIL_OPTIONS = [
+  { value: 'session', label: 'this session' },
+  { value: 'today', label: 'today' },
+  { value: 'week', label: '7 days' },
+] as const satisfies readonly { value: TrailScope; label: string }[]
+
 const THEME_OPTIONS = [
   { value: 'dark', label: 'ink', swatch: '#0f1214' },
   { value: 'light', label: 'paper', swatch: '#ebe6dc' },
@@ -56,6 +68,8 @@ type SettingsPageProps = {
 
 export function SettingsPage({ settings, updateSettings, themePreference, onSetThemePreference }: SettingsPageProps) {
   const rebuildMap = useRebuildMap()
+  const mapModes = useMapModes()
+  const { mode } = mapModes
   // Missing means on, as the server reads it (server/src/enrich/queue.ts).
   const enrichmentEnabled = settings.enrichmentEnabled !== 'false'
   const reducedMotionForced = settings.reducedMotionForced === 'true'
@@ -85,6 +99,50 @@ export function SettingsPage({ settings, updateSettings, themePreference, onSetT
       <PlaybackGroup />
 
       <PageGroup label="map & motion">
+        <PageRow
+          label="Follow along when playback starts"
+          trailing={
+            <Switch
+              size="xl"
+              checked={mapModes.prefs.followAlong}
+              onChange={mapModes.setFollowAlongAtStart}
+              accessibilityLabel="Follow along when playback starts: the map keeps the playing track in frame"
+            />
+          }
+        />
+        <PageRow
+          label="Show the queue as a route"
+          trailing={
+            <Switch
+              size="xl"
+              checked={mode.route}
+              onChange={(on) => mapModes.setMode({ ...mode, route: on })}
+              accessibilityLabel="Show the queue as a route on the map"
+            />
+          }
+        />
+        <PageRow
+          label="Show the listening trail"
+          trailing={
+            <Switch
+              size="xl"
+              checked={mode.trail != null}
+              onChange={(on) => mapModes.setMode({ ...mode, trail: on ? (mode.trail ?? 'session') : null })}
+              accessibilityLabel="Show the listening trail on the map"
+            />
+          }
+        />
+        {mode.trail != null && (
+          <div className="py-[12px]">
+            <Tabs
+              label="The trail shows"
+              size="xl"
+              options={TRAIL_OPTIONS}
+              value={mode.trail}
+              onChange={(trail) => mapModes.setMode({ ...mode, trail })}
+            />
+          </div>
+        )}
         <PageRow
           label="Reduce motion"
           trailing={
