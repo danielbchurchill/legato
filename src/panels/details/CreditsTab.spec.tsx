@@ -7,9 +7,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CreditsTab } from './NodeDetails'
-import type { CreditedPerson } from './nodeDetailsData'
-import type { NodeDetail } from './useNodeDetail'
+import { CreditsTab } from './CreditsTab'
+import type { CreditedPerson } from '../nodeDetailsData'
+import type { NodeDetail } from '../useNodeDetail'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
