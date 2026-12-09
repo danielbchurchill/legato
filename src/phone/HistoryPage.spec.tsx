@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../ui/Toast'
 import type { HistorySession } from '../panels/historyData'
 import type { usePlayback } from '../playback/usePlayback'
+import { getMapModes, resetMapModesForTest } from '../canvas/mapModes'
 import { HistoryPage } from './HistoryPage'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -41,6 +42,8 @@ const YESTERDAY: HistorySession = {
 const roots: Root[] = []
 
 beforeEach(() => {
+  localStorage.clear()
+  resetMapModesForTest()
   vi.useFakeTimers({ now: new Date(2026, 11, 8, 22, 0), toFake: ['Date'] })
   vi.stubGlobal(
     'matchMedia',
@@ -82,16 +85,16 @@ function fakePlayback(playingId: number | null = null): Playback {
   } as unknown as Playback
 }
 
-async function render(playback = fakePlayback(), onOpenNode = vi.fn()) {
+async function render(playback = fakePlayback(), onOpenNode = vi.fn(), onShowMap = vi.fn()) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const root = createRoot(container)
   roots.push(root)
-  await act(async () => root.render(createElement(ToastProvider, null, createElement(HistoryPage, { playback, onOpenNode, locale: 'en-US' }))))
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(HistoryPage, { playback, onOpenNode, onShowMap, locale: 'en-US' }))))
   await vi.waitFor(() => expect(container.textContent).toContain('Tonight'))
   const button = (name: string) =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === name)
-  return { container, button, onOpenNode }
+  return { container, button, onOpenNode, onShowMap }
 }
 
 describe('History on the phone (PhoneHistory)', () => {
@@ -149,5 +152,18 @@ describe('History on the phone (PhoneHistory)', () => {
     await vi.waitFor(() => expect(button('Play Tangled Rope')).toBeDefined())
     expect(button('Play Tangled Rope')!.textContent).toBe('1Tangled RopeHarbour Lights58')
     expect([...container.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toContain('30 days')
+  })
+
+  it("shows this session's trail on the map from the card, and switches to the map tab (#639)", async () => {
+    const onShowMap = vi.fn()
+    const { button } = await render(fakePlayback(), vi.fn(), onShowMap)
+    const pill = button('Show tonight’s trail on the map')!
+    expect(pill.textContent).toBe('trail on the map')
+    expect(pill.className).toContain('h-[44px]')
+    expect(getMapModes().mode.trail).toBeNull()
+    act(() => pill.click())
+    expect(getMapModes().mode.trail).toBe('session')
+    expect(localStorage.getItem('legato.listeningTrail')).toBe('session')
+    expect(onShowMap).toHaveBeenCalledOnce()
   })
 })

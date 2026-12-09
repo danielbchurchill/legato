@@ -5,6 +5,7 @@ import { Tabs } from '../ui/Tabs'
 import { TouchLayoutContext } from '../ui/touchLayout'
 import { useMenu } from '../ui/useMenu'
 import { formatCount, NO_VALUE } from '../ui/format'
+import { useMapModes } from '../canvas/mapModes'
 import { EmptyHistory } from '../panels/HistoryPanel'
 import { MusicMenu } from '../panels/MusicMenu'
 import {
@@ -29,7 +30,10 @@ import { heldTarget, holdAttributes, useTrackHold, type HoldTarget } from './tra
  * xl segmented control (recent, most played), then:
  *
  *   - recent: the newest session as a card, its name at 17/500 over the
- *     mono summary, with a primary "replay"; then its plays, newest first,
+ *     mono summary, with a primary "replay" and a secondary "trail on the
+ *     map", which shows this session's trail (#639's listening trail, the
+ *     device's, as the desktop's switch on the same card does) and switches
+ *     to the map tab to see it; then its plays, newest first,
  *     as 52px rows of the time, a 40px cover, the title over the artist and
  *     the track's play count. Older sessions follow under a label each,
  *     paged in as the page scrolls.
@@ -38,8 +42,7 @@ import { heldTarget, holdAttributes, useTrackHold, type HoldTarget } from './tra
  *
  * A tap on a row plays its track; a hold opens its menu, the row menu every
  * track has, with the track's details and its album. The playing track's
- * rows sit on wash-2 with the title in the accent. The handoff's "trail on
- * the map" beside replay comes with the listening trail (#639). */
+ * rows sit on wash-2 with the title in the accent. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -53,11 +56,13 @@ const VIEWS = [
 type HistoryPageProps = {
   playback: Playback
   onOpenNode: (id: number) => void
+  /** Shows the map tab, leaving History on its own. */
+  onShowMap: () => void
   /** Specs name one, so times read the same on every machine. */
   locale?: string
 }
 
-export function HistoryPage({ playback, onOpenNode, locale }: HistoryPageProps) {
+export function HistoryPage({ playback, onOpenNode, onShowMap, locale }: HistoryPageProps) {
   const [view, setView] = useState<View>('recent')
   const { holdRef, menu } = useHistoryHold(playback, onOpenNode)
   return (
@@ -66,7 +71,7 @@ export function HistoryPage({ playback, onOpenNode, locale }: HistoryPageProps) 
         <h1 className="text-display text-[var(--color-ink)]">History</h1>
         <Tabs label="History shows" options={VIEWS} value={view} onChange={setView} size="xl" className="mt-[12px] w-full" />
         <div ref={holdRef} className="[-webkit-touch-callout:none]">
-          {view === 'recent' ? <Recent playback={playback} locale={locale} /> : <MostPlayed playback={playback} />}
+          {view === 'recent' ? <Recent playback={playback} onShowMap={onShowMap} locale={locale} /> : <MostPlayed playback={playback} />}
         </div>
       </PageScroller>
       {menu}
@@ -123,7 +128,8 @@ function useNow(): Date {
   return now
 }
 
-function Recent({ playback, locale }: { playback: Playback; locale?: string }) {
+function Recent({ playback, onShowMap, locale }: { playback: Playback; onShowMap: () => void; locale?: string }) {
+  const modes = useMapModes()
   const { sessions, more, loadingMore, loadMore } = useHistory()
   const now = useNow()
   if (sessions == null) return null
@@ -150,6 +156,18 @@ function Recent({ playback, locale }: { playback: Playback; locale?: string }) {
             aria-label={`Replay ${lowerName(name)}`}
           >
             replay
+          </Button>
+          <Button
+            variant="secondary"
+            size="sheet"
+            icon="history"
+            onClick={() => {
+              modes.setMode({ ...modes.mode, trail: 'session' })
+              onShowMap()
+            }}
+            aria-label={`Show ${lowerName(name)}’s trail on the map`}
+          >
+            trail on the map
           </Button>
         </div>
       </div>

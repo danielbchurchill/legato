@@ -26,6 +26,7 @@ import {
   popPhonePage,
   pushPhonePage,
   replacePhoneEntry,
+  selectPhoneTab,
   worklistOf,
   type PhoneEntry,
   type PhonePage as Page,
@@ -299,7 +300,7 @@ function PagePage({
       return (
         <PhonePage label="History" visible={visible} peek={peek}>
           <BackRow back={back} onBack={popPhonePage} />
-          <HistoryPage playback={props.playback} onOpenNode={openNode} />
+          <HistoryPage playback={props.playback} onOpenNode={openNode} onShowMap={() => selectPhoneTab('map', { clear: true })} />
         </PhonePage>
       )
     case 'insights':
