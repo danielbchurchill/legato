@@ -87,6 +87,38 @@ describe("GET /insights/path", () => {
   it("turns away ids that aren't numbers", async () => {
     expect((await get("/insights/path?from=abc&to=2")).status).toBe(400);
   });
+
+  it("joins any two nodes since #640: a track to an album here", async () => {
+    const { albums } = wilburysLibrary(db);
+    recomputeInsights(db);
+    libraryChanged();
+    const { body } = await get(`/insights/path?from=${albums.blonde.tracks[0]}&to=${albums.fullMoon.id}`);
+    expect(body.path.nodes.map((n: { title: string }) => n.title)).toEqual([
+      "Blonde on Blonde 1",
+      "Bob Dylan",
+      "Traveling Wilburys",
+      "Tom Petty",
+      "Full Moon Fever",
+    ]);
+  });
+});
+
+describe("GET /insights/path/tracks", () => {
+  it("picks a track for each stop, in order", async () => {
+    const { albums, id } = wilburysLibrary(db);
+    const { body } = await get(`/insights/path/tracks?stops=${albums.blonde.id},${id("Tom Petty")}`);
+    expect(body).toEqual({
+      tracks: [
+        { id: albums.blonde.tracks[0], title: "Blonde on Blonde 1" },
+        { id: albums.fullMoon.tracks[0], title: "Full Moon Fever 1" },
+      ],
+    });
+  });
+
+  it("turns away a missing or malformed list", async () => {
+    expect((await get("/insights/path/tracks")).status).toBe(400);
+    expect((await get("/insights/path/tracks?stops=1,x")).status).toBe(400);
+  });
 });
 
 describe("GET /insights/artists", () => {

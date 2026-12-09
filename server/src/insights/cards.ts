@@ -470,7 +470,17 @@ export function soundsAlike(db: Database, model: Model): AlikeRow[] {
 
 /* ---- How are these connected? ---- */
 
-export type PathLink = { kind: LinkKind; artistFirst: boolean; weight: number };
+/** A step's kind. Between two of your artists, and anyone tied to them, it's
+ *  a tie's (links.ts). A path that starts or ends at a track or an album
+ *  (#640, path.ts) enters through it: "by" from a track or an album to its
+ *  artist, "featuring" to a guest on it, "on" from a track to its own album,
+ *  and a credit's kind to someone credited on it, the track or the album
+ *  standing on the artist's side of the tie. */
+export type PathKind = LinkKind | "by" | "featuring" | "on";
+/** A tie the path search can take: one of the model's, or one of path.ts's
+ *  ways into a track or an album. */
+export type PathTie = Omit<Link, "kind"> & { kind: PathKind };
+export type PathLink = { kind: PathKind; artistFirst: boolean; weight: number };
 export type Path = { nodes: Ref[]; links: PathLink[]; focus: number[] };
 
 /** A label step costs this much, so a path through people wins over an
@@ -478,9 +488,12 @@ export type Path = { nodes: Ref[]; links: PathLink[]; focus: number[] };
 const LABEL_COST = 2;
 
 /** Which step names a tie best, when two are as short. */
-const STEP_RANK: Record<LinkKind, number> = {
+const STEP_RANK: Record<PathKind, number> = {
   member: 0,
   group: 0,
+  on: 0,
+  by: 1,
+  featuring: 1,
   with: 1,
   producer: 2,
   engineer: 2,
@@ -492,7 +505,15 @@ const STEP_RANK: Record<LinkKind, number> = {
   label: 3,
 };
 
-type Adjacent = { to: number; link: Link; cost: number };
+type Adjacent = { to: number; link: PathTie; cost: number };
+/** More of the graph for one search: a track's or an album's ties (path.ts). */
+export type ExtraAdjacency = ReadonlyMap<number, readonly Adjacent[]>;
+
+/** One step of `extra`: a tie from `from` to `to`, at a label's cost or
+ *  one. */
+export function adjacent(to: number, link: PathTie): Adjacent {
+  return { to, link, cost: link.kind === "label" ? LABEL_COST : 1 };
+}
 
 function graph(model: Model): Map<number, Adjacent[]> {
   return memo(model, "graph", () => {
@@ -516,9 +537,10 @@ function graph(model: Model): Map<number, Adjacent[]> {
 function search(
   model: Model,
   from: number,
-): Map<number, { cost: number; prev: number | null; link: Link | null; hops: number }> {
+  extra?: ExtraAdjacency,
+): Map<number, { cost: number; prev: number | null; link: PathTie | null; hops: number }> {
   const adjacency = graph(model);
-  const best = new Map<number, { cost: number; prev: number | null; link: Link | null; hops: number }>([
+  const best = new Map<number, { cost: number; prev: number | null; link: PathTie | null; hops: number }>([
     [from, { cost: 0, prev: null, link: null, hops: 0 }],
   ]);
   const done = new Set<number>();
@@ -563,7 +585,8 @@ function search(
     if (done.has(node)) continue;
     done.add(node);
     const here = best.get(node)!;
-    for (const { to, link, cost: step } of adjacency.get(node) ?? []) {
+    const steps = extra?.has(node) ? [...(adjacency.get(node) ?? []), ...extra.get(node)!] : (adjacency.get(node) ?? []);
+    for (const { to, link, cost: step } of steps) {
       const next = cost + step;
       const had = best.get(to);
       if (had && had.cost < next) continue;
@@ -583,14 +606,19 @@ function search(
   return best;
 }
 
-function pathTo(model: Model, best: ReturnType<typeof search>, to: number): Path | null {
+function pathTo(
+  model: Model,
+  best: ReturnType<typeof search>,
+  to: number,
+  named: (id: number) => Ref | null = (id) => ref(model, id),
+): Path | null {
   if (!best.has(to)) return null;
   const nodes: number[] = [];
   const links: PathLink[] = [];
   let at: number | null = to;
   while (at != null) {
     nodes.unshift(at);
-    const step: { prev: number | null; link: Link | null } = best.get(at)!;
+    const step: { prev: number | null; link: PathTie | null } = best.get(at)!;
     if (step.link && step.prev != null)
       links.unshift({ kind: step.link.kind, artistFirst: step.link.artist === step.prev, weight: step.link.weight });
     at = step.prev;
@@ -600,7 +628,21 @@ function pathTo(model: Model, best: ReturnType<typeof search>, to: number): Path
     const link = best.get(nodes[i]!)!.link;
     if (link?.witness != null) witnesses.push(link.witness);
   }
-  return { nodes: nodes.map((id) => ref(model, id)!), links, focus: [...new Set([...nodes, ...witnesses])] };
+  return { nodes: nodes.map((id) => named(id)!), links, focus: [...new Set([...nodes, ...witnesses])] };
+}
+
+/** The cheapest way from `from` to `to` over the model's ties and `extra`,
+ *  each step named, or null when nothing joins them. `named` names a node
+ *  the model doesn't: a track or an album at either end. path.ts's way
+ *  between any two nodes (#640); `connect` is two artists alone. */
+export function connectThrough(
+  model: Model,
+  from: number,
+  to: number,
+  extra: ExtraAdjacency,
+  named: (id: number) => Ref | null,
+): Path | null {
+  return pathTo(model, search(model, from, extra), to, named);
 }
 
 /** The shortest way from one of your artists to another, each step named;
