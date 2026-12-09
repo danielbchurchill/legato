@@ -17,6 +17,8 @@ import type { usePlayback } from '../playback/usePlayback'
 import type { GraphNode } from './useGraphData'
 import { useNodeAnchor, type NodeAnchor } from './useNodeAnchor'
 import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from './nodeCardGeometry'
+import { releasePlacement, useIsPlaced } from './placed'
+import { ToastContext } from '../ui/toastContext'
 
 /* The selected node's card: a 340px glass card opening beside the node —
  * 18px right of it and 30px above — clamped to the free space so it never
@@ -26,8 +28,10 @@ import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from './nodeCardGeometry'
  * Header: a 96px cover, then what it is and when ("album · 1965"), the
  * title, the artist, and a mono summary at the foot. Actions: play, add,
  * favourite, play outward and path between two (Legato v4: drawn now,
- * disabled with their tooltips until they work, W07), and "details" at the
- * right, into the details panel for everything deeper.
+ * disabled with their tooltips until they work, W07), then, for a node
+ * someone dragged into place (#638), "release placement" as a pin, which
+ * gives it back to the layout, and "details" at the right, into the details
+ * panel for everything deeper.
  *
  * It's the selection's while the details panel is closed. With the panel
  * open, a selection shows there instead (#635), so there's no card. */
@@ -145,6 +149,12 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
   const shown = useMountFade()
   const { summary, detail, facts } = useCardData(node)
   const [isFavourite, toggleFavourite] = useFavourite(node.id, detail?.is_favourite ?? false)
+  const placed = useIsPlaced(node.id)
+  const toast = useContext(ToastContext)
+  const release = () =>
+    void releasePlacement(node.id).then((ok) => {
+      if (!ok) toast?.show({ title: "couldn't release it", description: "couldn't reach Legato's server." })
+    })
 
   // An artist has no single thing to play; its card opens details instead.
   const playable = node.type === 'release' || node.type === 'recording'
@@ -194,6 +204,7 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
           />
           <IconButton icon="pulse" label="Play outward from here" disabled />
           <IconButton icon="branch" label="Path from here to another node" disabled />
+          {placed && <IconButton icon="pin" label="Release placement" onClick={release} />}
           <button
             type="button"
             onClick={onOpenDetails}

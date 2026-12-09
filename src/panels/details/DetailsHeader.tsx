@@ -7,6 +7,7 @@ import { PlayCircle } from '../../ui/PlayCircle'
 import { Tabs } from '../../ui/Tabs'
 import { useMenu, type MenuAction } from '../../ui/useMenu'
 import { useToast } from '../../ui/toastContext'
+import { releasePlacement, useIsPlaced } from '../../canvas/placed'
 import type { DetailsTabV4 } from '../../shell/panels'
 import type { usePlayback } from '../../playback/usePlayback'
 import { AddToPlaylistButton } from '../AddToPlaylistButton'
@@ -263,7 +264,10 @@ function Actions({
 
 /* "more" is the shared row menu (#588, musicActions.tsx), so whatever it
  * offers anywhere, it offers here, then edit tags and change cover. An
- * artist has no row menu; theirs is edit tags alone, which renames them. */
+ * artist has no row menu; theirs is edit tags alone, which renames them.
+ * A node someone dragged into place on the map (#638) adds "release
+ * placement", which gives it back to the layout; a person has a "more" only
+ * then. */
 function More({
   data,
   playback,
@@ -276,10 +280,20 @@ function More({
   onChangeCover: () => void
 }) {
   const menu = useMenu()
+  const toast = useToast()
   const { node } = data
+  const placed = useIsPlaced(node.id)
+  const release: MenuAction = {
+    label: 'release placement',
+    onSelect: () =>
+      void releasePlacement(node.id).then((ok) => {
+        if (!ok) toast.show({ title: "couldn't release it", description: "couldn't reach Legato's server." })
+      }),
+  }
   const extra: MenuAction[] = [
-    { label: 'edit tags', onSelect: onEditTags },
+    ...(node.type === 'credit' ? [] : [{ label: 'edit tags', onSelect: onEditTags }]),
     ...(node.type === 'release' || node.type === 'recording' ? [{ label: 'change cover', onSelect: onChangeCover }] : []),
+    ...(placed ? [release] : []),
   ]
   if (node.type === 'release' || node.type === 'recording') {
     return (
@@ -294,11 +308,11 @@ function More({
       </>
     )
   }
-  if (node.type !== 'artist') return null
+  if (node.type !== 'artist' && !(node.type === 'credit' && placed)) return null
   return (
     <>
       <MoreButton menu={menu} size={32} label="More" />
-      {menu.open && <Menu menu={menu} label="Artist" items={extra} />}
+      {menu.open && <Menu menu={menu} label={node.type === 'artist' ? 'Artist' : 'Person'} items={extra} />}
     </>
   )
 }

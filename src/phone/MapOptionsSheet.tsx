@@ -11,6 +11,7 @@ import type { MapPresetHistory } from '../hooks/useMapPresetHistory'
 import type { Settings } from '../hooks/useSettings'
 import { MAP_LAYOUTS, MAP_SLIDERS, MAP_SWITCHES, mapLineColour, mapOptionDefaults, useMapLines } from '../panels/mapOptionSettings'
 import { PEOPLE, SHOW, isOn } from '../panels/mapShow'
+import { TidyMapButton } from '../panels/MapOptions'
 
 /* The map options on the phone (#467): everything the desktop's popover
  * holds (panels/MapOptions.tsx), from the same settings, in the sheet.
@@ -38,7 +39,9 @@ export function MapOptionsHeader({ onDone }: { onDone: () => void }) {
         <h2 className="text-title text-[var(--color-ink)]">Map options</h2>
         <span className="truncate text-secondary text-[var(--color-ink-2)]">saved for this library</span>
       </div>
-      <button type="button" onClick={onDone} className="h-[44px] shrink-0 text-heading text-[var(--color-accent)]">
+      {/* Done is narrower than a finger; touch-target takes taps across
+       * 44px without moving a pixel of it (#643). */}
+      <button type="button" onClick={onDone} className="touch-target h-[44px] shrink-0 text-heading text-[var(--color-accent)]">
         Done
       </button>
     </div>
@@ -116,9 +119,11 @@ export function MapOptionsBody({ settings, updateSettings, mapPresets }: MapOpti
           </div>
         </Group>
 
-        <Button onClick={() => void updateSettings(mapOptionDefaults())} className="mt-[24px] self-start">
-          Restore defaults
-        </Button>
+        <div className="mt-[24px] flex flex-wrap gap-[12px] self-start">
+          <Button onClick={() => void updateSettings(mapOptionDefaults())}>Restore defaults</Button>
+          {/* #638: as the desktop's popover has it. */}
+          <TidyMapButton />
+        </div>
       </div>
     </TouchLayoutContext.Provider>
   )

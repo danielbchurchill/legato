@@ -9,6 +9,7 @@ import {
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from 'd3-force'
+import { forceEdgeClearance } from './edgeClearance'
 
 /* Obsidian-style live physics for the combined graph (the 2026-08-29 map
  * rework). A plain module rather than a React hook: its lifetime has to
@@ -65,6 +66,9 @@ export type SimNodeInput = {
    * server (#274), rather than a seed or a starting guess. Only read on a
    * node's first sync. */
   atRest?: boolean
+  /** Someone dropped it here and the map holds it (Legato v4, #638). Only
+   * read on a node's first sync; setPlaced changes it after that. */
+  placed?: boolean
 }
 
 export type ForceSimulationHandle = {
@@ -101,6 +105,20 @@ export type ForceSimulationHandle = {
    * node's fx/fy and graph x/y directly, bypassing the stopped simulation
    * entirely. */
   setLocked(locked: boolean): void
+  /** "Keep lines clear" (Legato v4, #638): adds the line-clearance force
+   * (edgeClearance.ts) after collide, or takes it out, so with the switch
+   * off the simulation is exactly as it was before v4. Turning it either
+   * way on a map that's on screen settles it again, as a slider does. */
+  setLineClearance(enabled: boolean): void
+  /** The cluster each node belongs to (clusters.ts), which the clearance
+   * force needs to know what's related to a line. Changes nothing else. */
+  setClusters(clusterOf: (key: string) => number | null): void
+  /** The nodes someone placed (#638). A newly placed node is held where it
+   * is; a released one is let go, and `settle` says what moves after: its
+   * neighbourhood, as a small scan's change would ("local"), or the whole
+   * map ("all", Tidy map). A placed node is never held or let go by a
+   * local settle, and the clearance force leaves it alone. */
+  setPlaced(keys: ReadonlySet<string>, settle: 'local' | 'all'): void
 }
 
 export function createForceSimulation(onTick: () => void): ForceSimulationHandle {
@@ -137,6 +155,13 @@ export function createForceSimulation(onTick: () => void): ForceSimulationHandle
   // Who neighboured whom as of the last sync, so a removed node's former
   // neighbours can still be found once its links are gone.
   let adjacency = new Map<string, string[]>()
+  // #638: nodes someone placed, held where they were dropped (fx/fy) for
+  // as long as they stay placed.
+  const placed = new Set<string>()
+  let clusterOf: (key: string) => number | null = () => null
+  let linksArray: SimLink[] = []
+  const clearance = forceEdgeClearance().options({ clusterOf: (key) => clusterOf(key), isPlaced: (key) => placed.has(key) })
+  let clearanceOn = false
 
   const centerX = forceX<SimNode>(0)
   const centerY = forceY<SimNode>(0)
@@ -258,6 +283,7 @@ export function createForceSimulation(onTick: () => void): ForceSimulationHandle
       if (!wantedKeys.has(key)) {
         nodesByKey.delete(key)
         held.delete(key)
+        placed.delete(key)
         for (const neighbour of adjacency.get(key) ?? []) {
           if (wantedKeys.has(neighbour)) unsettled.add(neighbour)
         }
@@ -273,11 +299,19 @@ export function createForceSimulation(onTick: () => void): ForceSimulationHandle
         // fx/fy start unset — a node's persisted user_x/user_y is only ever
         // its *starting* x/y (baked into n.x/n.y before this is called, see
         // savedLayout.ts's startingPositions), not a standing pin (#46: dragging
-        // used to set a permanent one; a drop is now just a starting point
+        // used to set a permanent one; a drop was then just a starting point
         // like any server seed, free to move under real physics from here).
-        // After this, only Canvas.tsx's drag handling (for one drag) and a
-        // local settle (until it ends) ever set fx/fy on this object.
-        nodesByKey.set(n.key, { id: n.key, x: n.x, y: n.y, radius: n.radius })
+        // After this, only Canvas.tsx's drag handling (for one drag), a
+        // local settle (until it ends) and a placement set fx/fy on this
+        // object. A placed node (#638) is the one standing pin: dropped by
+        // hand since v4 and held there until it's released.
+        const node: SimNode = { id: n.key, x: n.x, y: n.y, radius: n.radius }
+        nodesByKey.set(n.key, node)
+        if (n.placed) {
+          node.fx = n.x
+          node.fy = n.y
+          placed.add(n.key)
+        }
         // A saved resting spot only counts as settled when the whole map
         // arrives together. Joining a map that has moved on since, it's
         // just a good place to start.
@@ -286,7 +320,7 @@ export function createForceSimulation(onTick: () => void): ForceSimulationHandle
     }
 
     const nodesArray = wanted.map((n) => nodesByKey.get(n.key)!)
-    const linksArray: SimLink[] = links
+    linksArray = links
       .filter((l) => nodesByKey.has(l.source) && nodesByKey.has(l.target))
       .map((l) => ({ source: l.source, target: l.target }))
 
@@ -303,6 +337,8 @@ export function createForceSimulation(onTick: () => void): ForceSimulationHandle
 
     simulation.nodes(nodesArray)
     link.links(linksArray)
+    // forceLink has resolved each link's ends to their node objects.
+    clearance.links(linksArray)
 
     if (firstPopulation && wanted.length > 0 && unsettled.size === 0) {
       // The saved layout, exactly as saved. alpha(0) rather than a bare
@@ -336,5 +372,60 @@ export function createForceSimulation(onTick: () => void): ForceSimulationHandle
     else if (!locked) simulation.restart()
   }
 
-  return { simulation, nodesByKey, sync, openedOnSavedLayout: () => openedOnSavedLayout, setParams, setLocked }
+  function setLineClearance(enabled: boolean): void {
+    if (enabled === clearanceOn) return
+    clearanceOn = enabled
+    simulation.force('clearance', enabled ? clearance : null)
+    if (nodesByKey.size > 0) reheat()
+  }
+
+  function setClusters(next: (key: string) => number | null): void {
+    clusterOf = next
+    // The force reads clusters once per settle; this makes it read again.
+    clearance.options({ clusterOf: (key) => clusterOf(key), isPlaced: (key) => placed.has(key) })
+  }
+
+  function setPlaced(keys: ReadonlySet<string>, settle: 'local' | 'all'): void {
+    const released = new Set<string>()
+    for (const key of placed) {
+      if (keys.has(key)) continue
+      placed.delete(key)
+      const node = nodesByKey.get(key)
+      if (!node) continue
+      node.fx = null
+      node.fy = null
+      released.add(key)
+    }
+    let changed = released.size > 0
+    for (const key of keys) {
+      const node = nodesByKey.get(key)
+      if (!node || placed.has(key)) continue
+      placed.add(key)
+      // A local settle held it; now it's held for good, and that settle
+      // mustn't let it go when it ends.
+      held.delete(key)
+      node.fx = node.x
+      node.fy = node.y
+      changed = true
+    }
+    if (!changed && settle === 'local') return
+    setClusters(clusterOf)
+    if (settle === 'all') reheat()
+    else if (released.size > 0) {
+      if (simulation.alpha() < simulation.alphaMin() || held.size > 0) settleLocally(released)
+      else reheat()
+    }
+  }
+
+  return {
+    simulation,
+    nodesByKey,
+    sync,
+    openedOnSavedLayout: () => openedOnSavedLayout,
+    setParams,
+    setLocked,
+    setLineClearance,
+    setClusters,
+    setPlaced,
+  }
 }

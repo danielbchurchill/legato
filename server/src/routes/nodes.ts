@@ -73,7 +73,7 @@ export function nodesRoutes(db: Database) {
       const rows = db
         .prepare(
           `SELECT n.id, n.type, n.title, n.mbid, r.canonical_duration_ms,
-                  p.seed_x, p.seed_y, p.user_x, p.user_y, p.settled_x, p.settled_y,
+                  p.seed_x, p.seed_y, p.user_x, p.user_y, p.settled_x, p.settled_y, p.placed,
                   COALESCE(
                     (SELECT an.title FROM nodes an WHERE an.id = al.primary_artist_node_id),
                     (SELECT an.title FROM nodes an WHERE an.id = r.artist_node_id)

@@ -599,6 +599,7 @@ function Workspace({
       edgeColorOverrides={edgeColorOverrides}
       edgeWidthScale={edgeWidthScale}
       nodesLocked={nodesLocked}
+      keepLinesClear={mapSwitchOn(settings, 'keepLinesClear')}
       forceCenterStrength={forceCenterStrength}
       forceRepelStrength={forceRepelStrength}
       forceLinkStrength={forceLinkStrength}

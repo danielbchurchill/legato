@@ -3,7 +3,8 @@ import Graph from 'graphology'
 import Sigma from 'sigma'
 import { createNormalizationFunction } from 'sigma/utils'
 import type { NodeLabelDrawingFunction } from 'sigma/rendering'
-import { patchNodePosition, saveSettledPositions, type GraphEdge, type GraphNode } from './useGraphData'
+import EdgeCurveProgram from '@sigma/edge-curve'
+import { saveSettledPositions, type GraphEdge, type GraphNode } from './useGraphData'
 import { movedSince, savedSpot, startingPositions, type Point } from './savedLayout'
 import { useGraph } from './graphContext'
 import { EDGE_COLOR } from './edgeTypes'
@@ -25,7 +26,10 @@ import { FirstScanCard, MapNotice } from './MapStates'
 import { averageColors, hashCoverUrl, sampleCoverColor } from '../ui/coverColor'
 import { ErrorBoundary, RenderError } from '../ui/ErrorBoundary'
 import { useShellLayout, type ShellLayout, INSET, CAPSULE_HEIGHT, underPanel } from '../shell/layout'
-import { choosePhoneLabels, phoneLabelSize, placeGreedily, type LabelBox } from './labelDensity'
+import { choosePhoneLabelPlaces, labelSpots, phoneLabelSize, placeLabels as placeLabelsInSpots, type LabelBox } from './labelDensity'
+import { createEdgeRouter, type EdgeRouter } from './edgeRouting'
+import { placeNodes, usePlacementEvents, usePlacements } from './placed'
+import { PlacedPin } from './PlacedPin'
 import { TapGuard, isStylusTouch, isTouchEvent, pinchCameraState, type CameraState, type Point as ScreenPoint } from './touchGestures'
 import { pickMouseTarget, pickTapTarget, type TapCandidate } from './tapPick'
 import { usePhoneLayout } from '../phone/phoneLayout'
@@ -665,6 +669,9 @@ type Props = {
   edgeWidthScale: number
   /** Map options "lock layout" — freezes the live simulation, keeps drag. */
   nodesLocked: boolean
+  /** Map options "Keep lines clear" (Legato v4, #638): lines keep clear of
+   * dots and labels they don't connect. Off, the map draws as before v4. */
+  keepLinesClear?: boolean
   /** Map options' layout presets and sliders — live simulation inputs. */
   forceCenterStrength: number
   forceRepelStrength: number
@@ -766,6 +773,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     edgeColorOverrides,
     edgeWidthScale,
     nodesLocked,
+    keepLinesClear = true,
     forceCenterStrength,
     forceRepelStrength,
     forceLinkStrength,
@@ -1011,6 +1019,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       edgeWidthScale,
     }
     rendererRef.current?.refresh()
+    // What's drawn decides what lines keep clear of (#638).
+    edgeRouterRef.current?.schedule()
   }, [
     showArtists,
     showReleases,
@@ -1059,6 +1069,28 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     nodesLockedRef.current = nodesLocked
     simulationRef.current?.setLocked(nodesLocked)
   }, [nodesLocked])
+
+  // Legato v4 (#638): lines keep clear (edgeClearance.ts, edgeRouting.ts,
+  // labelDensity.ts), and nodes someone placed (placed.ts).
+  const keepLinesClearRef = useRef(keepLinesClear)
+  const edgeRouterRef = useRef<EdgeRouter | null>(null)
+  useEffect(() => {
+    keepLinesClearRef.current = keepLinesClear
+    simulationRef.current?.setLineClearance(keepLinesClear)
+    edgeRouterRef.current?.setEnabled(keepLinesClear)
+    rendererRef.current?.refresh()
+  }, [keepLinesClear])
+  const placements = usePlacements()
+  usePlacementEvents()
+  const placedRef = useRef(placements.ids)
+  const tidiesRef = useRef(placements.tidies)
+  useEffect(() => {
+    placedRef.current = placements.ids
+    const tidied = placements.tidies !== tidiesRef.current
+    tidiesRef.current = placements.tidies
+    simulationRef.current?.setPlaced(new Set([...placements.ids].map(nodeKey)), tidied ? 'all' : 'local')
+    edgeRouterRef.current?.schedule()
+  }, [placements])
 
   useEffect(() => {
     simulationRef.current?.setParams({
@@ -1201,6 +1233,9 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       renderLabels: true,
       renderEdgeLabels: false,
       defaultEdgeType: 'line',
+      // A line still blocked after the layout has had its go is drawn as a
+      // curve around what's in its way (edgeRouting.ts, #638).
+      edgeProgramClasses: { curved: EdgeCurveProgram },
       defaultNodeType: 'circle',
       // Only the labels the node reducer forces are drawn: artists, credits,
       // and a focused cluster's records. Sigma's own pick (the biggest dots
@@ -1217,6 +1252,18 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     })
     rendererRef.current = renderer
     setActiveRenderer(renderer)
+
+    // Lines keep clear (#638): routing, the layer for lines passing behind
+    // placed nodes, and the lines labels step aside from.
+    const edgeRouter = createEdgeRouter({
+      renderer,
+      graph,
+      enabled: () => keepLinesClearRef.current,
+      clusterOf: (key) => clustersRef.current.clusterOf.get(Number(key)) ?? null,
+      isPlaced: (key) => placedRef.current.has(Number(key)),
+      labelBoxes: () => labelsDrawn,
+    })
+    edgeRouterRef.current = edgeRouter
 
     // Focus state, read by the label pass and the reducers below; see the
     // focus comment further down for what each one means.
@@ -1269,31 +1316,44 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       }
       return width
     }
-    const labelBox = (context: CanvasRenderingContext2D, kind: LabelKind, label: string, x: number, y: number, size: number) => {
+    // `place` is which of the label's spots (labelSpots) it takes: 0, its
+    // own side, unless it stepped aside from a line (#638).
+    const labelBox = (context: CanvasRenderingContext2D, kind: LabelKind, label: string, x: number, y: number, size: number, place = 0) => {
       const style = styleOf(kind)
       const width = measure(context, kind, label)
       const gap = size + 6
-      let left = x + gap
+      let preferLeft = false
       // A phone's screen is narrow enough that a record's label runs off
       // the edge too, so there every label flips.
       if (kind === 'artist' || phoneRef.current) {
         const limit = renderer.getDimensions().width - (phoneRef.current ? 0 : layoutRef.current.rightOccupancy) - 16
-        if (left + width > limit) left = x - gap - width
+        preferLeft = x + gap + width > limit
       }
-      return { left, baseline: y + style.size * 0.36, top: y - style.size * 0.6, width, height: style.size * 1.2 }
+      const height = style.size * 1.2
+      const spot = place === 0 ? (preferLeft ? 'left' : 'right') : labelSpots(preferLeft)[place]
+      if (spot === 'above' || spot === 'below') {
+        const top = spot === 'above' ? y - size - 2 - height : y + size + 2
+        return { left: x - width / 2, baseline: top + style.size * 0.96, top, width, height }
+      }
+      const left = spot === 'left' ? x - gap - width : x + gap
+      return { left, baseline: y + style.size * 0.36, top: y - style.size * 0.6, width, height }
     }
-    const paddedBox = (context: CanvasRenderingContext2D, kind: LabelKind, label: string, x: number, y: number, size: number): LabelBox => {
-      const box = labelBox(context, kind, label, x, y, size)
+    const paddedBox = (context: CanvasRenderingContext2D, kind: LabelKind, label: string, x: number, y: number, size: number, place = 0): LabelBox => {
+      const box = labelBox(context, kind, label, x, y, size, place)
       return { left: box.left - LABEL_PAD, top: box.top - LABEL_PAD, right: box.left + box.width + LABEL_PAD, bottom: box.top + box.height + LABEL_PAD }
     }
+    // A label's other three spots, when it may step aside from lines.
+    const otherSpots = (context: CanvasRenderingContext2D, kind: LabelKind, label: string, x: number, y: number, size: number) =>
+      edgeRouter.stepsAside() ? [1, 2, 3].map((place) => paddedBox(context, kind, label, x, y, size, place)) : undefined
+    const blocked = (key: string, box: LabelBox) => edgeRouter.labelBlocked(key, box)
     type LabelDisplay = ReturnType<typeof renderer.getNodeDisplayData> & { labelKind?: LabelKind }
 
     // Recomputed on the first label of each frame, dropped after the frame.
-    let placedLabels: Set<string> | null = null
+    let placedLabels: Map<string, number> | null = null
     renderer.on('afterRender', () => {
       placedLabels = null
     })
-    const placeLabels = (context: CanvasRenderingContext2D): Set<string> => {
+    const placeLabels = (context: CanvasRenderingContext2D): Map<string, number> => {
       const { width, height } = renderer.getDimensions()
       const candidates: { key: string; kind: LabelKind; label: string; x: number; y: number; size: number; focused: boolean }[] = []
       graph.forEachNode((key) => {
@@ -1304,26 +1364,36 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         candidates.push({ key, kind: display.labelKind, label: display.label, x, y, size: renderer.scaleSize(display.size), focused: display.zIndex > 0 && currentFocus != null && focusProgress > 0 })
       })
       candidates.sort((a, b) => Number(b.focused) - Number(a.focused) || LABEL_STYLE[a.kind].rank - LABEL_STYLE[b.kind].rank || b.size - a.size)
-      return placeGreedily(candidates.map((c) => ({ key: c.key, box: paddedBox(context, c.kind, c.label, c.x, c.y, c.size) })))
+      const stepAside = edgeRouter.stepsAside()
+      return placeLabelsInSpots(
+        candidates.map((c) => ({
+          key: c.key,
+          box: paddedBox(context, c.kind, c.label, c.x, c.y, c.size),
+          alternatives: otherSpots(context, c.kind, c.label, c.x, c.y, c.size),
+        })),
+        { blocked: stepAside ? blocked : undefined },
+      )
     }
 
     // Only a label whose node sits in the map the shell leaves uncovered is
     // a candidate: one under the sheet or the search isn't on screen, and
     // mustn't take one of the dozen places.
-    const placePhoneLabels = (context: CanvasRenderingContext2D): Set<string> => {
+    const placePhoneLabels = (context: CanvasRenderingContext2D): Map<string, number> => {
       const area = visibleArea(renderer)
       const selected = selectedNodeIdRef.current
       const pinned = selected != null ? nodeKey(selected) : centredKeyRef.current
-      const candidates: Parameters<typeof choosePhoneLabels>[0][number][] = []
+      const candidates: Parameters<typeof choosePhoneLabelPlaces>[0][number][] = []
       graph.forEachNode((key) => {
         const display = renderer.getNodeDisplayData(key) as LabelDisplay | undefined
         if (!display || display.hidden || !display.labelKind || !display.label) return
         const { x, y } = renderer.framedGraphToViewport(display)
         if (x < area.left || x > area.right || y < area.top || y > area.bottom) return
         const weight = labelWeightsRef.current.get(key)
+        const size = renderer.scaleSize(display.size)
         candidates.push({
           key,
-          box: paddedBox(context, display.labelKind, display.label, x, y, renderer.scaleSize(display.size)),
+          box: paddedBox(context, display.labelKind, display.label, x, y, size),
+          alternatives: otherSpots(context, display.labelKind, display.label, x, y, size),
           rank: {
             pinned: key === pinned,
             focused: display.zIndex > 0 && currentFocus != null && focusProgress > 0,
@@ -1334,7 +1404,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           },
         })
       })
-      return choosePhoneLabels(candidates)
+      return choosePhoneLabelPlaces(candidates, { blocked: edgeRouter.stepsAside() ? blocked : undefined })
     }
 
     // A phone's placement, kept between frames. Anything that reprocesses
@@ -1342,11 +1412,11 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     // it stale, and so does a camera move; it's placed again on the first
     // frame the camera isn't moving, at most LABEL_SETTLE_MS after it stops.
     const LABEL_SETTLE_MS = 120
-    let phonePlaced: Set<string> | null = null
+    let phonePlaced: Map<string, number> | null = null
     let phonePlacedStale = true
     let cameraSettling = false
     let cameraSettleTimer: ReturnType<typeof setTimeout> | null = null
-    const phoneLabels = (context: CanvasRenderingContext2D): Set<string> => {
+    const phoneLabels = (context: CanvasRenderingContext2D): Map<string, number> => {
       if (phonePlaced == null || (phonePlacedStale && !cameraSettling)) {
         phonePlaced = placePhoneLabels(context)
         phonePlacedStale = false
@@ -1370,19 +1440,22 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     renderer.getCamera().on('updated', settleLabelsAfterCameraMove)
 
     // The labels the last frame drew. A finger's pick favours them in a
-    // near tie (tapPick.ts).
-    const labelsDrawn = new Set<string>()
+    // near tie (tapPick.ts). Each with its box in its own spot: what lines
+    // bend around when the map routes (#638).
+    const labelsDrawn = new Map<string, LabelBox>()
     renderer.on('beforeRender', () => labelsDrawn.clear())
 
     const drawLabel: NodeLabelDrawingFunction = (context, data) => {
       const kind = (data as unknown as { labelKind?: LabelKind }).labelKind
       if (!kind || !data.label) return
       const placed = phoneRef.current ? phoneLabels(context) : (placedLabels ??= placeLabels(context))
-      if (!placed.has(data.key)) return
-      labelsDrawn.add(data.key)
+      const place = placed.get(data.key)
+      if (place === undefined) return
+      const own = labelBox(context, kind, data.label, data.x, data.y, data.size)
+      labelsDrawn.set(data.key, { left: own.left, top: own.top, right: own.left + own.width, bottom: own.top + own.height })
       const colors = themeColorsRef.current
       const style = styleOf(kind)
-      const box = labelBox(context, kind, data.label, data.x, data.y, data.size)
+      const box = place === 0 ? own : labelBox(context, kind, data.label, data.x, data.y, data.size, place)
       context.font = `${style.weight} ${style.size}px 'Rubik Variable', Rubik, system-ui, sans-serif`
       context.globalAlpha = (data as unknown as { labelAlpha?: number }).labelAlpha ?? 1
       context.lineJoin = 'round'
@@ -1439,11 +1512,16 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         graph.setNodeAttribute(key, 'x', simNode.x)
         graph.setNodeAttribute(key, 'y', simNode.y)
       }
+      edgeRouter.layoutMoved()
       followBuild()
       renderer.refresh()
     })
     simulationRef.current = sim
     sim.setLocked(nodesLockedRef.current)
+    sim.setClusters((key) => clustersRef.current.clusterOf.get(Number(key)) ?? null)
+    sim.setLineClearance(keepLinesClearRef.current)
+    // Routed once per settle, once it has come to rest (#638).
+    sim.simulation.on('end.route', () => edgeRouter.schedule())
     sim.setParams({
       centerStrength: forceCenterStrength,
       repelStrength: forceRepelStrength,
@@ -1638,11 +1716,11 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       const keys = currentFocus?.keys
       if (focusing && (currentFocus!.among ? keys!.has(source) && keys!.has(target) : keys!.has(source) || keys!.has(target))) {
         const hue = edgeHue(relType, live.edgeColorOverrides, colors)
-        return { ...data, size: width * FOCUSED_EDGE_WIDTH, color: premultiplied(withAlphaFactor(hue, 1, FOCUSED_EDGE_ALPHA * focusProgress)) }
+        return edgeRouter.style(edge, { ...data, size: width * FOCUSED_EDGE_WIDTH, color: premultiplied(withAlphaFactor(hue, 1, FOCUSED_EDGE_ALPHA * focusProgress)) })
       }
       const base = live.colourEdgesByType ? withAlphaFactor(edgeHue(relType, live.edgeColorOverrides, colors), 1, TYPED_EDGE_ALPHA) : colors.edge
       const color = focusing ? withAlphaFactor(base, 1 - (1 - UNFOCUSED_EDGE_ALPHA) * focusProgress) : base
-      return { ...data, size: width, color: premultiplied(color) }
+      return edgeRouter.style(edge, { ...data, size: width, color: premultiplied(color) })
     })
 
     // Reducers only run on a refresh, and a camera move alone only
@@ -1816,8 +1894,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     })
 
     // Standard sigma.js drag-node recipe: track the dragged node across
-    // downNode -> mousemovebody -> mouseup, reposition it live, and PATCH
-    // the server only once the drag actually ends — not on every frame.
+    // downNode -> mousemovebody -> mouseup, reposition it live, and save
+    // the drop only once the drag actually ends — not on every frame.
     // 2026-08-29: also feeds the live simulation now, see mousemovebody
     // below — a drag no longer just repositions its own node, it reheats
     // the whole graph so neighbors visibly react (repel + collide pushing
@@ -2083,22 +2161,14 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       e.preventSigmaDefault()
     })
 
-    // Releases a node's transient drag pin (moveNodeTo above sets fx/fy so
-    // physics doesn't fight the cursor mid-drag) back to free physics — #46:
-    // the drop position persists (patchNodePosition below) as this node's new
-    // starting point, but it no longer stays welded there. Left set, a locked
-    // drag's fx/fy would also resurface as a surprise permanent pin the next
-    // time "nodes > lock" gets turned off.
-    const releasePin = (key: string) => {
-      const simNode = sim.nodesByKey.get(key)
-      if (simNode) {
-        simNode.fx = null
-        simNode.fy = null
-      }
-    }
-
+    // Legato v4 (#638): a drop places the node. The drag's pin (moveNodeTo
+    // above sets fx/fy so physics doesn't fight the cursor) stays set, so
+    // it's held where it was dropped, locked or not, and the drop is saved
+    // with its placed flag (placed.ts). #46 had a drop be only a starting
+    // point; "release placement" and Tidy map give that back.
     const handleMouseUp = () => {
       if (draggedNode && didDrag) {
+        const drops: { id: number; x: number; y: number }[] = []
         if (groupDragOrigins) {
           for (const key of groupDragOrigins.keys()) {
             const id = Number(key)
@@ -2106,8 +2176,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
             const x = simNode ? (simNode.x as number) : (graph.getNodeAttribute(key, 'x') as number)
             const y = simNode ? (simNode.y as number) : (graph.getNodeAttribute(key, 'y') as number)
             graph.removeNodeAttribute(key, 'highlighted')
-            releasePin(key)
-            void patchNodePosition(id, x, y)
+            drops.push({ id, x, y })
             savedPositionsRef.current.set(key, { x, y })
           }
         } else {
@@ -2116,11 +2185,12 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           const x = simNode ? (simNode.x as number) : (graph.getNodeAttribute(draggedNode, 'x') as number)
           const y = simNode ? (simNode.y as number) : (graph.getNodeAttribute(draggedNode, 'y') as number)
           graph.removeNodeAttribute(draggedNode, 'highlighted')
-          releasePin(draggedNode)
-          void patchNodePosition(id, x, y)
+          drops.push({ id, x, y })
           savedPositionsRef.current.set(draggedNode, { x, y })
         }
+        void placeNodes(drops)
         if (!nodesLockedRef.current) sim.simulation.alphaTarget(0)
+        edgeRouter.schedule()
       }
       draggedNode = null
       downAt = null
@@ -2210,6 +2280,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       applyFocusRef.current = () => {}
       sim.simulation.stop()
       simulationRef.current = null
+      edgeRouter.kill()
+      edgeRouterRef.current = null
       renderer.getCamera().off('updated', refreshOnZoom)
       renderer.getCamera().off('updated', settleLabelsAfterCameraMove)
       renderer.kill()
@@ -2262,11 +2334,15 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         y: attrs.y as number,
         radius: (attrs.size as number) + COLLIDE_PADDING,
         atRest: addedAtRest.has(key),
+        placed: placedRef.current.has(Number(key)),
       })
     })
     const simLinks: { source: string; target: string }[] = []
     graph.forEachEdge((_edgeKey, _attrs, source, target) => simLinks.push({ source, target }))
     simulationRef.current?.sync(simNodes, simLinks)
+    // A map that opened on its saved layout runs no physics, so no settle
+    // ends to route it (#638). One that is settling routes when it ends.
+    edgeRouterRef.current?.schedule()
 
     // Fit the camera only on this renderer's first population — a
     // background refresh must never move the view out from under the user.
@@ -2388,6 +2464,11 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
             title={hoveredNode.title}
             subtitle={hoveredNode.subtitle}
           />
+        )}
+        {/* #638: a placed node's pin, while it's hovered or selected,
+         * over the hover plate, which sits under the dot. */}
+        {[...new Set([hoveredNodeId, selectedNodeId])].map((id) =>
+          id != null && placements.ids.has(id) ? <PlacedPin key={`pin ${id}`} renderer={activeRenderer} nodeKey={nodeKey(id)} /> : null,
         )}
         {/* A phone has no room for the card beside its node; its sheet
          * shows the node instead. */}

@@ -98,6 +98,8 @@ describe("the phone's map options sheet (#467)", () => {
     expect(container.querySelector('h2')?.textContent).toBe('Map options')
     act(() => button('Done').click())
     expect(onDone).toHaveBeenCalledOnce()
+    // Narrower than 44px as drawn, so it takes taps across 44 (#643).
+    expect(button('Done').className).toContain('touch-target')
   })
 
   it("picks a layout from the desktop's presets, in the phone's 40px segmented control", () => {
@@ -181,5 +183,15 @@ describe("the phone's map options sheet (#467)", () => {
       [nodeSizeSettingKey('recording')]: '1.00',
     })
     expect(button('Restore defaults').className).toContain('touch-target')
+  })
+})
+
+// Legato v4 (#638): "Tidy map", as the desktop's popover has it.
+describe("Tidy map on the phone's sheet (#638)", () => {
+  it('sits beside Restore defaults, sized for a finger, and is off while nothing is placed', () => {
+    const { button } = render({})
+    expect(button('Tidy map').parentElement).toBe(button('Restore defaults').parentElement)
+    expect(button('Tidy map').className).toContain('touch-target')
+    expect(button('Tidy map').disabled).toBe(true)
   })
 })
