@@ -79,7 +79,7 @@ The right panel is **Details**: one node, whichever one. v2 had it show either n
 | A person | tracks · works with · details, under a header of its own (People, below) |
 | An artist credited on someone else's record | albums · tracks · works with · credits · details |
 
-"overview" and "metadata" are retired on the desktop: their stats and the tag editor are **details**, and the people in the connection chips are **credits**. The phone's details page draws the same tabs (#644), so both read `DetailsTabV4`; v2's `DetailsTab` stays declared in `src/shell/panels.ts`, read by nothing, until the rename after every wave.
+"overview" and "metadata" are retired on the desktop: their stats and the tag editor are **details**, and the people in the connection chips are **credits**. The phone's details page draws the same tabs (#644), so both read `DetailsTab` (`src/shell/panels.ts`).
 
 - **up next:** a 36px line, "playing from Highway 61 Revisited" (or "replaying tonight" for a session from History, `sourceLine`) with the count and the length in mono and "clear" at the right, then 44px rows: the position in a plain `wash-2` badge, a 32px cover, the title over the artist, the length. Reorder, remove and shuffle library work as before.
 - **lyrics:** the hover-only scrollbar and the end fades (Lyrics, below), 17/26 lines 10px apart, 20/30 in the wide panel. Sung lines are `ink-2`, the sung one ink 500, the rest `ink-3`. Another track's lyrics don't follow anything: every line is ink, to read. The phone's are the same, at 20/30 (#644).

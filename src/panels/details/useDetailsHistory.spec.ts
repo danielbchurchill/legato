@@ -1,7 +1,7 @@
 // Legato v4 (#635): the details panel's own history. Visits, back and
 // forward, the 50-visit cap, and each visit's tab and scroll.
 import { describe, expect, it } from 'vitest'
-import type { DetailsFocus, DetailsTabV4 } from '../../shell/panels'
+import type { DetailsFocus, DetailsTab } from '../../shell/panels'
 import { EMPTY_HISTORY, HISTORY_LIMIT, historyReducer, type HistoryAction, type HistoryState } from './useDetailsHistory'
 
 const node = (id: number): DetailsFocus => ({ kind: 'node', id })
@@ -10,7 +10,7 @@ const PLAYING: DetailsFocus = { kind: 'playing' }
 function run(...actions: HistoryAction[]): HistoryState {
   return actions.reduce(historyReducer, EMPTY_HISTORY)
 }
-const visit = (focus: DetailsFocus, scroll: number | null = 0, tab?: DetailsTabV4): HistoryAction => ({ type: 'visit', focus, scroll, tab })
+const visit = (focus: DetailsFocus, scroll: number | null = 0, tab?: DetailsTab): HistoryAction => ({ type: 'visit', focus, scroll, tab })
 const current = (state: HistoryState) => state.entries[state.index]
 
 describe('the details panel history', () => {

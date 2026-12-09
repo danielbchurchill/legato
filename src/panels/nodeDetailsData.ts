@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useGraph } from '../canvas/graphContext'
 import { useReconnectEpoch } from '../connect/reconnect'
-import type { DetailsTab } from '../shell/panels'
 import type { QueueSource, usePlayback } from '../playback/usePlayback'
 import { API, release, useNodeDetail, type NodeDetail } from './useNodeDetail'
 
@@ -112,9 +111,6 @@ export type NodeDetailsData = {
   canShuffle: boolean
   play: () => void
   shuffle: () => void
-  /** The phone sheet's tabs, v2's. The desktop panel's are v4's
-   * (details/detailsTabs.ts). */
-  tabs: readonly { value: DetailsTab; label: string }[]
 }
 
 export function useNodeDetails(nodeId: number | null, playback: Playback): NodeDetailsData | null {
@@ -207,11 +203,5 @@ export function useNodeDetails(nodeId: number | null, playback: Playback): NodeD
       const tracks = node.type === 'release' && tracklist ? tracklist : creditTracks
       if (tracks.length) void playback.playTracks(shuffle(tracks), 0, source)
     },
-    tabs: [
-      { value: 'overview', label: 'overview' },
-      { value: 'tracks', label: node.type === 'artist' ? 'albums' : 'tracks' },
-      { value: 'credits', label: 'credits' },
-      { value: 'metadata', label: 'metadata' },
-    ],
   }
 }
