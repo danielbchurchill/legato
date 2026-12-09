@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { API_BASE as API } from '../config/serverHost'
 import { ROLE_OF } from '../panels/mapShow'
+import { PHONE_MAX_WIDTH } from '../phone/phoneLayout'
 import type { QueueSource, TrackToPlay, usePlayback } from '../playback/usePlayback'
 import { registerCommands, type CommandContext } from '../search/commands'
 import { useGraph } from './graphContext'
@@ -693,6 +694,17 @@ export function useOutwardStation(playback: Playback): void {
       busy = false
     })
   }, [current, source, upNext, playback, index])
+}
+
+/** Whether the page is the phone's layout, for commands that need the
+ * desktop's map chrome: the path's pill and the selection's bar aren't on
+ * the phone until its map tools carry them (W11's follow-up to #640). */
+export function onPhoneLayout(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia(`(max-width: ${PHONE_MAX_WIDTH}px)`).matches
+  )
 }
 
 /* ---- Search's command (#641) ------------------------------------------------------------- */

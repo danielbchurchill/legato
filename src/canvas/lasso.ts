@@ -3,7 +3,7 @@ import { API_BASE as API } from '../config/serverHost'
 import { registerCommands } from '../search/commands'
 import { formatClock, plural } from '../ui/format'
 import { typingInField } from './mapModes'
-import { tracksOf, type GraphIndex } from './outward'
+import { onPhoneLayout, tracksOf, type GraphIndex } from './outward'
 
 /* Selecting several on the map (Legato v4, #640): the lasso's geometry and
  * what a shift-click means. DESIGN.md, "Legato v4" › Selecting several.
@@ -264,9 +264,9 @@ registerCommands([
     title: 'Select several',
     keywords: ['lasso', 'multiple', 'selection', 'pick'],
     icon: 'square-drag',
-    // On the desktop's map, where the map has its modes (as the toolbar's
-    // other three); the phone's hold menu selects its own way (W11).
-    when: (ctx) => ctx.viewMode === 'map' && ctx.mapMode != null && ctx.actions.setMapMode != null,
+    // On the desktop's map, beside the toolbar's other three; the phone
+    // selects its own way once its map tools carry it (W11).
+    when: (ctx) => ctx.viewMode === 'map' && ctx.mapMode != null && ctx.actions.setMapMode != null && !onPhoneLayout(),
     state: (ctx) => (ctx.mapMode?.selecting ? 'on' : 'off'),
     run: (ctx) => {
       if (ctx.mapMode) ctx.actions.setMapMode?.({ ...ctx.mapMode, selecting: !ctx.mapMode.selecting })

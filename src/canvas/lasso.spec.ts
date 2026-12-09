@@ -2,7 +2,7 @@
 //
 // Selecting several (#640): the lasso's point-in-polygon, shift-click
 // toggling, the path-versus-toggle rule, and the bar's count.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { matchCommands, type CommandContext } from '../search/commands'
 import type { MapMode } from '../shell/panels'
 import type { GraphEdge, GraphNode } from './useGraphData'
@@ -192,5 +192,11 @@ describe("search's command", () => {
     expect(
       matchCommands('select several', context({ viewMode: 'library', mapMode: mode(false) })).some((r) => r.command.id === 'map.select'),
     ).toBe(false)
+  })
+
+  it("isn't on the phone until its map tools carry a selection", () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    expect(matchCommands('select several', context({ mapMode: mode(false) })).some((r) => r.command.id === 'map.select')).toBe(false)
+    vi.unstubAllGlobals()
   })
 })
