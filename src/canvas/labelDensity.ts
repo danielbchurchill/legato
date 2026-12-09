@@ -53,9 +53,10 @@ export function labelSpots(preferLeft: boolean): LabelSpot[] {
 export type LabelCandidate = { key: string; box: LabelBox; alternatives?: readonly LabelBox[] }
 
 /** What a label does when every one of its places has a line through it
- * (#638). The handoff skipped it; on a dense map that took most artists'
- * names, so it falls back to the first place free of other labels, where it
- * would have gone before v4. 'skip' is the handoff's rule. */
+ * (#638). The handoff skipped it, but on a dense map that took most
+ * artists' names, so the choice made was to fall back to the first place
+ * free of other labels, where it would have gone before v4. 'skip' is the
+ * handoff's rule, kept for the spec that holds it. */
 export type WhenLinesBlock = 'fall-back' | 'skip'
 export const WHEN_LINES_BLOCK: WhenLinesBlock = 'fall-back'
 
