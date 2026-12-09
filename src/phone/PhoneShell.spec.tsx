@@ -13,6 +13,7 @@ const pages = vi.hoisted(() => ({
   showOnMap: null as null | ((id: number) => void),
   commands: null as null | import('../search/commands').CommandContext['actions'],
   viewMode: null as null | string,
+  mapMode: undefined as undefined | import('../shell/panels').MapMode,
 }))
 vi.mock('./PhoneLibrary', () => ({
   PhoneLibrary: ({ onOpenNode }: { onOpenNode: (id: number) => void }) =>
@@ -33,6 +34,7 @@ vi.mock('./PhoneSearch', () => ({
   }) => {
     pages.commands = commandContext.actions
     pages.viewMode = commandContext.viewMode
+    pages.mapMode = commandContext.mapMode
     return createElement('div', { 'data-tab-scroller': '' }, createElement('input', { ref: inputRef, 'aria-label': 'the search field' }))
   },
 }))
@@ -72,6 +74,7 @@ vi.mock('./searchState', () => ({
   usePhoneSearch: () => ({ query: '', setQuery: () => undefined, results: { items: [], playlists: [] }, top: null, groups: [] }),
 }))
 
+import { getMapModes, resetMapModesForTest, setMapMode } from '../canvas/mapModes'
 import { PhoneShell } from './PhoneShell'
 import { pushPhonePage, selectPhoneTab } from './navigation'
 import { closePhoneNode, holdPhoneNode, openPhoneNode } from './nodeDetail'
@@ -99,7 +102,7 @@ function fakePlayback(currentTitle: string | null = null): Playback {
   } as unknown as Playback
 }
 
-function render(playback = fakePlayback()) {
+function render(playback = fakePlayback(), mapModes: Pick<import('../search/commands').CommandContext, 'mapMode'> & { setMapMode?: (m: import('../shell/panels').MapMode) => void } = {}) {
   const props = {
     stage: createElement('div', { 'data-testid': 'map' }, 'the map'),
     playback,
@@ -134,7 +137,9 @@ function render(playback = fakePlayback()) {
         openMapOptions: vi.fn(),
         setTheme: vi.fn(),
         setLayoutLocked: vi.fn(),
+        ...(mapModes.setMapMode ? { setMapMode: mapModes.setMapMode } : {}),
       },
+      ...(mapModes.mapMode ? { mapMode: mapModes.mapMode } : {}),
     },
   }
   const container = document.createElement('div')
@@ -156,6 +161,8 @@ function popped(): PromiseLike<void> {
 
 beforeEach(() => {
   history.replaceState(null, '')
+  localStorage.clear()
+  resetMapModesForTest()
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -400,5 +407,35 @@ describe("the phone's commands", () => {
     expect(props.commandContext.actions.setTheme).toHaveBeenCalledWith('light')
     expect(props.commandContext.actions.setLayoutLocked).toHaveBeenCalledWith(true)
     expect(props.commandContext.actions.shuffleLibrary).toHaveBeenCalledOnce()
+  })
+
+  it("hands the map's modes on to the search tab, so F, R and T's commands list there too (#639)", () => {
+    const mapMode = { follow: 'following', route: false, trail: null, selecting: false } as const
+    const setMapModeSpy = vi.fn()
+    const { tab } = render(fakePlayback(), { mapMode, setMapMode: setMapModeSpy })
+    act(() => tab('search').click())
+    expect(pages.viewMode).toBe('map')
+    expect(pages.mapMode).toEqual(mapMode)
+    pages.commands!.setMapMode!({ ...mapMode, route: true })
+    expect(setMapModeSpy).toHaveBeenCalledWith({ ...mapMode, route: true })
+  })
+})
+
+describe("the map tab's tool column (#644)", () => {
+  it("shows the device's modes and sets them: follow along, the route, the trail", () => {
+    const { container } = render()
+    const column = container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Map"]')!
+    const button = (label: string) => column.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+    // Following, as a device that never changed anything starts.
+    expect(button('Follow along').getAttribute('aria-pressed')).toBe('true')
+    act(() => button('Show the queue as a route').click())
+    expect(getMapModes().mode.route).toBe(true)
+    expect(button('Show the queue as a route').getAttribute('aria-pressed')).toBe('true')
+    // A hand on the map pauses it; the button then resumes it.
+    act(() => setMapMode({ ...getMapModes().mode, follow: 'paused' }))
+    act(() => button('Resume follow along').click())
+    expect(getMapModes().mode.follow).toBe('following')
+    act(() => button('Show the listening trail').click())
+    expect(getMapModes().mode.trail).toBe('session')
   })
 })

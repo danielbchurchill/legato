@@ -2,6 +2,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MapMode } from '../shell/panels'
 import { MapControls, MapToolColumn } from './MapControls'
 import type { Settings } from '../hooks/useSettings'
 
@@ -102,22 +103,77 @@ describe('MapControls', () => {
   })
 })
 
+const OFF: MapMode = { follow: 'off', route: false, trail: null, selecting: false }
+
+function renderColumn(mode: MapMode = OFF) {
+  const onFit = vi.fn()
+  const onModeChange = vi.fn()
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  roots.push(root)
+  act(() => root.render(createElement(MapToolColumn, { onFit, dockTop: '158px', mode, onModeChange })))
+  const column = container.querySelector<HTMLElement>('[role="toolbar"]')!
+  const button = (label: string) => column.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+  return { column, button, onFit, onModeChange }
+}
+
 describe('MapToolColumn', () => {
   it('fits the map from a 52px glass column 12px in, 12px above the dock', () => {
-    const onFit = vi.fn()
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    roots.push(root)
-    act(() => root.render(createElement(MapToolColumn, { onFit, dockTop: '158px' })))
-    const column = container.querySelector<HTMLElement>('[role="toolbar"]')!
+    const { column, button, onFit } = renderColumn()
     expect(column.className).toContain('w-[52px]')
     expect(column.className).toContain('rounded-[18px]')
     expect(column.style.right).toBe('12px')
     expect(column.style.bottom).toBe('calc(170px)')
-    const fit = column.querySelector<HTMLButtonElement>('button[aria-label="Fit the map"]')!
+    const fit = button('Fit the map')
     expect([fit.style.width, fit.style.height]).toEqual(['44px', '44px'])
     act(() => fit.click())
     expect(onFit).toHaveBeenCalledOnce()
+  })
+
+  it('holds follow along, the route and the trail over a 28px hairline above fit, each 44px', () => {
+    const { column } = renderColumn()
+    const labels = [...column.children].map((el) => el.getAttribute('aria-label') ?? el.querySelector('button')?.getAttribute('aria-label') ?? el.className)
+    expect(labels.slice(0, 3)).toEqual(['Follow along', 'Show the queue as a route', 'Show the listening trail'])
+    expect(labels[3]).toContain('w-[28px]')
+    expect(labels[4]).toBe('Fit the map')
+    for (const b of column.querySelectorAll('button')) expect(b.style.width).toBe('44px')
+  })
+
+  it('draws each mode as the desktop toolbar does: plain off, ink on wash-2 on, the accent glyph while following', () => {
+    const off = renderColumn()
+    expect(off.button('Follow along').className).not.toContain('bg-[var(--color-wash-2)]')
+    expect(off.button('Follow along').getAttribute('aria-pressed')).toBe('false')
+
+    const following = renderColumn({ ...OFF, follow: 'following', route: true, trail: 'session' })
+    const follow = following.button('Follow along')
+    expect(follow.className).toContain('bg-[var(--color-wash-2)]')
+    expect(follow.className).toContain('text-[var(--color-accent)]!')
+    expect(follow.getAttribute('aria-pressed')).toBe('true')
+    for (const label of ['Show the queue as a route', 'Show the listening trail']) {
+      expect(following.button(label).className).toContain('bg-[var(--color-wash-2)] text-[var(--color-ink)]')
+      expect(following.button(label).getAttribute('aria-pressed')).toBe('true')
+    }
+
+    // Paused: ink on wash-2, and the button says it resumes.
+    const paused = renderColumn({ ...OFF, follow: 'paused' })
+    const resume = paused.button('Resume follow along')
+    expect(resume.className).toContain('bg-[var(--color-wash-2)] text-[var(--color-ink)]')
+    expect(resume.className).not.toContain('color-accent')
+    expect(resume.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('resumes a paused follow along, stops a following one, and toggles the route and the trail', () => {
+    const paused = renderColumn({ ...OFF, follow: 'paused' })
+    act(() => paused.button('Resume follow along').click())
+    expect(paused.onModeChange).toHaveBeenLastCalledWith({ ...OFF, follow: 'following' })
+
+    const following = renderColumn({ ...OFF, follow: 'following' })
+    act(() => following.button('Follow along').click())
+    expect(following.onModeChange).toHaveBeenLastCalledWith({ ...OFF, follow: 'off' })
+    act(() => following.button('Show the queue as a route').click())
+    expect(following.onModeChange).toHaveBeenLastCalledWith({ ...OFF, follow: 'following', route: true })
+    act(() => following.button('Show the listening trail').click())
+    expect(following.onModeChange).toHaveBeenLastCalledWith({ ...OFF, follow: 'following', trail: 'session' })
   })
 })

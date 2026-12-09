@@ -267,10 +267,10 @@ function Workspace({
   // #389: at phone width the same workspace draws the phone layout instead.
   const phone = usePhoneLayout()
   // Legato v4 (#639): follow along, the queue as a route and the listening
-  // trail, the device's (canvas/mapModes.ts). The desktop's map has them;
-  // the phone's gets them with its tool column (the follow-up to #644).
+  // trail, the device's (canvas/mapModes.ts). Both maps have them: the
+  // desktop's toolbar and the phone's tool column set them (#644).
   const mapModes = useMapModes()
-  const mapMode = phone ? undefined : mapModes.mode
+  const mapMode = mapModes.mode
   const playerVisible = playback.currentTitle != null
   // #634: the widths the side panels were dragged to, on this device.
   const panelWidths = usePanelWidths()
@@ -434,8 +434,8 @@ function Workspace({
   }
 
   // #641: what search's commands read and run against. The palette adds
-  // its top result. The map's modes (#639) are there where the map has
-  // them, so their commands show on the desktop alone for now.
+  // its top result. The map's modes (#639) are there on both, so their
+  // commands show in the phone's search tab too.
   const setMapMode = mapModes.setMode
   const commandContext = useMemo(
     (): Omit<CommandContext, 'topResult'> => ({

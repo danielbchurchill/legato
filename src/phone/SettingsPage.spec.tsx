@@ -8,6 +8,7 @@ import { neverUseRelay } from '../connect/connectionPath'
 import { awayFromHome } from '../connect/awayFromHome'
 import type { ServerVersion } from '../hooks/useServerReady'
 import { readQualityPreference } from '../playback/quality'
+import { getMapModes, resetMapModesForTest } from '../canvas/mapModes'
 import { UpdateOfferProvider } from '../shell/ServerUpdateNotice'
 import { ToastProvider } from '../ui/Toast'
 
@@ -23,6 +24,7 @@ let linked = false
 
 beforeEach(() => {
   localStorage.clear()
+  resetMapModesForTest()
   linked = false
   // The store is one per page: back to a device the server never placed.
   awayFromHome.reload()
@@ -219,6 +221,42 @@ describe('Settings on the phone', () => {
     expect(updateSettings).toHaveBeenCalledWith({ enrichmentEnabled: 'true' })
   })
 
+  it("leads map & motion with the map's modes, for this device, as the desktop's map group does (#639)", async () => {
+    const { container } = await render()
+    const group = [...container.querySelectorAll('section')].find((s) => s.textContent?.startsWith('map & motion'))!
+    const labels = [...group.querySelectorAll('button, [role="switch"]')].map((el) => el.getAttribute('aria-label') ?? el.textContent)
+    expect(labels.slice(0, 3)).toEqual([
+      'Follow along when playback starts: the map keeps the playing track in frame',
+      'Show the queue as a route on the map',
+      'Show the listening trail on the map',
+    ])
+    const follow = switchNamed(container, labels[0]!)!
+    const route = switchNamed(container, labels[1]!)!
+    const trail = switchNamed(container, labels[2]!)!
+    expect([follow, route, trail].map((s) => s.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false'])
+
+    act(() => follow.click())
+    expect(localStorage.getItem('legato.followAlong')).toBe('off')
+    expect(getMapModes().mode.follow).toBe('off')
+    act(() => route.click())
+    expect(localStorage.getItem('legato.queueRoute')).toBe('on')
+    // No stretch to choose until the trail shows.
+    expect(container.querySelector('[role="tablist"][aria-label="The trail shows"]')).toBeNull()
+    act(() => trail.click())
+    expect(getMapModes().mode.trail).toBe('session')
+  })
+
+  it("chooses the trail's stretch while it shows, since a phone has no trail pill", async () => {
+    localStorage.setItem('legato.listeningTrail', 'session')
+    resetMapModesForTest()
+    const { container } = await render()
+    const scope = container.querySelector('[role="tablist"][aria-label="The trail shows"]')!
+    expect([...scope.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['this session', 'today', '7 days'])
+    act(() => [...scope.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent === '7 days')!.click())
+    expect(getMapModes().mode.trail).toBe('week')
+    expect(localStorage.getItem('legato.listeningTrail')).toBe('week')
+  })
+
   it('draws its switches at the phone size, each a 44px target', async () => {
     const { container } = await render()
     for (const toggle of container.querySelectorAll('[role="switch"]')) {
@@ -289,6 +327,7 @@ describe('Settings on the phone', () => {
       'Output',
       'Volume levelling',
       'Focus on hover',
+      'mini-map',
       'shortcuts',
       'serving',
       'add folder',

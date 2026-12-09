@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
+import { useMapModes } from '../canvas/mapModes'
 import { AppShell } from '../shell/AppShell'
 import { ShellLayoutContext, useWindowSize } from '../shell/layout'
 import { ServerUnreachableOverShell, type UnreachableView } from '../connect/ServerUnreachable'
@@ -149,6 +150,9 @@ export function PhoneShell({
   const searchInput = useRef<HTMLInputElement>(null)
 
   const track = usePlayingTrack(playback, playingArtist)
+  // Follow along, the queue as a route and the listening trail (#639), the
+  // device's: the tool column sets them, and the map App.tsx draws reads them.
+  const mapModes = useMapModes()
   const repeatMode = (settings.repeatMode as RepeatMode) || 'off'
   const cycleRepeat = () => void updateSettings({ repeatMode: NEXT_REPEAT_MODE[repeatMode] })
 
@@ -347,6 +351,8 @@ export function PhoneShell({
             />
             {stage != null && onFitMap && (
               <MapToolColumn
+                mode={mapModes.mode}
+                onModeChange={mapModes.setMode}
                 onFit={onFitMap}
                 dockTop={`calc(env(safe-area-inset-bottom) + ${DOCK_INSET + dock + (card != null && cardHeight != null ? CARD_GAP + cardHeight : 0)}px)`}
               />
