@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../canvas/graphContext'
 import type { GraphNode } from '../canvas/useGraphData'
 import type { QueueEntry, usePlayback } from '../playback/usePlayback'
+import { resetOutwardForTest, setOutwardForTest, type OutwardStation, type OutwardStep } from '../canvas/outward'
 import { UpNextList } from './UpNextList'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -14,6 +15,14 @@ type Playback = ReturnType<typeof usePlayback>
 const roots: Root[] = []
 
 beforeEach(() => {
+  // The reach control's underline watches for nothing in jsdom.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
   vi.stubGlobal(
     'matchMedia',
     vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })),
@@ -155,5 +164,51 @@ describe('UpNextList', () => {
   it('says nothing is playing with nothing loaded', () => {
     const { container } = render(fakePlayback({ currentTitle: null, upNext: [] }))
     expect(container.textContent).toContain('Nothing playing')
+  })
+
+  it("heads play outward's steps, counts what's queued so far, and offers its reach and its stop (#640)", () => {
+    const step = (n: number, words: string) => ({ step: n, words, anchor: null, ringed: [], tracks: [] }) as unknown as OutwardStep
+    const station = {
+      origin: 9,
+      name: 'Harbour Lights',
+      reach: 'links',
+      walk: {},
+      stepOf: new Map([
+        [11, step(1, 'their own tracks')],
+        [12, step(1, 'their own tracks')],
+        [13, step(3, 'the people they worked with')],
+      ]),
+      plan: [11, 12, 13],
+      queuedTo: 3,
+      stopped: false,
+      generation: 1,
+    } as unknown as OutwardStation
+    setOutwardForTest(station)
+    const { container } = render(fakePlayback({ queueSource: { kind: 'outward', nodeId: 9, name: 'Harbour Lights', reach: 'links' } }))
+    expect(container.textContent).toContain('outward from Harbour Lights')
+    expect(container.textContent).toContain('3 so far')
+    expect([...container.querySelectorAll('li[aria-label^="Step"]')].map((l) => l.getAttribute('aria-label'))).toEqual([
+      'Step 1: their own tracks',
+      'Step 3: the people they worked with',
+    ])
+    // A header sits before the first row of each step, outside the rows a
+    // hold lifts.
+    const items = [...container.querySelectorAll('ol > li')].map((l) => l.getAttribute('aria-label') ?? `row ${l.getAttribute('data-index')}`)
+    expect(items).toEqual(['Step 1: their own tracks', 'row 0', 'row 1', 'Step 3: the people they worked with', 'row 2'])
+    const reach = container.querySelector('[role="tablist"][aria-label="How far outward"]')!
+    expect([...reach.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['album', 'artist', 'their links', 'everything'])
+    expect(reach.querySelector('[aria-selected="true"]')!.textContent).toBe('their links')
+    expect(container.querySelector('button[aria-label="Stop playing outward"]')).not.toBeNull()
+    resetOutwardForTest()
+  })
+
+  it('leaves the reach off once play outward is stopped, and the steps off when the queue is something else', () => {
+    setOutwardForTest({ origin: 9, name: 'Harbour Lights', reach: 'links', stepOf: new Map(), stopped: true } as unknown as OutwardStation)
+    const stopped = render(fakePlayback({ queueSource: { kind: 'outward', nodeId: 9, name: 'Harbour Lights', reach: 'links' } }))
+    expect(stopped.container.querySelector('[aria-label="How far outward"]')).toBeNull()
+    expect(stopped.container.textContent).toContain('so far')
+    const other = render(fakePlayback())
+    expect(other.container.textContent).not.toContain('so far')
+    resetOutwardForTest()
   })
 })

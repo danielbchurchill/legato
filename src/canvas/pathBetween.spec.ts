@@ -197,9 +197,10 @@ describe("search's command", () => {
     expect(matchCommands('path', context({ topResult: node(3, 'Tom Petty') })).some((r) => r.command.id === 'map.path')).toBe(false)
   })
 
-  it("isn't on the phone until its map tools carry the path", () => {
+  it("is on the phone too, whose path bar sits where the map's card does (#644)", () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
     const ctx = context({ selectedNode: node(1, 'Bob Dylan'), topResult: node(3, 'Tom Petty') })
-    expect(matchCommands('path', ctx).some((r) => r.command.id === 'map.path')).toBe(false)
+    expect(matchCommands('path', ctx).some((r) => r.command.id === 'map.path')).toBe(true)
+    vi.unstubAllGlobals()
   })
 })

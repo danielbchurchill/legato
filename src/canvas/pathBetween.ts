@@ -3,7 +3,7 @@ import { API_BASE as API } from '../config/serverHost'
 import { hiddenSteps, type HiddenStep, type Path, type Ref } from '../panels/insightsData'
 import type { QueueSource, usePlayback } from '../playback/usePlayback'
 import { registerCommands, type CommandContext } from '../search/commands'
-import { linkRoute, onPhoneLayout, type GraphIndex } from './outward'
+import { linkRoute, type GraphIndex } from './outward'
 
 /* The path between two (Legato v4, #640): how two things in the library
  * connect, drawn on the map. DESIGN.md, "Legato v4" › Path between two.
@@ -253,9 +253,8 @@ const PATH_COMMANDS = [
     },
     keywords: ['connected', 'connection', 'between', 'link', 'way'],
     icon: 'branch' as const,
-    // The path's pill is the desktop map's until the phone's map tools
-    // carry it (W11).
-    when: (ctx: CommandContext) => pathEnds(ctx) != null && !onPhoneLayout(),
+    // On a phone the path's bar sits where the map's card does (#644).
+    when: (ctx: CommandContext) => pathEnds(ctx) != null,
     detail: (ctx: CommandContext) => {
       const ends = pathEnds(ctx)
       const links = ends ? linksBetween(ends.from.id, ends.to.id) : null

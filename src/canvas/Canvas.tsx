@@ -2561,7 +2561,13 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       holdGuard.down(e.touches, fresh)
       pinch = e.touches.length === 2 ? { camera: renderer.getCamera().getState(), from: [e.touches[0], e.touches[1]] } : null
       // #640: with "Select several" on, one finger dragging from the empty
-      // map lassos, as the mouse does, rather than panning.
+      // map lassos, as the mouse does, rather than panning. A second finger
+      // landing on a lasso under way makes it a pan: the outline goes
+      // (#644).
+      if (lassoActive) {
+        lassoPoints = []
+        drawLasso([])
+      }
       lassoActive = false
       lassoAt =
         selectingRef.current && e.touches.length === 1 && fresh && pickTapTarget(e.touches[0], drawnNodes(), renderer.getDimensions()) == null
