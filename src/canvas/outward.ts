@@ -24,8 +24,12 @@ import type { GraphEdge, GraphNode } from './useGraphData'
  * Within a step the tracks are shuffled, and anything played in the last
  * hour goes to the back. "reach" stops it after step 1 (album), 2 (artist),
  * 3 (their links, the default) or never (everything). It queues 20 tracks
- * ahead and tops up as they play; starting it replaces the queue, as playing
- * an album does, and the queue's source is { kind: 'outward' }. It ignores
+ * ahead and, once fewer than 10 are left, tops back up to 20: each top-up
+ * on the desktop app rebuilds its native queue, which re-decodes the
+ * playing track (usePlayback's rebuildTauriQueueInPlace), so it's done once
+ * per ten tracks rather than once per track. Starting it replaces the
+ * queue, as playing an album does, and the queue's source is
+ * { kind: 'outward' }. It ignores
  * the map's show chips: a step through a person the map hides still plays,
  * and simply isn't drawn.
  *
@@ -42,8 +46,10 @@ export const DEFAULT_REACH: OutwardReach = 'links'
 /** The last step each reach plays. */
 export const REACH_STEPS: Record<OutwardReach, number> = { album: 1, artist: 2, links: 3, everything: Infinity }
 
-/** How many tracks it keeps queued after the playing one. */
+/** How many tracks it queues after the playing one. */
 export const QUEUE_AHEAD = 20
+/** It tops back up to QUEUE_AHEAD once fewer than this are left. */
+export const REFILL_BELOW = 10
 /** Played this recently, a track waits at the back of its step. */
 export const RECENT_MS = 60 * 60 * 1000
 
@@ -651,7 +657,8 @@ export function resetOutwardForTest(): void {
 }
 
 /** The station's own part of the app: it holds what startOutward needs,
- * tops the queue up to 20 ahead as tracks play, and ends the station once
+ * tops the queue back up to 20 ahead once fewer than 10 are left, and ends
+ * the station once
  * the queue comes from somewhere else. App.tsx mounts it once, for the
  * desktop and the phone alike. */
 export function useOutwardStation(playback: Playback): void {
@@ -679,7 +686,7 @@ export function useOutwardStation(playback: Playback): void {
     }
     if (!ours || current.stopped || busy) return
     const ahead = upNext.length
-    if (ahead >= QUEUE_AHEAD || current.queuedTo >= current.plan.length) return
+    if (ahead >= REFILL_BELOW || current.queuedTo >= current.plan.length) return
     const queued = new Set(upNext.map((e) => e.recordingNodeId))
     const more: Ids = []
     let to = current.queuedTo

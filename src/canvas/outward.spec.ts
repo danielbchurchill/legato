@@ -11,6 +11,7 @@ import { GraphDataContext, type GraphData } from './graphContext'
 import type { GraphEdge, GraphNode } from './useGraphData'
 import {
   QUEUE_AHEAD,
+  REFILL_BELOW,
   getOutwardStation,
   indexGraph,
   linkRoute,
@@ -267,7 +268,7 @@ describe('the station', () => {
     vi.unstubAllGlobals()
   })
 
-  it('replaces the queue with the walk, 20 ahead, and tops up as tracks play', async () => {
+  it('replaces the queue with the walk, 20 ahead, and tops back up to 20 once fewer than 10 are left', async () => {
     const { playback, calls } = fakePlayback()
     await render(playback)
     await act(async () => {
@@ -277,12 +278,18 @@ describe('the station', () => {
     expect(calls[0]!.ids).toHaveLength(QUEUE_AHEAD + 1)
     expect(calls[0]!.source).toEqual({ kind: 'outward', nodeId: 10, name: 'Highway 61 Revisited', reach: 'links' })
     await render(playback)
-    // Three tracks play.
-    playback.upNext = playback.upNext.slice(3)
+    // Ten tracks play: ten left, and nothing's queued, since each top-up
+    // rebuilds the desktop app's native queue.
+    playback.upNext = playback.upNext.slice(QUEUE_AHEAD - REFILL_BELOW)
+    await render(playback)
+    await act(async () => {})
+    expect(calls).toHaveLength(1)
+    // One more: nine left, and it's back to 20.
+    playback.upNext = playback.upNext.slice(1)
     await render(playback)
     await act(async () => {})
     expect(calls[1]).toMatchObject({ kind: 'queue' })
-    expect(calls[1]!.ids).toHaveLength(3)
+    expect(calls[1]!.ids).toHaveLength(QUEUE_AHEAD - REFILL_BELOW + 1)
     expect(playback.upNext).toHaveLength(QUEUE_AHEAD)
     // Nothing is queued twice.
     const all = [...calls[0]!.ids, ...calls[1]!.ids]
@@ -297,7 +304,7 @@ describe('the station', () => {
     })
     await render(playback)
     act(() => stopOutward())
-    playback.upNext = playback.upNext.slice(5)
+    playback.upNext = playback.upNext.slice(15)
     await render(playback)
     expect(calls.filter((c) => c.kind === 'queue')).toHaveLength(0)
     expect(getOutwardStation()?.stopped).toBe(true)
