@@ -14,7 +14,19 @@ export type WorklistItem =
       candidateNodeId: number;
       candidateTitle: string;
     }
-  | { type: "enrichment_flag"; nodeId: number; nodeTitle: string; note: string | null; updatedAt: string }
+  | {
+      type: "enrichment_flag";
+      nodeId: number;
+      nodeTitle: string;
+      /** #667: the track's artist and album, by the rule the rest of the app
+       *  names them (the lowest performed_by and appears_on edges), so the
+       *  row can search MusicBrainz for it. */
+      artist: string | null;
+      album: string | null;
+      albumId: number | null;
+      note: string | null;
+      updatedAt: string;
+    }
   | {
       type: "missing_file";
       fileId: number;
@@ -84,11 +96,23 @@ export function getWorklist(db: Database, typeFilter?: string): WorklistItem[] {
     // act on here, and a recording that has since got nodes.mbid (a rescan
     // that read an MBID tag, say) is already matched whatever its last
     // enrichment attempt said.
+    //
+    // #667: with the track's artist and album, which the row's MusicBrainz
+    // search needs, named as GET /nodes and the gaps list name them.
     const rows = db
       .prepare(
-        `SELECT fp.node_id, n.title AS node_title, fp.note, fp.updated_at
+        `SELECT fp.node_id, n.title AS node_title, fp.note, fp.updated_at,
+                (SELECT an.title FROM edges e JOIN nodes an ON an.id = e.to_node
+                  WHERE e.from_node = fp.node_id AND e.type = 'performed_by'
+                  ORDER BY e.id LIMIT 1) AS artist,
+                al.id AS album_id, al.title AS album
          FROM field_provenance fp
          JOIN nodes n ON n.id = fp.node_id
+         LEFT JOIN nodes al ON al.id = (
+           SELECT e.to_node FROM edges e
+            WHERE e.from_node = fp.node_id AND e.type = 'appears_on'
+            ORDER BY e.id LIMIT 1
+         )
          WHERE fp.field = 'mbid' AND fp.value IS NULL
            AND n.type = 'recording' AND n.mbid IS NULL
            AND fp.id = (
@@ -96,12 +120,23 @@ export function getWorklist(db: Database, typeFilter?: string): WorklistItem[] {
              WHERE fp2.node_id = fp.node_id AND fp2.field = 'mbid'
            )`,
       )
-      .all() as { node_id: number; node_title: string; note: string | null; updated_at: string }[];
+      .all() as {
+      node_id: number;
+      node_title: string;
+      note: string | null;
+      updated_at: string;
+      artist: string | null;
+      album_id: number | null;
+      album: string | null;
+    }[];
     for (const r of rows) {
       items.push({
         type: "enrichment_flag",
         nodeId: r.node_id,
         nodeTitle: r.node_title,
+        artist: r.artist,
+        album: r.album,
+        albumId: r.album_id,
         note: r.note,
         updatedAt: r.updated_at,
       });

@@ -40,6 +40,41 @@ async function inject(method: "GET" | "POST", url: string, payload?: object) {
   return app.inject({ method, url: `/api/v1${url}`, payload });
 }
 
+describe("Lookups to confirm (#667)", () => {
+  function credit(recording: number, type: "performed_by" | "appears_on", nodeType: "artist" | "release", title: string): number {
+    const node = (db.prepare("INSERT INTO nodes (type, title) VALUES (?, ?) RETURNING id").get(nodeType, title) as { id: number }).id;
+    db.prepare("INSERT INTO edges (from_node, to_node, type, source) VALUES (?, ?, ?, 'local')").run(recording, node, type);
+    return node;
+  }
+
+  it("names each row's artist and album, the first of each by edge", async () => {
+    const nodeId = makeRecording("Come Together");
+    credit(nodeId, "performed_by", "artist", "The Beatles");
+    credit(nodeId, "performed_by", "artist", "Billy Preston");
+    const album = credit(nodeId, "appears_on", "release", "Abbey Road");
+    credit(nodeId, "appears_on", "release", "1");
+
+    expect(getWorklist(db, "enrichment_flag")).toEqual([
+      {
+        type: "enrichment_flag",
+        nodeId,
+        nodeTitle: "Come Together",
+        artist: "The Beatles",
+        album: "Abbey Road",
+        albumId: album,
+        note: "no MusicBrainz match found",
+        updatedAt: expect.any(String),
+      },
+    ]);
+  });
+
+  it("leaves them empty for a track with neither", async () => {
+    makeRecording("Untagged");
+
+    expect(getWorklist(db, "enrichment_flag")).toMatchObject([{ nodeTitle: "Untagged", artist: null, album: null, albumId: null }]);
+  });
+});
+
 // The flow the card was built for, which #272 must leave exactly as it was.
 describe("ambiguous match candidates", () => {
   function addCandidates(nodeId: number): void {
