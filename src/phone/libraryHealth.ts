@@ -3,10 +3,10 @@ import type { DbInspectorSnapshot } from '../panels/DatabaseInspector'
 import {
   useGapCounts,
   useGapRevision,
-  useTagWrites,
+  useTagWriteCounts,
   useWorklist,
   type GapField,
-  type TagWrite,
+  type TagWriteCounts,
   type WorklistItem,
 } from '../panels/healthData'
 
@@ -29,7 +29,8 @@ export type AttentionRow = {
 
 export type HealthData = {
   worklist: WorklistItem[] | null
-  tagWrites: TagWrite[] | null
+  /** Every tag write, by state (#667), not the list's first page. */
+  tagWrites: TagWriteCounts | null
   /** Tracks with no MusicBrainz match: the gaps list's "unmatched". */
   unmatched: number | null
 }
@@ -85,7 +86,7 @@ export function attentionRows({ worklist, tagWrites, unmatched }: HealthData): A
  * fetches again on the server events that change it (healthData.ts). */
 export function useAttention(): { rows: AttentionRow[] | null; fixes: number | null; written: number | null } {
   const { data: worklist } = useWorklist()
-  const { data: tagWrites } = useTagWrites()
+  const { data: tagWrites } = useTagWriteCounts()
   // A count, from the gaps' one counting query, not the list itself (#469).
   const counts = useGapCounts('', useGapRevision())
   return {
@@ -97,15 +98,15 @@ export function useAttention(): { rows: AttentionRow[] | null; fixes: number | n
 
 /** Fixes waiting for review: tag writes, the only changes Legato proposes
  * to make to the files themselves. */
-export function pendingFixes(tagWrites: TagWrite[]): number {
-  return tagWrites.filter((write) => write.status === 'pending_review').length
+export function pendingFixes(tagWrites: TagWriteCounts): number {
+  return tagWrites.statuses.pending_review
 }
 
 /** Tag writes already written, each of which can be reverted from the
  * Tag writes list: an edit's, and the MusicBrainz IDs a release set by hand
  * wrote (#594). */
-export function writtenTagWrites(tagWrites: TagWrite[]): number {
-  return tagWrites.filter((write) => write.status === 'written').length
+export function writtenTagWrites(tagWrites: TagWriteCounts): number {
+  return tagWrites.statuses.written
 }
 
 /** The worst status among the rows, for Settings' one dot. */

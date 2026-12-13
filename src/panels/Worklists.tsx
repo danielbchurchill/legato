@@ -26,6 +26,7 @@ import {
   libraryFolderOf,
   parseDiff,
   useArtistLineDecisions,
+  useTagWriteCounts,
   useTagWrites,
   useWorklist,
   type GapView,
@@ -35,6 +36,18 @@ import {
 import { ManualMatch, OutLink } from './ManualMatch'
 import { MetadataGaps } from './MetadataGaps'
 import { TitledContext } from './titledContext'
+import {
+  cardByline,
+  cardHeading,
+  cardStatusLine,
+  oneStatus,
+  sharedChanges,
+  STATUS_WORDS,
+  tagWriteCards,
+  writesIn,
+  writeTitle,
+  type TagWriteCard,
+} from './tagWriteCards'
 import { requestDelete } from './trashApi'
 import { Card, Heading, Quiet } from './worklistParts'
 
@@ -63,7 +76,7 @@ export function Worklist({ kind, gapView, onGapViewChange, onBack, onFocusNode }
         {kind === 'duplicates' && <Duplicates onFocusNode={onFocusNode} />}
         {kind === 'missing' && <MissingFiles onFocusNode={onFocusNode} />}
         {kind === 'enrichment' && <EnrichmentToConfirm onFocusNode={onFocusNode} />}
-        {kind === 'tag-writes' && <TagWrites />}
+        {kind === 'tag-writes' && <TagWrites onFocusNode={onFocusNode} />}
         {kind === 'gaps' && <MetadataGaps view={gapView} onViewChange={onGapViewChange} onFocusNode={onFocusNode} />}
         {kind === 'artist-lines' && <ArtistLineDecisions />}
       </div>
@@ -660,17 +673,23 @@ function EnrichmentToConfirm({ onFocusNode }: { onFocusNode: (id: number) => voi
 
 /* ---- Tag writes ------------------------------------------------------------------ */
 
-const TAG_STATUS: Record<TagWrite['status'], { dot: Status; label: (t: TagWrite) => string }> = {
-  pending_review: { dot: 'accent', label: () => 'waiting for review' },
-  approved: { dot: 'accent', label: () => 'writing…' },
-  written: { dot: 'ok', label: (t) => `written ${formatWhen(t.written_at) ?? ''}`.trim() },
-  failed: { dot: 'bad', label: () => "couldn't write" },
-  reverted: { dot: 'idle', label: (t) => `reverted ${formatWhen(t.reverted_at) ?? ''}`.trim() },
+const STATUS_DOT: Record<TagWrite['status'], Status> = {
+  pending_review: 'accent',
+  approved: 'accent',
+  written: 'ok',
+  failed: 'bad',
+  reverted: 'idle',
 }
 
 /* The fields a tag write names by their code, in words. Issue #594's IDs
- * are a match made by hand's; the rest read as they are. */
+ * are a match made by hand's; #667 words the ones whose code isn't a word
+ * already. The rest read as they are. */
 const FIELD_WORDS: Record<string, string> = {
+  releaseDate: 'release date',
+  releaseType: 'release type',
+  albumArtist: 'album artist',
+  trackNo: 'track number',
+  discNo: 'disc number',
   mbRecordingId: 'MusicBrainz recording',
   mbReleaseId: 'MusicBrainz release',
   mbReleaseGroupId: 'MusicBrainz release group',
@@ -678,19 +697,23 @@ const FIELD_WORDS: Record<string, string> = {
   mbAlbumArtistIds: 'MusicBrainz album artists',
 }
 
-export function DiffRows({
-  diff,
-}: {
-  diff: { field: string; oldValue: string | number | string[]; newValue: string | number | string[] }[]
-}) {
+type DiffValue = string | number | string[]
+
+/** Each change, old struck through beside new. An old value of null is one
+ * that differs from file to file, in a card's changes for all of them. */
+export function DiffRows({ diff }: { diff: { field: string; oldValue: DiffValue | null; newValue: DiffValue }[] }) {
   return (
     <ul className="flex flex-col gap-[2px]">
       {diff.map((d) => (
         <li key={d.field} className="flex min-w-0 flex-wrap items-baseline gap-x-[6px] text-[length:var(--text-secondary)] leading-[18px]">
           <span className="text-[var(--color-ink-2)]">{FIELD_WORDS[d.field] ?? d.field}</span>
-          <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-3)] line-through">
-            {formatDiffValue(d.oldValue) || NO_VALUE}
-          </span>
+          {d.oldValue === null ? (
+            <span className="text-small text-[var(--color-ink-3)]">differs by file</span>
+          ) : (
+            <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-3)] line-through">
+              {formatDiffValue(d.oldValue) || NO_VALUE}
+            </span>
+          )}
           <span aria-hidden="true" className="text-[var(--color-ink-3)]">
             ›
           </span>
@@ -703,58 +726,193 @@ export function DiffRows({
   )
 }
 
-function TagWrites() {
-  const { data, reload } = useTagWrites()
-  const act = async (path: string, method: 'POST' | 'DELETE') => {
-    await fetch(`${API}${path}`, { method })
+// Cards a page, and the tracks an edit's card lists before "show all".
+const TAG_WRITE_PAGE = 50
+const EDIT_TRACKS_SHOWN = 8
+
+function TagWrites({ onFocusNode }: { onFocusNode: (id: number) => void }) {
+  const [shown, setShown] = useState(TAG_WRITE_PAGE)
+  const { data, reload } = useTagWrites(shown)
+  const { data: counts, reload: reloadCounts } = useTagWriteCounts()
+  const cards = data ? tagWriteCards(data) : null
+  const after = () => {
     reload()
+    reloadCounts()
   }
-  const waiting = (data ?? []).filter((t) => t.status === 'pending_review').length
   return (
     <>
-      <Heading title="Tag writes" count={data ? waiting : null}>
+      <Heading title="Tag writes" count={counts ? counts.statuses.pending_review : null}>
         Edits waiting to be written to your files, newest first. Anything written can be reverted here.
       </Heading>
       <div className="flex flex-col gap-[10px]">
-        {(data ?? []).map((t) => {
-          const status = TAG_STATUS[t.status]
-          return (
-            <Card key={t.id}>
-              <div className="flex items-center gap-[8px]">
-                <StatusDot status={status.dot} />
-                <span className="flex-1 text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]">
-                  Tag write <span className="mono text-[length:var(--text-mono)]">#{t.id}</span>
-                </span>
-                <span className="text-small text-[var(--color-ink-2)]">{status.label(t)}</span>
-              </div>
-              <DiffRows diff={parseDiff(t)} />
-              {t.error_message && <p className="mono text-[11px] [overflow-wrap:anywhere] text-[var(--color-bad)]">{t.error_message}</p>}
-              {t.status === 'pending_review' && (
-                <div className="flex gap-[8px]">
-                  <Button variant="primary" onClick={() => void act(`/tag-writes/${t.id}/approve`, 'POST')}>
-                    Write to file
-                  </Button>
-                  <Button variant="secondary" onClick={() => void act(`/tag-writes/${t.id}`, 'DELETE')}>
-                    Discard
-                  </Button>
-                </div>
-              )}
-              {t.status === 'written' && (
-                <Button variant="secondary" className="self-start" onClick={() => void act(`/tag-writes/${t.id}/revert`, 'POST')}>
-                  Revert
-                </Button>
-              )}
-              {t.status === 'failed' && (
-                <Button variant="secondary" className="self-start" onClick={() => void act(`/tag-writes/${t.id}`, 'DELETE')}>
-                  Discard
-                </Button>
-              )}
-            </Card>
-          )
-        })}
-        {data && data.length === 0 && <Quiet>No tag writes yet. Edits from a track's details land here for review.</Quiet>}
+        {(cards ?? []).map((card) => (
+          <TagWriteCardView key={card.key} card={card} onFocusNode={onFocusNode} onChanged={after} />
+        ))}
+        {cards && cards.length === 0 && <Quiet>No tag writes yet. Edits from a track's details land here for review.</Quiet>}
       </div>
+      {cards && counts && cards.length < counts.cards && (
+        <div className="mt-[10px] flex items-center gap-[10px]">
+          <Button variant="secondary" onClick={() => setShown((n) => n + TAG_WRITE_PAGE)}>
+            Show more
+          </Button>
+          <span className="mono text-[length:var(--text-mono)] text-[var(--color-ink-2)]">
+            {formatCount(cards.length)} of {formatCount(counts.cards)}
+          </span>
+        </div>
+      )}
     </>
+  )
+}
+
+/* One card: an edit and its files, or one write. The heading names the
+ * album, track or artist and opens it; an edit lists its tracks, each opening
+ * its own. The buttons act on the whole card. */
+function TagWriteCardView({ card, onFocusNode, onChanged }: { card: TagWriteCard; onFocusNode: (id: number) => void; onChanged: () => void }) {
+  const touch = useTouchLayout()
+  const [busy, setBusy] = useState(false)
+  const [all, setAll] = useState(false)
+  const heading = cardHeading(card)
+  const byline = cardByline(card)
+  const status = oneStatus(card)
+  const shared = sharedChanges(card)
+  const lone = card.editId == null
+  const single = card.writes[0]!
+  const waiting = writesIn(card, 'pending_review')
+  const written = writesIn(card, 'written')
+  const failed = writesIn(card, 'failed')
+
+  const act = async (requests: { path: string; method: 'POST' | 'DELETE' }[]) => {
+    setBusy(true)
+    try {
+      // One at a time: each write and revert reads its file back.
+      for (const r of requests) await fetch(`${API}${r.path}`, { method: r.method })
+    } finally {
+      setBusy(false)
+      onChanged()
+    }
+  }
+  const approve = () =>
+    act(lone ? [{ path: `/tag-writes/${single.id}/approve`, method: 'POST' }] : [{ path: `/tag-writes/edits/${card.editId}/approve`, method: 'POST' }])
+  const discardWaiting = () =>
+    act(lone ? [{ path: `/tag-writes/${single.id}`, method: 'DELETE' }] : [{ path: `/tag-writes/edits/${card.editId}`, method: 'DELETE' }])
+  const revert = () => act(written.map((w) => ({ path: `/tag-writes/${w.id}/revert`, method: 'POST' as const })))
+  const discardFailed = () => act(failed.map((w) => ({ path: `/tag-writes/${w.id}`, method: 'DELETE' as const })))
+
+  const titleClass = `min-w-0 flex-1 text-left text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]`
+  const tracks = lone ? [] : all ? card.writes : card.writes.slice(0, EDIT_TRACKS_SHOWN)
+  return (
+    <Card>
+      <div className="flex flex-col">
+        <div className="flex items-center gap-[8px]">
+          <StatusDot status={STATUS_DOT[status ?? (failed.length > 0 ? 'failed' : single.status)]} />
+          {heading.nodeId != null ? (
+            <button type="button" onClick={() => onFocusNode(heading.nodeId!)} className={`${titleClass} ${touch ? 'touch-target' : ''}`}>
+              <span className="block truncate">{heading.title}</span>
+            </button>
+          ) : (
+            <span className={`${titleClass} truncate`}>{heading.title}</span>
+          )}
+          <span className="shrink-0 text-small text-[var(--color-ink-2)]">{cardStatusLine(card)}</span>
+        </div>
+        {byline && (
+          <span title={byline} className="truncate pl-[16px] text-small text-[var(--color-ink-2)]">
+            {byline}
+          </span>
+        )}
+        {lone && single.file_path && (
+          <span data-selectable title={single.file_path} className="mono truncate pl-[16px] text-[11px] leading-[15px] text-[var(--color-ink-3)]">
+            {single.file_path.slice(Math.max(single.file_path.lastIndexOf('/'), single.file_path.lastIndexOf('\\')) + 1)}
+          </span>
+        )}
+      </div>
+      {shared && <DiffRows diff={shared} />}
+      {tracks.length > 0 && (
+        <ul className="flex flex-col">
+          {tracks.map((w) => (
+            <TagWriteTrack key={w.id} write={w} showDiff={!shared} showStatus={!status} showAlbum={single.edit_node_type !== 'release'} onFocusNode={onFocusNode} />
+          ))}
+          {!all && card.writes.length > EDIT_TRACKS_SHOWN && (
+            <li>
+              <Button onClick={() => setAll(true)}>{`show all ${formatCount(card.writes.length)}`}</Button>
+            </li>
+          )}
+        </ul>
+      )}
+      {lone && single.error_message && <p className="mono text-[11px] [overflow-wrap:anywhere] text-[var(--color-bad)]">{single.error_message}</p>}
+      {waiting.length > 0 ? (
+        <div className="flex gap-[8px]">
+          <Button variant="primary" disabled={busy} onClick={() => void approve()}>
+            {busy ? 'Writing…' : lone ? 'Write to file' : `Write to ${plural(waiting.length, 'file')}`}
+          </Button>
+          <Button variant="secondary" disabled={busy} onClick={() => void discardWaiting()}>
+            Discard
+          </Button>
+        </div>
+      ) : (
+        (written.length > 0 || failed.length > 0) && (
+          <div className="flex gap-[8px]">
+            {written.length > 0 && (
+              <Button variant="secondary" disabled={busy} onClick={() => void revert()}>
+                {busy ? 'Reverting…' : written.length > 1 ? `Revert ${plural(written.length, 'file')}` : 'Revert'}
+              </Button>
+            )}
+            {failed.length > 0 && (
+              <Button variant="secondary" disabled={busy} onClick={() => void discardFailed()}>
+                {failed.length === card.writes.length ? 'Discard' : `Discard ${formatCount(failed.length)} failed`}
+              </Button>
+            )}
+          </div>
+        )
+      )}
+    </Card>
+  )
+}
+
+/* One of an edit's files: its track, opening it, and what the card's
+ * heading doesn't already say. */
+function TagWriteTrack({
+  write,
+  showDiff,
+  showStatus,
+  showAlbum,
+  onFocusNode,
+}: {
+  write: TagWrite
+  showDiff: boolean
+  showStatus: boolean
+  showAlbum: boolean
+  onFocusNode: (id: number) => void
+}) {
+  const touch = useTouchLayout()
+  const title = writeTitle(write)
+  const detail = showAlbum ? write.album_title : null
+  return (
+    <li className={`flex flex-col gap-[2px] ${touch ? '' : 'py-[3px]'}`}>
+      <div className={`flex ${touch ? 'min-h-[44px]' : 'min-h-[24px]'} items-center gap-[8px]`}>
+        {write.track_id != null ? (
+          <button
+            type="button"
+            onClick={() => onFocusNode(write.track_id!)}
+            className={`min-w-0 flex-1 text-left text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-ink)] hover:underline ${touch ? 'touch-target' : ''}`}
+          >
+            <span className="block truncate" title={write.file_path ?? undefined}>
+              {title}
+              {detail && <span className="text-[var(--color-ink-2)]"> · {detail}</span>}
+            </span>
+          </button>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-ink-2)]">{title}</span>
+        )}
+        {showStatus && (
+          <span className="flex shrink-0 items-center gap-[6px] text-small text-[var(--color-ink-2)]">
+            <StatusDot status={STATUS_DOT[write.status]} size={6} />
+            {STATUS_WORDS[write.status]}
+          </span>
+        )}
+      </div>
+      {showDiff && <DiffRows diff={parseDiff(write)} />}
+      {write.error_message && <p className="mono text-[11px] [overflow-wrap:anywhere] text-[var(--color-bad)]">{write.error_message}</p>}
+    </li>
   )
 }
 

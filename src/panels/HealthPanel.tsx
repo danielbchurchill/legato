@@ -22,7 +22,7 @@ import {
   useGapRevision,
   useStats,
   useArtistLineDecisions,
-  useTagWrites,
+  useTagWriteCounts,
   useWorklist,
   type GapField,
   type GapView,
@@ -85,7 +85,8 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
   const stats = useStats()
   const snapshot = useDbSnapshot()
   const { data: worklist } = useWorklist()
-  const { data: tagWrites } = useTagWrites()
+  // Every write, by state (#667): the list stops at its first page.
+  const { data: tagWrites } = useTagWriteCounts()
   const { data: decisions } = useArtistLineDecisions()
   const gaps = useGapCounts('', useGapRevision(), { albums: true })
   const scan = useScanStatus()
@@ -103,11 +104,11 @@ function HealthHome({ onOpen }: { onOpen: (list: WorklistKind, field?: GapField)
       list: 'tag-writes',
       label: 'Tag writes to review',
       status: 'accent',
-      count: (tagWrites ?? []).filter((t) => t.status === 'pending_review').length,
+      count: tagWrites?.statuses.pending_review ?? 0,
     },
   ]
   const needing = attention.filter((row) => row.count > 0)
-  const written = (tagWrites ?? []).filter((t) => t.status === 'written').length
+  const written = tagWrites?.statuses.written ?? 0
   const total = needing.reduce((n, row) => n + row.count, 0)
   const loaded = worklist != null && tagWrites != null
 

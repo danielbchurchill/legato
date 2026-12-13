@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { TagWrite, WorklistItem } from '../panels/healthData'
+import { countTagWrites, type TagWrite, type WorklistItem } from '../panels/healthData'
 import { attentionRows, matchSummary, pendingFixes, worstStatus, writtenTagWrites, type AttentionRow } from './libraryHealth'
 
 const duplicate: WorklistItem = {
@@ -28,19 +28,19 @@ function tagWrite(id: number, status: TagWrite['status']): TagWrite {
 
 describe('attentionRows', () => {
   it("waits for every source, so the rows don't arrive one by one", () => {
-    expect(attentionRows({ worklist: [], tagWrites: [], unmatched: null })).toBeNull()
-    expect(attentionRows({ worklist: null, tagWrites: [], unmatched: 0 })).toBeNull()
+    expect(attentionRows({ worklist: [], tagWrites: countTagWrites([]), unmatched: null })).toBeNull()
+    expect(attentionRows({ worklist: null, tagWrites: countTagWrites([]), unmatched: 0 })).toBeNull()
     expect(attentionRows({ worklist: [], tagWrites: null, unmatched: 0 })).toBeNull()
   })
 
   it('lists only what has something in it', () => {
-    expect(attentionRows({ worklist: [], tagWrites: [tagWrite(1, 'written')], unmatched: 0 })).toEqual([])
+    expect(attentionRows({ worklist: [], tagWrites: countTagWrites([tagWrite(1, 'written')]), unmatched: 0 })).toEqual([])
   })
 
   it("puts what's wrong before what's waiting, each with its count and the list it opens", () => {
     const rows = attentionRows({
       worklist: [duplicate, missing, unreadable],
-      tagWrites: [tagWrite(1, 'pending_review'), tagWrite(2, 'pending_review'), tagWrite(3, 'written')],
+      tagWrites: countTagWrites([tagWrite(1, 'pending_review'), tagWrite(2, 'pending_review'), tagWrite(3, 'written')]),
       unmatched: 7,
     })
     expect(rows?.map((row) => [row.title, row.status, row.count, row.list, row.field])).toEqual([
@@ -56,16 +56,35 @@ describe('attentionRows', () => {
 describe('pendingFixes', () => {
   it('counts the tag writes waiting for review, not the ones written or reverted', () => {
     expect(
-      pendingFixes([tagWrite(1, 'pending_review'), tagWrite(2, 'written'), tagWrite(3, 'reverted'), tagWrite(4, 'pending_review')]),
+      pendingFixes(
+        countTagWrites([tagWrite(1, 'pending_review'), tagWrite(2, 'written'), tagWrite(3, 'reverted'), tagWrite(4, 'pending_review')]),
+      ),
     ).toBe(2)
+  })
+
+  // #667: the server's count, not the list's first page.
+  it('reads every write the server counted', () => {
+    expect(pendingFixes({ statuses: { pending_review: 240, approved: 0, written: 0, failed: 0, reverted: 0 }, cards: 3 })).toBe(240)
   })
 })
 
 describe('writtenTagWrites', () => {
   it('counts the tag writes written and not reverted, which the list can revert', () => {
-    expect(writtenTagWrites([tagWrite(1, 'pending_review'), tagWrite(2, 'written'), tagWrite(3, 'reverted'), tagWrite(4, 'written')])).toBe(
-      2,
-    )
+    expect(
+      writtenTagWrites(
+        countTagWrites([tagWrite(1, 'pending_review'), tagWrite(2, 'written'), tagWrite(3, 'reverted'), tagWrite(4, 'written')]),
+      ),
+    ).toBe(2)
+  })
+})
+
+describe('countTagWrites', () => {
+  it("counts a server's list from before #667 by state, an edit as one card", () => {
+    const edit = (id: number) => ({ ...tagWrite(id, 'written'), edit_id: 9 })
+    expect(countTagWrites([edit(1), edit(2), tagWrite(3, 'pending_review'), tagWrite(4, 'failed')])).toEqual({
+      statuses: { pending_review: 1, approved: 0, written: 2, failed: 1, reverted: 0 },
+      cards: 3,
+    })
   })
 })
 
