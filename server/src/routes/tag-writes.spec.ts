@@ -559,3 +559,97 @@ describe("reviewing and reverting", () => {
     for (const track of tracks) expect(linked(track.recordingId, "performed_by")).toEqual([{ id: low, title: "LOW" }]);
   });
 });
+
+describe("Library health's list (#667)", () => {
+  async function list(query = "") {
+    const res = await app.inject({ method: "GET", url: `/api/v1/tag-writes${query}` });
+    expect(res.statusCode).toBe(200);
+    return res.json() as Record<string, unknown>[];
+  }
+
+  // A write as a gap fix makes one: on its own, waiting for review.
+  function loneWrite(fileId: number, status = "pending_review"): number {
+    return (
+      db
+        .prepare("INSERT INTO tag_writes (file_id, status, diff_json) VALUES (?, ?, ?) RETURNING id")
+        .get(fileId, status, JSON.stringify([{ field: "label", oldValue: "", newValue: "Sub Pop" }])) as { id: number }
+    ).id;
+  }
+
+  it("names each write's track, album and artist, and the node its edit was made on", async () => {
+    const tracks = await addTracks(2, (n) => ({ title: `Song ${n}`, artist: "Low", album: "Things", albumartist: "Low" }));
+    recompute(db);
+    const albumId = linked(tracks[0]!.recordingId, "appears_on")[0]!.id;
+    const { body } = await review(albumId, { label: "Sub Pop" });
+
+    const rows = await list();
+
+    expect(rows).toHaveLength(2);
+    for (const [i, row] of rows.entries()) {
+      // An edit's writes in the order it made them: its files' order.
+      const track = tracks[i]!;
+      expect(row).toMatchObject({
+        id: body.writeIds[i],
+        edit_id: body.editId,
+        status: "pending_review",
+        file_path: track.path,
+        track_id: track.recordingId,
+        track_title: `Song ${i + 1}`,
+        album_id: albumId,
+        album_title: "Things",
+        artist: "Low",
+        edit_node_id: albumId,
+        edit_node_type: "release",
+        edit_node_title: "Things",
+      });
+    }
+  });
+
+  it("gives a write on its own no edit node", async () => {
+    const track = await addTrack("one", { title: "Alone", artist: "Low", album: "Things" });
+    const id = loneWrite(track.fileId);
+
+    expect(await list()).toEqual([
+      expect.objectContaining({ id, edit_id: null, track_title: "Alone", album_title: "Things", artist: "Low", edit_node_id: null }),
+    ]);
+  });
+
+  it("pages by card, newest first, and never cuts an edit in two", async () => {
+    const tracks = await addTracks(3, (n) => ({ title: `S${n}`, artist: "Low", album: "Things", albumartist: "Low" }));
+    recompute(db);
+    const first = loneWrite(tracks[0]!.fileId);
+    const albumId = linked(tracks[0]!.recordingId, "appears_on")[0]!.id;
+    const { body } = await review(albumId, { label: "Kranky" });
+    const last = loneWrite(tracks[2]!.fileId, "written");
+
+    expect((await list()).map((r) => r.id)).toEqual([last, ...body.writeIds, first]);
+    expect((await list("?limit=1")).map((r) => r.id)).toEqual([last]);
+    // The edit's three writes are one card.
+    expect((await list("?limit=1&offset=1")).map((r) => r.id)).toEqual(body.writeIds);
+    expect((await list("?limit=5&offset=2")).map((r) => r.id)).toEqual([first]);
+    expect(await list("?offset=3")).toEqual([]);
+  });
+
+  it("counts every write by state, however many the list returns", async () => {
+    const track = await addTrack("one", { title: "Many", artist: "Low" });
+    for (let i = 0; i < 120; i++) loneWrite(track.fileId);
+    for (let i = 0; i < 3; i++) loneWrite(track.fileId, "written");
+    loneWrite(track.fileId, "failed");
+
+    expect(await list()).toHaveLength(100);
+    const res = await app.inject({ method: "GET", url: "/api/v1/tag-writes/counts" });
+    expect(res.json()).toEqual({
+      statuses: { pending_review: 120, approved: 0, written: 3, failed: 1, reverted: 0 },
+      cards: 124,
+    });
+  });
+
+  it("counts an edit as one card", async () => {
+    const tracks = await addTracks(2, (n) => ({ title: `S${n}`, artist: "Low", album: "Things", albumartist: "Low" }));
+    recompute(db);
+    await review(linked(tracks[0]!.recordingId, "appears_on")[0]!.id, { label: "Kranky" });
+
+    const res = await app.inject({ method: "GET", url: "/api/v1/tag-writes/counts" });
+    expect(res.json()).toMatchObject({ statuses: { pending_review: 2 }, cards: 1 });
+  });
+});
