@@ -6,6 +6,8 @@ import { GraphDataContext, type GraphData } from '../canvas/graphContext'
 import type { GraphNode } from '../canvas/useGraphData'
 import type { QueueEntry, usePlayback } from '../playback/usePlayback'
 import { resetOutwardForTest, setOutwardForTest, type OutwardStation, type OutwardStep } from '../canvas/outward'
+import { setRouteShown } from '../canvas/MapRoute'
+import { NUMBER_COLUMN } from '../panels/details/UpNextTab'
 import { UpNextList } from './UpNextList'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -31,6 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => roots.splice(0).forEach((root) => root.unmount()))
+  act(() => setRouteShown([]))
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
@@ -102,16 +105,36 @@ describe('UpNextList', () => {
     expect(plain.textContent).toContain('up next')
   })
 
-  it('draws 52px rows of the position in an accent badge, a 40px cover, the title over the artist, and the length', () => {
+  it('draws 52px rows of the position in a plain badge, a 40px cover, the title over the artist, and the length', () => {
     const { container, titles } = render(fakePlayback())
     expect(titles()).toEqual(['Low Tide', 'Harbour Wall', 'Night Ferry'])
     const row = container.querySelector<HTMLElement>('ol > li')!
     expect(row.style.height).toBe('52px')
     expect(row.querySelector('[data-position]')!.textContent).toBe('1')
-    expect(row.querySelector('[data-position]')!.className).toContain('accent-fill')
+    expect(row.querySelector('[data-position]')!.className).toContain('bg-[var(--color-wash-2)]')
+    expect(row.querySelector('[data-position]')!.className).not.toContain('accent-fill')
     expect(row.querySelector('.size-\\[40px\\]')).not.toBeNull()
     expect(row.textContent).toContain('Harbour Lights')
     expect(row.textContent).toContain('3:40')
+  })
+
+  it('keeps the covers in line at 9, 10 and 100: the desktop’s number column, three digits wide (#669)', () => {
+    const long = Array.from({ length: 100 }, (_, i) => ({ recordingNodeId: 1000 + i, title: `Track ${i + 1}`, durationMs: 200_000 }))
+    const { container } = render(fakePlayback({ upNext: long }))
+    const grids = [...container.querySelectorAll<HTMLElement>('ol > li [data-swipe] > div')]
+    expect(grids.every((g) => g.style.gridTemplateColumns.startsWith(`${NUMBER_COLUMN}px 40px `))).toBe(true)
+    const positions = [8, 9, 99].map((i) => grids[i]!.querySelector('[data-position]')!)
+    expect(positions.map((p) => p.textContent)).toEqual(['9', '10', '100'])
+    expect(positions.every((p) => p.className.includes('justify-self-end'))).toBe(true)
+  })
+
+  it('lights a position only where the desktop would: while the map’s route numbers its stop (#669)', () => {
+    const { container } = render(fakePlayback())
+    const lit = () => [...container.querySelectorAll('[data-position]')].map((p) => p.hasAttribute('data-lit'))
+    expect(lit()).toEqual([false, false, false])
+    act(() => setRouteShown([0, 2]))
+    expect(lit()).toEqual([true, false, true])
+    expect(container.querySelector('[data-position]')!.className).toContain('accent-fill')
   })
 
   it('plays a row by stepping forward to it, as the desktop does', async () => {
@@ -199,6 +222,13 @@ describe('UpNextList', () => {
     expect([...reach.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['album', 'artist', 'their links', 'everything'])
     expect(reach.querySelector('[aria-selected="true"]')!.textContent).toBe('their links')
     expect(container.querySelector('button[aria-label="Stop playing outward"]')).not.toBeNull()
+    // Its rows' numbers stay plain with the route on, and the steps keep
+    // their accent badges, in the rows' number column (#669).
+    act(() => setRouteShown([0, 1, 2]))
+    expect([...container.querySelectorAll('[data-position]')].some((p) => p.hasAttribute('data-lit'))).toBe(false)
+    const head = container.querySelector<HTMLElement>('li[aria-label^="Step"]')!
+    expect((head.firstElementChild as HTMLElement).style.width).toBe(`${NUMBER_COLUMN}px`)
+    expect(head.firstElementChild!.firstElementChild!.className).toContain('accent-fill')
     resetOutwardForTest()
   })
 

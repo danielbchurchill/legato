@@ -5,9 +5,11 @@ import { IconButton } from '../ui/IconButton'
 import { formatClock, formatDuration, NO_VALUE } from '../ui/format'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { useGraph } from '../canvas/graphContext'
+import { routeNumbered, rowLit, useRouteShown } from '../canvas/MapRoute'
 import { setOutwardReach, stopOutward, useOutward, type OutwardReach, type OutwardStep } from '../canvas/outward'
 import { Tabs } from '../ui/Tabs'
 import { Empty } from '../panels/details/Empty'
+import { NUMBER_COLUMN } from '../panels/details/UpNextTab'
 import { sourceLine, usePlaylistName } from '../panels/queueSource'
 import type { QueueEntry, usePlayback } from '../playback/usePlayback'
 import {
@@ -26,16 +28,21 @@ import { slotShift, stepHeads, targetAt } from './upNextSteps'
  * #644). A 36px line names where the queue came from as the desktop's does
  * (sourceLine: "playing from Highway 61 Revisited", or "replaying tonight"
  * for a session from History), with the count and the length in mono and
- * clear at the right. Then 52px rows: the position in an accent badge, a
- * 40px cover, the title (16px) over the artist, the mono length.
+ * clear at the right. Then 52px rows: the position in a wash-2 badge at the
+ * end of the desktop's 30px number column, so the covers line up at 9, 10
+ * and 100 (#669), a 40px cover, the title (16px) over the artist, the mono
+ * length. A position is lit, its badge the accent's, only where the
+ * desktop's would be: while the map's route numbers its stop (MapRoute's
+ * rowLit), which it never does for play outward's queue.
  *
  * While play outward fills the queue (#640), the line reads "outward from
  * …" with "N so far" at the right; under it, its reach as an xs segmented
  * control (album, artist, their links, everything) with a close that stops
  * it topping up, the desktop's pill's controls, since a phone draws no pill
  * over its map; and a 30px header starts each step, its number in the
- * accent badge and what it is ("this album", "more from Bob Dylan"), as the
- * desktop's up next has them (upNextSteps.ts).
+ * accent badge in the rows' number column and what it is ("this album",
+ * "more from Bob Dylan"), as the desktop's up next has them
+ * (upNextSteps.ts).
  *
  * It does what the desktop's up next does. A tap on a row plays it,
  * stepping forward to it. A row held still lifts and drags to a new place,
@@ -122,6 +129,9 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
   const station = useOutward()
   const source = playback.queueSource
   const outward = source?.kind === 'outward' && station?.origin === source.nodeId ? station : null
+  // The rows the map's route numbers, as the desktop's up next lights them.
+  const routeShown = useRouteShown()
+  const numbered = routeNumbered(source)
   const reduced = usePrefersReducedMotion()
   const [pending, setPending] = useState<Pending | null>(null)
   const [lifted, setLifted] = useState<number | null>(null)
@@ -446,6 +456,7 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
                 count={entries.length}
                 artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
                 busy={queueBusy}
+                lit={rowLit(i, routeShown, numbered)}
                 lifted={lifted === i}
                 open={open === i}
                 onPlay={() => void jumpTo(i)}
@@ -480,18 +491,18 @@ function OutwardReach({ reach }: { reach: OutwardReach }) {
   )
 }
 
-/** A step's header: its number in the accent badge, then what it is. */
+/** A step's header: its number in the accent badge, in the rows' number
+ * column, then what it is, where the rows' covers start. */
 function StepHeader({ step }: { step: OutwardStep }) {
   return (
     <li
       aria-label={`Step ${step.step}: ${step.words}`}
-      className="flex h-[30px] items-center gap-[8px] px-[8px] text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]"
+      className="flex h-[30px] items-center gap-[12px] px-[8px] text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]"
     >
-      <span
-        aria-hidden="true"
-        className="mono inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]"
-      >
-        {step.step}
+      <span aria-hidden="true" className="flex shrink-0 justify-end" style={{ width: NUMBER_COLUMN }}>
+        <span className="mono inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]">
+          {step.step}
+        </span>
       </span>
       <span aria-hidden="true" className="truncate">
         {step.words}
@@ -506,6 +517,8 @@ type UpNextRowProps = {
   count: number
   artist: string | null
   busy: boolean
+  /** The map's route numbers this row's stop: its badge is the accent's. */
+  lit: boolean
   lifted: boolean
   open: boolean
   onPlay: () => void
@@ -513,7 +526,7 @@ type UpNextRowProps = {
   onRemove: () => void
 }
 
-function UpNextRow({ entry, index, count, artist, busy, lifted, open, onPlay, onMove, onRemove }: UpNextRowProps) {
+function UpNextRow({ entry, index, count, artist, busy, lit, lifted, open, onPlay, onMove, onRemove }: UpNextRowProps) {
   return (
     <li
       data-index={index}
@@ -524,12 +537,18 @@ function UpNextRow({ entry, index, count, artist, busy, lifted, open, onPlay, on
       style={{ height: UP_NEXT_ROW }}
     >
       <div data-swipe className="relative h-full">
-        <div className="grid h-full grid-cols-[auto_40px_minmax(0,1fr)_auto] items-center gap-[12px] px-[8px]">
-          {/* The position, as the map's route badges number the stops. */}
+        <div
+          className="grid h-full items-center gap-[12px] px-[8px]"
+          style={{ gridTemplateColumns: `${NUMBER_COLUMN}px 40px minmax(0,1fr) auto` }}
+        >
+          {/* The position, at the end of a column three digits wide. */}
           <span
             aria-hidden="true"
             data-position
-            className="mono inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]"
+            data-lit={lit || undefined}
+            className={`mono inline-flex h-[18px] min-w-[18px] items-center justify-center justify-self-end rounded-full px-[5px] text-[11px] leading-none ${
+              lit ? 'bg-[image:var(--accent-fill)] text-[var(--color-on-accent)]' : 'bg-[var(--color-wash-2)] text-[var(--color-ink-2)]'
+            }`}
           >
             {index + 1}
           </span>

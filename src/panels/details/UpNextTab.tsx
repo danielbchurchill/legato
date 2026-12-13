@@ -6,7 +6,7 @@ import { Kbd } from '../../ui/Kbd'
 import { MOD_KEY_LABEL } from '../../shell/keys'
 import { formatClock, formatDuration, NO_VALUE } from '../../ui/format'
 import { useGraph } from '../../canvas/graphContext'
-import { getRouteHover, playUpNext, rowLit, setRouteHover, useRouteHover, useRouteShown } from '../../canvas/MapRoute'
+import { getRouteHover, playUpNext, routeNumbered, rowLit, setRouteHover, useRouteHover, useRouteShown } from '../../canvas/MapRoute'
 import { useOutward, type OutwardStep } from '../../canvas/outward'
 import type { QueueEntry, usePlayback } from '../../playback/usePlayback'
 import { sourceLine, usePlaylistName } from '../queueSource'
@@ -17,19 +17,28 @@ import { Empty } from './Empty'
  * "replaying tonight" for a session from History), with how many tracks and how
  * long at the right, then 44px rows: the position in a wash-2 badge, a 32px
  * cover, the title over the artist, and the length, which hover and focus
- * swap for the drag handle. The handle is also the keyboard's way to
+ * swap for the drag handle. The position sits at the end of a column as
+ * wide as three digits' badge (NUMBER_COLUMN), so the covers line up at 9,
+ * 10 and 100 (#669). The handle is also the keyboard's way to
  * reorder: arrow keys move the track, Delete takes it out. A click on a row
  * plays it. With nothing queued, Shuffle library.
  *
  * While the queue shows as a route on the map (#639), a row whose stop the
  * map numbers carries its number in an accent badge, as the map's badge
- * does. Pointing at a row rings its stop on the map; pointing at a badge on
- * the map washes its row.
+ * does: the first nine at most, since the route ends there. Pointing at a
+ * row rings its stop on the map; pointing at a badge on the map washes its
+ * row.
  *
  * While play outward fills the queue (#640), the line reads "outward from
  * …" with "N so far" at the right, and a 30px header starts each step: an
- * accent badge with the step's number and what it is ("this album", "more
- * from Bob Dylan"). */
+ * accent badge with the step's number, in the rows' number column, and what
+ * it is ("this album", "more from Bob Dylan"). Its rows' numbers stay
+ * plain, route or no route, so the steps' are the only accent numbers
+ * (#669). */
+
+/** The number column: as wide as a three-digit badge in mono 11 with its
+ * 5px sides. */
+export const NUMBER_COLUMN = 30
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -51,6 +60,8 @@ export function UpNextTab({
   const [dropAt, setDropAt] = useState<number | null>(null)
   const routeShown = useRouteShown()
   const routeHover = useRouteHover()
+  // Play outward's queue has the steps' numbers; the route numbers none.
+  const numbered = routeNumbered(playback.queueSource)
   // #640: the station filling this queue, while it's the queue's source.
   const station = useOutward()
   const source = playback.queueSource
@@ -129,7 +140,7 @@ export function UpNextTab({
               count={playback.upNext.length}
               artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
               busy={playback.queueBusy}
-              lit={rowLit(i, routeShown)}
+              lit={rowLit(i, routeShown, numbered)}
               pointed={routeHover?.from === 'map' && routeHover.index === i}
               dropTarget={dropAt === i && dragFrom !== i}
               onPlay={() => void jumpTo(i)}
@@ -153,18 +164,18 @@ export function UpNextTab({
   )
 }
 
-/** Play outward's step: its number in the accent badge, then what it is. */
+/** Play outward's step: its number in the accent badge, in the rows'
+ * number column, then what it is, where the rows' covers start. */
 function StepHeader({ step }: { step: OutwardStep }) {
   return (
     <li
       aria-label={`Step ${step.step}: ${step.words}`}
-      className="flex h-[30px] items-center gap-[8px] px-[8px] text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]"
+      className="flex h-[30px] items-center gap-[10px] px-[8px] text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]"
     >
-      <span
-        aria-hidden="true"
-        className="mono inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]"
-      >
-        {step.step}
+      <span aria-hidden="true" className="flex shrink-0 justify-end" style={{ width: NUMBER_COLUMN }}>
+        <span className="mono inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]">
+          {step.step}
+        </span>
       </span>
       <span aria-hidden="true" className="truncate">
         {step.words}
@@ -236,15 +247,16 @@ function UpNextRow({
         pointed ? 'bg-[var(--color-wash)]' : ''
       } ${dropTarget ? 'shadow-[inset_0_2px_0_var(--color-accent)]' : ''}`}
     >
-      <span
-        aria-hidden="true"
-        data-position
-        data-lit={lit || undefined}
-        className={`mono inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-[5px] text-[11px] leading-none ${
-          lit ? 'bg-[image:var(--accent-fill)] text-[var(--color-on-accent)]' : 'bg-[var(--color-wash-2)] text-[var(--color-ink-2)]'
-        }`}
-      >
-        {index + 1}
+      <span aria-hidden="true" className="flex shrink-0 justify-end" style={{ width: NUMBER_COLUMN }}>
+        <span
+          data-position
+          data-lit={lit || undefined}
+          className={`mono inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px] text-[11px] leading-none ${
+            lit ? 'bg-[image:var(--accent-fill)] text-[var(--color-on-accent)]' : 'bg-[var(--color-wash-2)] text-[var(--color-ink-2)]'
+          }`}
+        >
+          {index + 1}
+        </span>
       </span>
       <CoverArt nodeId={entry.recordingNodeId} size="thumb" radius="sm" className="size-[32px]" />
       <button
