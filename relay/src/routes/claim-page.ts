@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { getUserBySessionToken, sessionToken, type RelayUserRow } from "../accounts.js";
 import { normalizeCode } from "../claimCode.js";
@@ -7,6 +5,7 @@ import { hashSource } from "../csp.js";
 import { claimStatus } from "../pairing.js";
 import { SERVER_ID_PATTERN } from "../signing-keys.js";
 import type { Database } from "../sqlite.js";
+import { MARK, MARK_STYLE } from "./link-page.js";
 import { CLAIM_FAILURE_MESSAGES } from "./pair.js";
 
 // legato.fm/claim (issue #237): where the QR code on a headless server's
@@ -22,18 +21,11 @@ import { CLAIM_FAILURE_MESSAGES } from "./pair.js";
 // it waits for the server, reloading when the answer changes.
 //
 // It follows DESIGN.md's whole-window message (the app's owner gate): the
-// wordmark, one sentence that says what's true and what to do, and the
+// L mark (link-page.ts's MARK, #668), one sentence that says what's true and what to do, and the
 // controls to do it. The colours are tokens.css's, copied, since this page
 // is built and served apart from the app; src/styles/canvasCopies.spec.ts
 // holds the copies to the tokens. It follows the system theme, as legato.fm
 // does.
-
-// src/assets/brand/white-wordmark.svg with its fills set to currentColor,
-// so the one copy takes the ink of either theme.
-const WORDMARK = readFileSync(path.join(import.meta.dirname, "..", "assets", "wordmark.svg"), "utf8").replace(
-  "<svg ",
-  '<svg class="wordmark" role="img" aria-label="legato" ',
-);
 
 type Providers = { google: boolean; github: boolean };
 
@@ -187,7 +179,7 @@ const STYLE = `
       font: 400 14px/20px "Rubik Variable", Rubik, system-ui, sans-serif;
       text-align: center;
     }
-    .wordmark { height: 40px; width: auto; margin-bottom: 12px; }
+    ${MARK_STYLE}
     h1 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 500; letter-spacing: -0.01em; }
     p { margin: 0; max-width: 360px; }
     .quiet { color: var(--ink-2); }
@@ -266,6 +258,8 @@ export const CLAIM_PAGE_CSP = [
   "default-src 'none'",
   `script-src ${hashSource(SCRIPT)}`,
   `style-src ${hashSource(STYLE)}`,
+  // The L mark, a data: image (link-page.ts's MARK), and no other image.
+  "img-src data:",
   "connect-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
@@ -285,7 +279,7 @@ export function claimPage(view: ClaimView): string {
   <style>${STYLE}</style>
 </head>
 <body data-view="${view.kind}"${claim}>
-  ${WORDMARK}
+  ${MARK}
   <h1>${escapeHtml(title)}</h1>
   ${body}
   <script>${SCRIPT}</script>

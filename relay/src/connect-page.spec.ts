@@ -138,6 +138,23 @@ describe("GET /connect", () => {
     expect(ready.headers.location).toBeUndefined();
   });
 
+  // #668: /connect is drawn by the link page's actionPage, so it shows the
+  // same L mark and sends the same policy, which lets in data: images for
+  // the mark and no other image.
+  it("shows the L mark, with a policy that allows data: images and nothing else new", async () => {
+    const h = setup();
+    const res = await h.page(h.start(homeServer()).url);
+    const csp = String(res.headers["content-security-policy"]);
+    const nonce = csp.match(/script-src 'nonce-([^']+)'/)?.[1];
+    expect(nonce).toBeTruthy();
+    expect(csp).toBe(
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; ` +
+        "form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    expect(res.body).toContain('<span class="mark" role="img" aria-label="legato"></span>');
+    expect(res.body).not.toContain("<svg");
+  });
+
   it("refuses a statement that ran out, another server's, or one for another page", async () => {
     const h = setup();
     const server = homeServer();
