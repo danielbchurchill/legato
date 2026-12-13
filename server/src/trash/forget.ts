@@ -140,8 +140,9 @@ const CLEARED = new Set([
 
 /** Takes the rows naming `ids` out of every table that points at `target`,
  *  then the rows themselves. What SQLite cascades or clears by itself is
- *  left to it. */
-function removeWithReferences(db: Database, target: "files" | "nodes", ids: number[]): void {
+ *  left to it. Forgetting a missing copy (#666, scan/forgetMissing.ts)
+ *  takes its file row out the same way, once it has moved what stays. */
+export function removeWithReferences(db: Database, target: "files" | "nodes", ids: number[]): void {
   if (ids.length === 0) return;
   const list = json(ids);
   for (const ref of referencesTo(db, target)) {

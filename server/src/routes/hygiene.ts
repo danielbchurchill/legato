@@ -1,10 +1,12 @@
 import type { Database } from "../sqlite.js";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { bearerToken, SESSION_COOKIE } from "../auth/gate.js";
 import { getDuplicatePair, getWorklist } from "../hygiene.js";
 import { applyRecordingByHand, applyReleaseByHand, matchRecordingByHand, reviewReleaseByHand } from "../enrich/manualMatch.js";
 import { listLineDecisions } from "../match/artistLineDecisions.js";
 import { applyLineChoice, artistLines, checkLineChoice, reviewLineChoice, undoLineDecision } from "../match/artistLines.js";
 import { recomputeOffThread } from "../recompute.js";
+import { forgetEveryMissingCopy, forgetMissingCopy, isForgetRefusal } from "../scan/forgetMissing.js";
 import { broadcast } from "../ws.js";
 
 // Issue #595: an artist line decided or undone moves tracks between
@@ -15,6 +17,16 @@ function showArtistLines(db: Database): void {
   recomputeOffThread(db)
     .then(() => broadcast("enrich:applied", { kind: "artist_line" }))
     .catch((err: unknown) => console.warn(`[artist-lines] recompute failed: ${err instanceof Error ? err.message : String(err)}`));
+}
+
+// Issue #666: forgetting a missing copy takes rows out of the library for
+// good, as a delete does, so it's the owner's alone and only on a real
+// session, as the trash's routes are (routes/trash.ts).
+function refuseUnlessOwner(request: FastifyRequest, reply: FastifyReply) {
+  const viaSession = bearerToken(request) !== null || request.cookies[SESSION_COOKIE] !== undefined;
+  if (request.authUser?.role === "owner" && viaSession) return null;
+  reply.code(403);
+  return { error: "Only the server's owner can forget missing files.", reason: "owner_only" };
 }
 
 export function hygieneRoutes(db: Database) {
@@ -195,6 +207,36 @@ export function hygieneRoutes(db: Database) {
       showArtistLines(db);
       broadcast("hygiene:changed", {});
       return undone;
+    });
+
+    // Issue #666: a missing file whose track still has a copy on the disk,
+    // forgotten from Missing files (scan/forgetMissing.ts). One at a time,
+    // or every one at once after a duplicate clean-up, worked out when it
+    // runs. Nothing on the disk changes, and the track stays, so the library
+    // and the map have nothing to fetch again: only the lists do.
+    app.post("/hygiene/missing-files/forget", async (request, reply) => {
+      const denied = refuseUnlessOwner(request, reply);
+      if (denied) return denied;
+      const outcome = forgetEveryMissingCopy(db);
+      if (outcome.forgotten.length > 0) broadcast("hygiene:changed", {});
+      return { forgotten: outcome.forgotten.length, skipped: outcome.skipped };
+    });
+
+    app.post<{ Params: { fileId: string } }>("/hygiene/missing-files/:fileId/forget", async (request, reply) => {
+      const denied = refuseUnlessOwner(request, reply);
+      if (denied) return denied;
+      const fileId = Number(request.params.fileId);
+      if (!Number.isInteger(fileId) || fileId <= 0) {
+        reply.code(400);
+        return { error: "Name a missing file.", reason: "bad_request" };
+      }
+      const result = forgetMissingCopy(db, fileId);
+      if (isForgetRefusal(result)) {
+        reply.code(result.status);
+        return { error: result.error, reason: result.reason };
+      }
+      broadcast("hygiene:changed", {});
+      return result;
     });
   };
 }

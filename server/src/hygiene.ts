@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import type { Database } from "./sqlite.js";
 import { parseFile } from "music-metadata";
 import { PLAYBACK_FILE_ORDER } from "./playbackFile.js";
+import { cachePath } from "./waveform/store.js";
 
 export type WorklistItem =
   | {
@@ -13,14 +15,25 @@ export type WorklistItem =
       candidateTitle: string;
     }
   | { type: "enrichment_flag"; nodeId: number; nodeTitle: string; note: string | null; updatedAt: string }
-  | { type: "missing_file"; fileId: number; filePath: string; nodeId: number; nodeTitle: string; missingSince: string }
+  | {
+      type: "missing_file";
+      fileId: number;
+      filePath: string;
+      nodeId: number;
+      nodeTitle: string;
+      missingSince: string;
+      /** How many of the track's other files are on the disk (#666): with
+       *  one or more, this file can be forgotten; with none, it's the
+       *  track's last copy, and the track's own delete is the way out. */
+      copiesOnDisk: number;
+    }
   | { type: "wont_decode"; fileId: number; filePath: string; nodeId: number; nodeTitle: string; error: string; updatedAt: string };
 
 // Aggregates every "needs a human" signal already produced elsewhere in
 // the pipeline: tier-3 fuzzy candidates (M2, never auto-merged),
 // enrichment ambiguity/no-match/malformed-tag flags (M7, recorded via
-// field_provenance), and files that vanished from disk (M1, never
-// deleted, just marked).
+// field_provenance), and files that vanished from disk (M1, marked
+// rather than deleted, until someone forgets them: scan/forgetMissing.ts).
 export function getWorklist(db: Database, typeFilter?: string): WorklistItem[] {
   const items: WorklistItem[] = [];
 
@@ -98,11 +111,20 @@ export function getWorklist(db: Database, typeFilter?: string): WorklistItem[] {
   if (!typeFilter || typeFilter === "missing_file") {
     const rows = db
       .prepare(
-        `SELECT f.id AS file_id, f.file_path, n.id AS node_id, n.title AS node_title, f.missing_since
+        `SELECT f.id AS file_id, f.file_path, n.id AS node_id, n.title AS node_title, f.missing_since,
+                (SELECT COUNT(*) FROM files o
+                  WHERE o.recording_node_id = f.recording_node_id AND o.missing_since IS NULL) AS copies_on_disk
          FROM files f JOIN nodes n ON n.id = f.recording_node_id
          WHERE f.missing_since IS NOT NULL`,
       )
-      .all() as { file_id: number; file_path: string; node_id: number; node_title: string; missing_since: string }[];
+      .all() as {
+      file_id: number;
+      file_path: string;
+      node_id: number;
+      node_title: string;
+      missing_since: string;
+      copies_on_disk: number;
+    }[];
     for (const r of rows) {
       items.push({
         type: "missing_file",
@@ -111,46 +133,68 @@ export function getWorklist(db: Database, typeFilter?: string): WorklistItem[] {
         nodeId: r.node_id,
         nodeTitle: r.node_title,
         missingSince: r.missing_since,
+        copiesOnDisk: r.copies_on_disk,
       });
     }
   }
 
-  if (!typeFilter || typeFilter === "wont_decode") {
-    // B-4: a real ffmpeg decode failure (waveform/backfill.ts) used to only
-    // reach a console.warn — a file that scans fine and will not play was
-    // invisible to the one screen built to surface exactly that. Same
-    // latest-row-per-node-per-field pattern as enrichment_flag above, just
-    // filtered the other direction: a failure writes the error as `value`,
-    // a later successful decode writes NULL, so the most recent row is
-    // whichever actually happened last.
-    const rows = db
-      .prepare(
-        `SELECT fp.node_id, n.title AS node_title, fp.value, fp.updated_at,
-                f.id AS file_id, f.file_path
-         FROM field_provenance fp
-         JOIN nodes n ON n.id = fp.node_id
-         JOIN files f ON f.recording_node_id = fp.node_id AND f.missing_since IS NULL
-         WHERE fp.field = 'decode_error' AND fp.value IS NOT NULL
-           AND fp.id = (
-             SELECT MAX(fp2.id) FROM field_provenance fp2
-             WHERE fp2.node_id = fp.node_id AND fp2.field = 'decode_error'
-           )
-         GROUP BY fp.node_id`,
-      )
-      .all() as { node_id: number; node_title: string; value: string; updated_at: string; file_id: number; file_path: string }[];
-    for (const r of rows) {
-      items.push({
-        type: "wont_decode",
-        fileId: r.file_id,
-        filePath: r.file_path,
-        nodeId: r.node_id,
-        nodeTitle: r.node_title,
-        error: r.value,
-        updatedAt: r.updated_at,
-      });
-    }
-  }
+  if (!typeFilter || typeFilter === "wont_decode") items.push(...wontDecode(db));
 
+  return items;
+}
+
+/* B-4: a real ffmpeg decode failure (waveform/backfill.ts) used to only
+ * reach a console.warn — a file that scans fine and will not play was
+ * invisible to the one screen built to surface exactly that. Same
+ * latest-row-per-node-per-field pattern as enrichment_flag above, just
+ * filtered the other direction: a failure writes the error as `value`, a
+ * later successful decode writes NULL, so the most recent row is whichever
+ * actually happened last.
+ *
+ * The row is the track's, but the failure was one file's (#666). A track
+ * merged from two copies, whose bad copy was then deleted, used to show its
+ * error against the good copy for good: the backfill skips a file whose
+ * waveform is cached, so nothing wrote the NULL. So the row is shown
+ * against a file of the track that's on the disk and has no cached waveform
+ * (a cached one is proof it decoded), and only the one that failed when the
+ * row names it: since #666 the backfill keeps the failed file's path as the
+ * note. An older row's note is its error again, and names no file. With no
+ * such file, there's no row. */
+function decodedBefore(fileHash: string | null): boolean {
+  return fileHash != null && existsSync(cachePath(fileHash));
+}
+
+function wontDecode(db: Database): WorklistItem[] {
+  const flagged = db
+    .prepare(
+      `SELECT fp.node_id, n.title AS node_title, fp.value, fp.note, fp.updated_at
+       FROM field_provenance fp
+       JOIN nodes n ON n.id = fp.node_id
+       WHERE fp.field = 'decode_error' AND fp.value IS NOT NULL
+         AND fp.id = (
+           SELECT MAX(fp2.id) FROM field_provenance fp2
+           WHERE fp2.node_id = fp.node_id AND fp2.field = 'decode_error'
+         )`,
+    )
+    .all() as { node_id: number; node_title: string; value: string; note: string | null; updated_at: string }[];
+  const onDisk = db.prepare("SELECT id, file_path, file_hash FROM files WHERE recording_node_id = ? AND missing_since IS NULL ORDER BY id");
+
+  const items: WorklistItem[] = [];
+  for (const r of flagged) {
+    const named = r.note != null && r.note !== r.value ? r.note : null;
+    const files = onDisk.all(r.node_id) as { id: number; file_path: string; file_hash: string | null }[];
+    const file = files.find((f) => (named == null || f.file_path === named) && !decodedBefore(f.file_hash));
+    if (!file) continue;
+    items.push({
+      type: "wont_decode",
+      fileId: file.id,
+      filePath: file.file_path,
+      nodeId: r.node_id,
+      nodeTitle: r.node_title,
+      error: r.value,
+      updatedAt: r.updated_at,
+    });
+  }
   return items;
 }
 
