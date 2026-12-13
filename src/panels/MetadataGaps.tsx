@@ -10,7 +10,8 @@ import { TextField } from '../ui/TextField'
 import { useTouchLayout } from '../ui/touchLayout'
 import { formatCount, NO_VALUE, plural } from '../ui/format'
 import { API_BASE as API } from '../config/serverHost'
-import { albumLinks, picardNote } from './gapLinks'
+import { AlbumReleaseMatch } from './AlbumReleaseMatch'
+import { albumLinks, picardNote, recordingSearch } from './gapLinks'
 import {
   approveWrites,
   changesFor,
@@ -36,12 +37,14 @@ import {
   type GapTrack,
   type GapView,
 } from './healthData'
+import { ManualMatch } from './ManualMatch'
 import { Heading, Quiet } from './worklistParts'
 
 /* Library health's metadata gaps (#469): the albums whose tracks are
  * missing a tag the map and the library use, a page at a time, each
- * opening to its tracks, a value for the whole album, and where to look the
- * values up. Filtered by kind of gap (the chips, BPM off by default) and by
+ * opening to its tracks, a value for the whole album, where to look the
+ * values up, and the album's MusicBrainz release set by hand (#667). An
+ * unmatched track takes its recording's link or ID. Filtered by kind of gap (the chips, BPM off by default) and by
  * artist, and sorted by artist, album, number of gaps or plays. Nothing is
  * written to a file from here without a review: a value becomes tag writes,
  * the same dry run the details panel's edit makes. */
@@ -238,6 +241,7 @@ function AlbumDetail({
   revision: number
   onFocusNode: (id: number) => void
 }) {
+  const touch = useTouchLayout()
   const tracks = useGapTracks(album.id, view, revision)
   const breakdown = view.kinds.filter((k) => (album.byKind[k] ?? 0) > 0)
   // A value for the whole album, for the album-level fields this album
@@ -259,6 +263,10 @@ function AlbumDetail({
       {album.id != null && album.title && (
         <FindLinks album={{ title: album.title, artist: album.artist, releaseMbid: album.releaseMbid }} />
       )}
+      {/* #667: the release found there, pasted. The list fetches again on
+       * what applying it broadcasts, and the album leaves once nothing is
+       * missing. */}
+      {album.id != null && <AlbumReleaseMatch albumId={album.id} sheet={touch} flush onApplied={() => undefined} />}
       <ul className="flex flex-col">
         {(tracks.items ?? []).map((track) => (
           <TrackGaps key={track.id} track={track} view={view} onFocusNode={onFocusNode} />
@@ -461,6 +469,10 @@ function TrackGaps({ track, view, onFocusNode }: { track: GapTrack; view: GapVie
   const [problem, setProblem] = useState<string | null>(null)
   const [queued, setQueued] = useState(false)
   const [rescanned, setRescanned] = useState(false)
+  // #667: an unmatched track's recording, pasted, and whether it took.
+  const [matching, setMatching] = useState(false)
+  const [matched, setMatched] = useState(false)
+  const unmatched = track.missing.includes('unmatched')
   // The fields this track can take a value for: missing on one of its
   // files, and one the list is showing.
   const fields = GAP_FIELDS.map((g) => g.field).filter(
@@ -504,7 +516,7 @@ function TrackGaps({ track, view, onFocusNode }: { track: GapTrack; view: GapVie
 
   const number = track.trackNo != null ? `${track.discNo != null && track.discNo > 1 ? `${track.discNo}.` : ''}${track.trackNo}` : ''
   return (
-    <li className={`flex flex-col ${editing ? 'pb-[10px]' : ''}`}>
+    <li className={`flex flex-col ${editing || matching ? 'pb-[10px]' : ''}`}>
       <div className={`flex ${touch ? 'min-h-[52px]' : 'min-h-[44px]'} items-center gap-[10px]`}>
         <span className="mono w-[22px] shrink-0 text-right text-[11px] text-[var(--color-ink-3)]">{number}</span>
         <button
@@ -522,14 +534,25 @@ function TrackGaps({ track, view, onFocusNode }: { track: GapTrack; view: GapVie
             {missing}
           </span>
         </button>
-        {queued ? (
-          <span className="shrink-0 text-small text-[var(--color-ink-3)]">in Tag writes</span>
+        {queued || matched ? (
+          <span className="shrink-0 text-small text-[var(--color-ink-3)]">{matched ? 'matched' : 'in Tag writes'}</span>
         ) : (
           <span className="flex shrink-0 gap-[12px]">
+            {unmatched && !matching && (
+              <Button
+                onClick={() => {
+                  setMatching(true)
+                  setEditing(false)
+                }}
+              >
+                match
+              </Button>
+            )}
             {fields.length > 0 && !editing && (
               <Button
                 onClick={() => {
                   setEditing(true)
+                  setMatching(false)
                   setText({})
                   setProblem(null)
                 }}
@@ -543,6 +566,21 @@ function TrackGaps({ track, view, onFocusNode }: { track: GapTrack; view: GapVie
           </span>
         )}
       </div>
+      {matching && (
+        <div className="pl-[32px]">
+          <ManualMatch
+            nodeId={track.id}
+            intro="Paste the MusicBrainz link of the recording this track is. Names stay as tagged, and nothing is written to the file."
+            search={recordingSearch({ title: track.title, artist: track.artist })}
+            autoFocus
+            dismiss={{ label: 'Cancel', onClick: () => setMatching(false) }}
+            onMatched={() => {
+              setMatching(false)
+              setMatched(true)
+            }}
+          />
+        </div>
+      )}
       {editing && (
         <form
           className="flex flex-col gap-[8px] pl-[32px]"

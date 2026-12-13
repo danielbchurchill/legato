@@ -13,7 +13,7 @@ import { Skeleton } from '../ui/Skeleton'
 import { TouchLayoutContext } from '../ui/touchLayout'
 import { formatCount } from '../ui/format'
 import { pendingFixes, writtenTagWrites } from './libraryHealth'
-import { useTagWrites } from '../panels/healthData'
+import { useTagWriteCounts } from '../panels/healthData'
 import { PageGroup, PageRow, RowValue } from './PageGroup'
 import { PageScroller } from './PhonePage'
 
@@ -227,7 +227,7 @@ function Folders() {
 }
 
 function Tags({ onOpenWorklist }: FoldersPageProps) {
-  const { data: tagWrites } = useTagWrites()
+  const { data: tagWrites } = useTagWriteCounts()
   const waiting = tagWrites ? pendingFixes(tagWrites) : null
   const written = tagWrites ? writtenTagWrites(tagWrites) : null
   return (

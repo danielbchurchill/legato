@@ -23,7 +23,17 @@ export type WorklistItem =
       candidateNodeId: number
       candidateTitle: string
     }
-  | { type: 'enrichment_flag'; nodeId: number; nodeTitle: string; note: string | null; updatedAt: string }
+  | {
+      type: 'enrichment_flag'
+      nodeId: number
+      nodeTitle: string
+      /** The track's artist and album (#667). A server from before then sends neither. */
+      artist?: string | null
+      album?: string | null
+      albumId?: number | null
+      note: string | null
+      updatedAt: string
+    }
   | {
       type: 'missing_file'
       fileId: number
@@ -48,7 +58,22 @@ export type TagWrite = {
   written_at: string | null
   reverted_at: string | null
   error_message: string | null
+  /** The edit it's one file of (#464), or null for a write made on its own. */
+  edit_id?: number | null
+  /* What the write is to (#667), from server/src/routes/tag-writes.ts's
+   * listTagWrites. A server from before then sends none of them. */
+  file_path?: string | null
+  track_id?: number | null
+  track_title?: string | null
+  album_id?: number | null
+  album_title?: string | null
+  artist?: string | null
+  edit_node_id?: number | null
+  edit_node_type?: string | null
+  edit_node_title?: string | null
 }
+/** GET /tag-writes/counts (#667): every write, by state, and the cards the list has. */
+export type TagWriteCounts = { statuses: Record<TagWriteStatus, number>; cards: number }
 export type FieldDiff = { field: string; oldValue: string | number | string[]; newValue: string | number | string[] }
 
 export type Stats = { artists: number; albums: number; tracks: number; totalBytes: number; totalDurationMs: number }
@@ -291,8 +316,53 @@ export function libraryFolderOf<F extends { path: string }>(filePath: string, fo
   return found?.folder ?? null
 }
 
-export function useTagWrites() {
-  return useFetched<TagWrite[]>('/tag-writes', TAG_EVENTS)
+/** The newest tag writes, a card at a time (#667): an edit and all its
+ * writes, or a write made on its own. `cards` is how many; the server's own
+ * 100 when it's left out. */
+export function useTagWrites(cards?: number) {
+  return useFetched<TagWrite[]>(cards == null ? '/tag-writes' : `/tag-writes?limit=${cards}`, TAG_EVENTS)
+}
+
+/** Every write by state, and the cards, from a list's writes. */
+export function countTagWrites(writes: TagWrite[]): TagWriteCounts {
+  const statuses: Record<TagWriteStatus, number> = { pending_review: 0, approved: 0, written: 0, failed: 0, reverted: 0 }
+  for (const write of writes) statuses[write.status] = (statuses[write.status] ?? 0) + 1
+  return { statuses, cards: new Set(writes.map((w) => (w.edit_id != null ? `e${w.edit_id}` : `w${w.id}`))).size }
+}
+
+async function fetchTagWriteCounts(): Promise<TagWriteCounts | null> {
+  const res = await fetch(`${API}/tag-writes/counts`)
+  if (res.ok) {
+    const counts = (await res.json()) as Partial<TagWriteCounts> | null
+    if (counts?.statuses) return counts as TagWriteCounts
+  } else if (res.status !== 404) {
+    return null
+  }
+  // A server from before #667 counts nothing, so its list is counted, which
+  // stops at its newest 100 writes.
+  const list = await fetch(`${API}/tag-writes`)
+  return list.ok ? countTagWrites((await list.json()) as TagWrite[]) : null
+}
+
+/** How many tag writes there are in each state, all of them (#667): the
+ * list is paged, so counting it stopped at 100. Fetched again as useFetched
+ * does, on a write, a revert and the server coming back; whoever discards
+ * one calls `reload`. */
+export function useTagWriteCounts(): { data: TagWriteCounts | null; reload: () => void } {
+  const [data, setData] = useState<TagWriteCounts | null>(null)
+  const latest = useRef(0)
+  const reload = useCallback(() => {
+    const request = ++latest.current
+    fetchTagWriteCounts()
+      .then((counts) => request === latest.current && counts && setData(counts))
+      .catch(() => undefined)
+  }, [])
+  const reconnects = useReconnectEpoch()
+  useEffect(() => {
+    reload()
+  }, [reload, reconnects])
+  useWsEvent(TAG_EVENTS, reload)
+  return { data, reload }
 }
 
 /** Issue #595: the artist lines decided by hand, which deciding or undoing

@@ -49,7 +49,9 @@ export function parseMusicBrainzReference(input: string, bareAs = "recording"): 
   return url ? { entity: url[1].toLowerCase(), mbid: url[2].toLowerCase() } : null;
 }
 
-export type ManualMatchResult = { ok: true; mbid: string } | { ok: false; status: 400 | 404 | 422; error: string };
+/** `nodeId` is the recording the track is on now: its own, or one that
+ *  already had the ID, which applyMatch folds it into (#667). */
+export type ManualMatchResult = { ok: true; mbid: string; nodeId: number } | { ok: false; status: 400 | 404 | 422; error: string };
 
 function presentFilesOn(db: Database, recordingNodeId: number): number[] {
   return (
@@ -60,10 +62,17 @@ function presentFilesOn(db: Database, recordingNodeId: number): number[] {
 /** Issue #594: a match the owner picked from Library health, a candidate
  *  or a pasted recording, kept as theirs, so a rescan doesn't undo it and
  *  no automatic match replaces it (match/byHand.ts). The track keeps the
- *  album's release, if one was set by hand. */
-export function applyRecordingByHand(db: Database, nodeId: number, mbid: string, confidence: number): void {
-  db.transaction(() => {
+ *  album's release, if one was set by hand.
+ *
+ *  Returns the recording the files are on afterwards (#667): this one, or
+ *  the one applyMatch moved them to because it already had the ID. */
+export function applyRecordingByHand(db: Database, nodeId: number, mbid: string, confidence: number): number {
+  return db.transaction(() => {
     const files = presentFilesOn(db, nodeId);
+    // Every file, a missing one included: applyMatch moves them all.
+    const anyFile = db.prepare("SELECT id FROM files WHERE recording_node_id = ? ORDER BY id LIMIT 1").get(nodeId) as
+      | { id: number }
+      | undefined;
     applyMatch(db, nodeId, mbid, confidence, { byHand: true });
     const kept = db
       .prepare(
@@ -76,6 +85,8 @@ export function applyRecordingByHand(db: Database, nodeId: number, mbid: string,
       files.map((fileId) => ({ fileId, recordingMbid: mbid })),
       kept?.mbid ? { mbid: kept.mbid, groupMbid: kept.groupMbid, title: kept.title } : null,
     );
+    if (!anyFile) return nodeId;
+    return (db.prepare("SELECT recording_node_id AS id FROM files WHERE id = ?").get(anyFile.id) as { id: number }).id;
   })();
 }
 
@@ -101,8 +112,8 @@ export async function matchRecordingByHand(db: Database, nodeId: number, input: 
 
   // Confidence 1: a person looked at it and said so, which is as sure as
   // this pipeline ever gets.
-  applyRecordingByHand(db, nodeId, recording.mbid, 1);
-  return { ok: true, mbid: recording.mbid };
+  const landed = applyRecordingByHand(db, nodeId, recording.mbid, 1);
+  return { ok: true, mbid: recording.mbid, nodeId: landed };
 }
 
 /* ---- Issue #594: an album's release, set by hand -------------------------- */

@@ -44,7 +44,18 @@ function fileName(path: string): string {
   return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
 }
 
-export function AlbumReleaseMatch({ albumId, sheet = false, onApplied }: { albumId: number; sheet?: boolean; onApplied: () => void }) {
+export function AlbumReleaseMatch({
+  albumId,
+  sheet = false,
+  flush = false,
+  onApplied,
+}: {
+  albumId: number
+  sheet?: boolean
+  /** No space above it: the gaps list's album (#667) spaces its own parts. */
+  flush?: boolean
+  onApplied: () => void
+}) {
   const [reference, setReference] = useState('')
   const [phase, setPhase] = useState<Phase>({ kind: 'enter' })
   const [busy, setBusy] = useState(false)
@@ -108,6 +119,7 @@ export function AlbumReleaseMatch({ albumId, sheet = false, onApplied }: { album
       <Review
         review={phase.review}
         sheet={sheet}
+        flush={flush}
         busy={busy}
         problem={problem}
         headingRef={headingRef}
@@ -118,7 +130,7 @@ export function AlbumReleaseMatch({ albumId, sheet = false, onApplied }: { album
   }
 
   return (
-    <section className="mt-[20px] flex flex-col gap-[8px]">
+    <section className={`${flush ? '' : 'mt-[20px]'} flex flex-col gap-[8px]`}>
       <SectionLabel>musicbrainz release</SectionLabel>
       <p className="text-small text-[var(--color-ink-2)]">
         Paste the MusicBrainz link of the release you have, and every track on this album is matched from it. Names stay as tagged.
@@ -180,6 +192,7 @@ function AppliedNote({ applied, title }: { applied: Applied; title: string }) {
 function Review({
   review,
   sheet,
+  flush,
   busy,
   problem,
   headingRef,
@@ -188,6 +201,7 @@ function Review({
 }: {
   review: ReleaseReview
   sheet: boolean
+  flush: boolean
   busy: boolean
   problem: string | null
   headingRef: Ref<HTMLHeadingElement>
@@ -199,7 +213,7 @@ function Review({
   const formats = writes.formats.length === 1 ? `${writes.formats[0]} file` : 'file'
   const facts = [release.artist, release.date, discs > 1 ? `${discs} discs` : null, plural(release.tracks, 'track')].filter(Boolean)
   return (
-    <section className="mt-[14px] flex flex-col gap-[12px]" aria-label="Review the release">
+    <section className={`${flush ? '' : 'mt-[14px]'} flex flex-col gap-[12px]`} aria-label="Review the release">
       <SectionLabel headingRef={headingRef}>review before matching</SectionLabel>
 
       <div className="flex flex-col gap-[2px] rounded-[var(--radius-card)] bg-[var(--color-wash)] p-[12px]">

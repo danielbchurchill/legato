@@ -72,6 +72,93 @@ function formValues(node: NodeRow, tags: ScannedTags[]): Record<string, string> 
   };
 }
 
+/* ---- Issue #667: Library health's list of tag writes ------------------------ */
+
+const STATUSES = ["pending_review", "approved", "written", "failed", "reverted"] as const;
+type TagWriteStatus = (typeof STATUSES)[number];
+
+const DEFAULT_CARDS = 100;
+const MOST_CARDS = 500;
+
+function cardsParam(raw: string | undefined, fallback: number): number {
+  if (raw == null || raw === "") return fallback;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+export type ListedTagWrite = TagWriteRow & {
+  requested_at: string;
+  written_at: string | null;
+  reverted_at: string | null;
+  error_message: string | null;
+  /** Null once the file has left the library. */
+  file_path: string | null;
+  track_id: number | null;
+  track_title: string | null;
+  album_id: number | null;
+  album_title: string | null;
+  artist: string | null;
+  /** The node an edit was made on: an album, a track or an artist. */
+  edit_node_id: number | null;
+  edit_node_type: string | null;
+  edit_node_title: string | null;
+};
+
+// A card is an edit (its id) or a write on its own (its id, negated), so the
+// two never meet.
+const CARD = "COALESCE(edit_id, -id)";
+
+export function listTagWrites(db: Database, limit: number, offset: number): ListedTagWrite[] {
+  const cards = db
+    .prepare(`SELECT ${CARD} AS card FROM tag_writes GROUP BY ${CARD} ORDER BY MAX(id) DESC LIMIT ? OFFSET ?`)
+    .all(limit, offset) as { card: number }[];
+  if (cards.length === 0) return [];
+  const edits = cards.filter((c) => c.card > 0).map((c) => c.card);
+  const lone = cards.filter((c) => c.card < 0).map((c) => -c.card);
+  const list = (ids: number[]) => (ids.length > 0 ? ids.join(",") : "NULL");
+  const rows = db
+    .prepare(
+      `SELECT w.*, f.file_path,
+              t.id AS track_id, t.title AS track_title,
+              al.id AS album_id, al.title AS album_title,
+              (SELECT an.title FROM edges e JOIN nodes an ON an.id = e.to_node
+                WHERE e.from_node = t.id AND e.type = 'performed_by'
+                ORDER BY e.id LIMIT 1) AS artist,
+              en.id AS edit_node_id, en.type AS edit_node_type, en.title AS edit_node_title
+         FROM tag_writes w
+         LEFT JOIN files f ON f.id = w.file_id
+         LEFT JOIN nodes t ON t.id = f.recording_node_id AND t.type = 'recording'
+         LEFT JOIN nodes al ON al.id = (
+           SELECT e.to_node FROM edges e
+            WHERE e.from_node = t.id AND e.type = 'appears_on'
+            ORDER BY e.id LIMIT 1
+         )
+         LEFT JOIN tag_edits te ON te.id = w.edit_id
+         LEFT JOIN nodes en ON en.id = te.node_id
+        WHERE w.edit_id IN (${list(edits)}) OR (w.edit_id IS NULL AND w.id IN (${list(lone)}))`,
+    )
+    .all() as ListedTagWrite[];
+  // In the cards' order, newest first, and each edit's writes in the order
+  // it made them, which is its files' order on the album.
+  const order = new Map(cards.map((c, i) => [c.card, i]));
+  const cardOf = (row: ListedTagWrite) => order.get(row.edit_id ?? -row.id)!;
+  return rows.sort((a, b) => cardOf(a) - cardOf(b) || a.id - b.id);
+}
+
+export type TagWriteCounts = { statuses: Record<TagWriteStatus, number>; cards: number };
+
+export function countTagWrites(db: Database): TagWriteCounts {
+  const statuses = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<TagWriteStatus, number>;
+  for (const row of db.prepare("SELECT status, COUNT(*) AS n FROM tag_writes GROUP BY status").all() as {
+    status: TagWriteStatus;
+    n: number;
+  }[]) {
+    statuses[row.status] = row.n;
+  }
+  const { cards } = db.prepare(`SELECT COUNT(DISTINCT ${CARD}) AS cards FROM tag_writes`).get() as { cards: number };
+  return { statuses, cards };
+}
+
 export function tagWritesRoutes(db: Database) {
   const getWrite = (id: number | string) =>
     db.prepare("SELECT * FROM tag_writes WHERE id = ?").get(id) as TagWriteRow | undefined;
@@ -92,7 +179,22 @@ export function tagWritesRoutes(db: Database) {
   const writeRow = (row: TagWriteRow) => writeTagWriteRow(db, row);
 
   return async function routes(app: FastifyInstance) {
-    app.get("/tag-writes", async () => db.prepare("SELECT * FROM tag_writes ORDER BY id DESC LIMIT 100").all());
+    // Issue #667: each write names its file, its track, the track's album
+    // and artist (by the rule GET /nodes names them), and, for an edit's,
+    // the node the edit was made on, so Library health can say what a write
+    // is and put an album's under one card. `limit` and `offset` count
+    // cards, the newest first: an edit and all its writes (in the order it
+    // made them), or a write made on its own. An edit is never cut in two. Before, it was the newest 100
+    // writes, an edit cut wherever the 100th fell. Still an array, so a
+    // client from before this reads it as it did.
+    app.get<{ Querystring: { limit?: string; offset?: string } }>("/tag-writes", async (request) =>
+      listTagWrites(db, Math.min(cardsParam(request.query.limit, DEFAULT_CARDS), MOST_CARDS), cardsParam(request.query.offset, 0)),
+    );
+
+    // Issue #667: how many writes are in each state, and how many cards the
+    // list has, counted over every write. The list is paged, so counting
+    // what it returned stopped at 100.
+    app.get("/tag-writes/counts", async () => countTagWrites(db));
 
     app.get<{ Params: { id: string } }>("/tag-writes/:id", async (request, reply) => {
       const row = getWrite(request.params.id);
