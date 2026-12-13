@@ -121,7 +121,9 @@ export function DetailsTab({ data, editAsked, onEditStarted, onOpenNode, onChang
   // What the files' tags say now, and the release date, type and label as
   // GET /nodes/:id/metadata resolves them, as the metadata tab reads them.
   const tags = useJson<NodeTags>(`/tag-writes/node/${node.id}`, node)
-  const metadata = useJson<NodeMetadata>(`/nodes/${node.id}/metadata`, node)
+  // #672: and when a reissue first came out, which the release date row
+  // says beside its own date.
+  const metadata = useJson<NodeMetadata & { firstReleased?: number | null }>(`/nodes/${node.id}/metadata`, node)
   const edit = useTagEdit(node, tags?.values ?? null, reload, onOpenNode)
 
   const { phase, start, keys } = edit
@@ -154,6 +156,19 @@ export function DetailsTab({ data, editAsked, onEditStarted, onOpenNode, onChang
     .filter((key) => !said.includes(key))
     .map((key): Row | null => {
       const resolved = key === 'releaseDate' || key === 'releaseType' || key === 'label' ? (metadata?.[key] ?? null) : null
+      const first = key === 'releaseDate' && resolved?.source === 'tags' ? (metadata?.firstReleased ?? null) : null
+      if (resolved && first != null) {
+        return {
+          label: labelFor(node.type, key),
+          value: (
+            <>
+              {resolved.value}
+              <span className="text-[var(--color-ink-2)]"> · first released {first}</span>
+            </>
+          ),
+          title: `${resolved.value} · first released ${first}`,
+        }
+      }
       if (resolved) return { label: labelFor(node.type, key), value: metadataValue(resolved) }
       const value = values[key]
       return value ? { label: labelFor(node.type, key), value } : null

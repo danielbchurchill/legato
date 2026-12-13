@@ -27,12 +27,12 @@ function addEdge(from: number, to: number, type: string): void {
 
 function addFile(
   recordingNodeId: number,
-  tags: { trackNo?: number; releaseDate?: string; releaseType?: string; label?: string } = {},
+  tags: { trackNo?: number; releaseDate?: string; releaseType?: string; label?: string; originalYear?: number } = {},
 ): void {
   db.prepare(
     `INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size,
-                        track_no, release_date, release_type, label)
-     VALUES (?, ?, ?, datetime('now'), 0, ?, ?, ?, ?)`,
+                        track_no, release_date, release_type, label, tags_raw)
+     VALUES (?, ?, ?, datetime('now'), 0, ?, ?, ?, ?, ?)`,
   ).run(
     recordingNodeId,
     rootId,
@@ -41,6 +41,7 @@ function addFile(
     tags.releaseDate ?? null,
     tags.releaseType ?? null,
     tags.label ?? null,
+    JSON.stringify({ releaseDate: tags.releaseDate ?? null, originalYear: tags.originalYear ?? null }),
   );
 }
 
@@ -86,6 +87,8 @@ describe("nodeMetadata", () => {
       releaseType: null,
       label: { value: "Columbia", source: "musicbrainz" },
       mbid: { value: "release-mbid-1", source: "musicbrainz" },
+      // MusicBrainz's first release is the year the files say.
+      firstReleased: null,
     });
   });
 
@@ -127,6 +130,7 @@ describe("nodeMetadata", () => {
       releaseType: null,
       label: null,
       mbid: { value: "artist-mbid-1", source: "musicbrainz" },
+      firstReleased: null,
     });
   });
 });
@@ -171,5 +175,52 @@ describe("an album's MusicBrainz ID", () => {
     tagged(track, null);
     provenance(album, "release_mbid", "rel-matched");
     expect(nodeMetadata(db, album)?.mbid).toEqual({ value: "rel-matched", source: "musicbrainz" });
+  });
+
+  // #672: a reissue says when it first came out.
+  describe("first released", () => {
+    function reissue(dates: { releaseDate?: string; originalYear?: number } = { releaseDate: "2011-03-14" }) {
+      const album = makeNode("release", "Northern Fever");
+      const track = makeNode("recording", "Rain");
+      addEdge(track, album, "appears_on");
+      addFile(track, { trackNo: 1, ...dates });
+      return { album, track };
+    }
+
+    it("comes from the album's MusicBrainz first release, on the album and its tracks", () => {
+      const { album, track } = reissue();
+      provenance(album, "first_release_date", "1971-11-08");
+      expect(nodeMetadata(db, album)).toMatchObject({
+        releaseDate: { value: "2011-03-14", source: "tags" },
+        firstReleased: 1971,
+      });
+      expect(nodeMetadata(db, track)?.firstReleased).toBe(1971);
+    });
+
+    it("comes from a file's original year, and what the last recompute worked out", () => {
+      const { album, track } = reissue({ releaseDate: "2011-03-14", originalYear: 1971 });
+      expect(nodeMetadata(db, track)?.firstReleased).toBe(1971);
+      db.prepare(
+        "INSERT INTO albums (node_id, year_min, year_max, original_year_min) VALUES (?, 2011, 2011, 1969)",
+      ).run(album);
+      expect(nodeMetadata(db, album)?.firstReleased).toBe(1969);
+    });
+
+    it("isn't said when it's the same year, or later, or when the date shown is MusicBrainz's own", () => {
+      const same = reissue({ releaseDate: "1971-01-01" });
+      provenance(same.album, "first_release_date", "1971-11-08");
+      expect(nodeMetadata(db, same.album)?.firstReleased).toBeNull();
+
+      const later = reissue({ releaseDate: "1965" });
+      provenance(later.album, "first_release_date", "1990");
+      expect(nodeMetadata(db, later.album)?.firstReleased).toBeNull();
+
+      const untagged = reissue({});
+      provenance(untagged.album, "first_release_date", "1971-11-08");
+      expect(nodeMetadata(db, untagged.album)).toMatchObject({
+        releaseDate: { value: "1971-11-08", source: "musicbrainz" },
+        firstReleased: null,
+      });
+    });
   });
 });
