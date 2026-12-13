@@ -64,7 +64,7 @@ import { ErrorBoundary, RenderError } from '../ui/ErrorBoundary'
 import { useShellLayout, type ShellLayout, INSET, CAPSULE_HEIGHT, underPanel } from '../shell/layout'
 import { choosePhoneLabelPlaces, labelSpots, phoneLabelSize, placeLabels as placeLabelsInSpots, type LabelBox } from './labelDensity'
 import { createEdgeRouter, type EdgeRouter } from './edgeRouting'
-import { crossfadeColor, crossfadeWidth } from './focusFade'
+import { createTrailingRedraw, crossfadeColor, crossfadeWidth } from './focusFade'
 import { placeNodes, usePlacementEvents, usePlacements } from './placed'
 import { PlacedPin } from './PlacedPin'
 import { HoldGuard, TapGuard, isStylusTouch, isTouchEvent, pinchCameraState, type CameraState, type Point as ScreenPoint } from './touchGestures'
@@ -1367,6 +1367,17 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     rendererRef.current = renderer
     setActiveRenderer(renderer)
 
+    // One more draw once drawing stops: WebKit on Linux shows a WebGL
+    // canvas one draw behind, so without it the end of every change stayed
+    // a step short on screen (focusFade.ts, #671). On every platform: it
+    // costs one draw, with no reprocessing, after each burst. (An empty
+    // partial refresh that skips indexation is sigma's public way to draw
+    // again without running the reducers; render() itself is private.)
+    const trailingRedraw = createTrailingRedraw(() =>
+      renderer.refresh({ partialGraph: { nodes: [], edges: [] }, skipIndexation: true }),
+    )
+    renderer.on('afterRender', trailingRedraw.rendered)
+
     // Lines keep clear (#638): routing, the layer for lines passing behind
     // placed nodes, and the lines labels step aside from.
     const edgeRouter = createEdgeRouter({
@@ -2623,6 +2634,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       simulationRef.current = null
       edgeRouter.kill()
       edgeRouterRef.current = null
+      renderer.off('afterRender', trailingRedraw.rendered)
+      trailingRedraw.kill()
       renderer.getCamera().off('updated', refreshOnZoom)
       renderer.getCamera().off('updated', settleLabelsAfterCameraMove)
       renderer.kill()
