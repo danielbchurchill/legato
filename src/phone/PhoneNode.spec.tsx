@@ -380,4 +380,25 @@ describe('the details page on the phone', () => {
     act(() => edit!.click())
     expect(container.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe('details')
   })
+
+  // #670: a sixth 44px button doesn't fit the transport row at 320px wide,
+  // so the playing track's stop is in more, after the queue's own items.
+  it('has stop in more on the playing track, and in no transport row', async () => {
+    const playback = { ...fakePlayback(3), stop: vi.fn(async () => undefined) } as Playback
+    const { container } = await render({ nodeId: 3, follows: true, playback })
+    expect(button(container, 'Stop')).toBeUndefined()
+    act(() => button(container, 'More')!.click())
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    const labels = items.map((item) => item.textContent)
+    expect(labels.indexOf('stop')).toBeGreaterThan(labels.indexOf('add to queue'))
+    expect(labels.indexOf('stop')).toBe(labels.indexOf('edit tags') - 1)
+    act(() => items.find((item) => item.textContent === 'stop')!.click())
+    expect(playback.stop).toHaveBeenCalledOnce()
+  })
+
+  it('has no stop in more on a track that is not the one playing', async () => {
+    const { container } = await render({ nodeId: 4, playback: fakePlayback(3) })
+    act(() => button(container, 'More')!.click())
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).not.toContain('stop')
+  })
 })
