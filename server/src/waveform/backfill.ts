@@ -27,25 +27,58 @@ export type WaveformBackfillProgress = {
 // hygiene.ts's worklist query (MAX(id) per node) reads whichever happened
 // most recently — self-clearing if Daniel re-encodes the file and backfill
 // runs again, with no separate "is this still broken" check needed.
-function recordDecodeOutcome(db: Database, recordingNodeId: number, error: string | null): void {
+//
+// #666: the row is the track's, but a track merged from two copies has two
+// files, and the failure is one of them. So the outcome is the track's,
+// over all its files on the disk: a failure of any one is kept, with that
+// file's path as the note so the worklist shows it against the right file,
+// and a later copy decoding in the same run doesn't hide it. A track whose
+// files all have cached waveforms (proof each decoded) clears a failure it
+// still carries: that's a bad copy deleted, or re-encoded and scanned, and
+// before this the skip left its error standing for good.
+function recordDecodeOutcome(db: Database, recordingNodeId: number, failure: { error: string; filePath: string } | null): void {
   db.prepare(
     "INSERT INTO field_provenance (node_id, field, value, source, note) VALUES (?, 'decode_error', ?, 'local', ?)",
-  ).run(recordingNodeId, error, error);
+  ).run(recordingNodeId, failure?.error ?? null, failure?.filePath ?? null);
 }
+
+function carriesFailure(db: Database, recordingNodeId: number): boolean {
+  const latest = db
+    .prepare("SELECT value FROM field_provenance WHERE node_id = ? AND field = 'decode_error' ORDER BY id DESC LIMIT 1")
+    .get(recordingNodeId) as { value: string | null } | undefined;
+  return latest?.value != null;
+}
+
+type BackfillFile = { id: number; file_path: string; file_hash: string; recording_node_id: number };
 
 export async function backfillWaveforms(
   db: Database,
   onProgress?: (progress: WaveformBackfillProgress) => void,
 ): Promise<WaveformBackfillProgress> {
+  // A track's files together, so its outcome is written once they're all
+  // done.
   const files = db
     .prepare(
-      "SELECT id, file_path, file_hash, recording_node_id FROM files WHERE missing_since IS NULL AND file_hash IS NOT NULL ORDER BY id",
+      `SELECT id, file_path, file_hash, recording_node_id FROM files
+        WHERE missing_since IS NULL AND file_hash IS NOT NULL ORDER BY recording_node_id, id`,
     )
-    .all() as { id: number; file_path: string; file_hash: string; recording_node_id: number }[];
+    .all() as BackfillFile[];
 
   const progress: WaveformBackfillProgress = { filesConsidered: 0, peaksComputed: 0, skipped: 0, failures: 0 };
 
+  let track: { nodeId: number; decoded: boolean; failure: { error: string; filePath: string } | null } | null = null;
+  const finishTrack = () => {
+    if (!track) return;
+    if (track.failure) recordDecodeOutcome(db, track.nodeId, track.failure);
+    else if (track.decoded || carriesFailure(db, track.nodeId)) recordDecodeOutcome(db, track.nodeId, null);
+  };
+
   for (const file of files) {
+    if (track == null || track.nodeId !== file.recording_node_id) {
+      finishTrack();
+      track = { nodeId: file.recording_node_id, decoded: false, failure: null };
+    }
+    const current = track;
     progress.filesConsidered++;
 
     if (await isCached(file.file_hash)) {
@@ -57,17 +90,18 @@ export async function backfillWaveforms(
     try {
       const peaks = await computePeaks(file.file_path);
       await writePeaks(file.file_hash, peaks);
-      recordDecodeOutcome(db, file.recording_node_id, null);
+      current.decoded = true;
       progress.peaksComputed++;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      recordDecodeOutcome(db, file.recording_node_id, message);
+      current.failure ??= { error: message, filePath: file.file_path };
       progress.failures++;
       console.warn(`waveform backfill failed for ${file.file_path}: ${message}`);
     }
 
     onProgress?.(progress);
   }
+  finishTrack();
 
   return progress;
 }

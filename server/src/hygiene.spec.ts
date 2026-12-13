@@ -6,6 +6,7 @@ import type { Database } from "./sqlite.js";
 import { openDb } from "./db.js";
 import { getWorklist } from "./hygiene.js";
 import { openDbAt } from "./testing.js";
+import { writePeaks } from "./waveform/store.js";
 
 let db: Database;
 
@@ -239,5 +240,63 @@ describe("migration 0034 (#272)", () => {
       { node_id: recording, field: "mbid", value: null },
       { node_id: recording, field: "mbid", value: "rec-mb" },
     ]);
+  });
+});
+
+// #666: a track merged from two copies, one of which went for good.
+describe("getWorklist and a track's copies (#666)", () => {
+  function makeCopies(title: string, copies: { path: string; missing?: boolean; hash?: string }[]): { nodeId: number; fileIds: number[] } {
+    const nodeId = makeNode(title);
+    const root = db.prepare("INSERT INTO library_roots (path) VALUES (?) RETURNING id").get(`/copies/${nodeId}`) as { id: number };
+    const insert = db.prepare(
+      `INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size, match_source, missing_since, file_hash)
+       VALUES (?, ?, ?, datetime('now'), 0, 'unmatched', ?, ?) RETURNING id`,
+    );
+    const fileIds = copies.map(
+      (c) => (insert.get(nodeId, root.id, c.path, c.missing ? "2026-12-01 10:00:00" : null, c.hash ?? null) as { id: number }).id,
+    );
+    return { nodeId, fileIds };
+  }
+
+  function decodeError(nodeId: number, error: string, note: string | null = error): void {
+    db.prepare("INSERT INTO field_provenance (node_id, field, value, source, note) VALUES (?, 'decode_error', ?, 'local', ?)").run(
+      nodeId,
+      error,
+      note,
+    );
+  }
+
+  it("stops showing a won't-decode row against the good copy once the bad copy is missing", () => {
+    const { nodeId } = makeCopies("Leopard-Skin Pill-Box Hat", [
+      { path: "/copies/good.flac", hash: "good-hash" },
+      { path: "/copies/bad.flac", missing: true, hash: "bad-hash" },
+    ]);
+    decodeError(nodeId, "Invalid data found when processing input", "/copies/bad.flac");
+
+    expect(getWorklist(db, "wont_decode")).toEqual([]);
+  });
+
+  it("shows a row that names its file against that file, not the track's first", () => {
+    const { nodeId, fileIds } = makeCopies("Two Copies", [
+      { path: "/copies/first.flac", hash: "first-hash" },
+      { path: "/copies/second.flac", hash: "second-hash" },
+    ]);
+    decodeError(nodeId, "corrupt", "/copies/second.flac");
+
+    expect(getWorklist(db, "wont_decode")).toMatchObject([{ fileId: fileIds[1], filePath: "/copies/second.flac", error: "corrupt" }]);
+  });
+
+  it("drops an older row that names no file once every copy on the disk has decoded", async () => {
+    const { nodeId, fileIds } = makeCopies("Re-encoded", [
+      { path: "/copies/kept.flac", hash: "kept-hash" },
+      { path: "/copies/deleted.flac", missing: true, hash: "deleted-hash" },
+    ]);
+    decodeError(nodeId, "corrupt");
+    // With no cached waveform for the copy that's left, an older row can't
+    // say which file failed, so it's still shown against it.
+    expect(getWorklist(db, "wont_decode")).toMatchObject([{ fileId: fileIds[0] }]);
+
+    await writePeaks("kept-hash", [0.1, 0.2]);
+    expect(getWorklist(db, "wont_decode")).toEqual([]);
   });
 });
