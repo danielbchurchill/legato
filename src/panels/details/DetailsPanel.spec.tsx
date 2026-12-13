@@ -783,6 +783,84 @@ describe("the playing track's full-width cover", () => {
     expect(scroller(container).scrollTop).toBe(60)
   })
 
+  // A touch-screen laptop: the open cover fills most of the panel.
+  const finger = (target: Element, type: string, x: number, y: number, pointerType = 'touch') =>
+    act(() => {
+      target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType, isPrimary: true, clientX: x, clientY: y }),
+      )
+    })
+
+  it('scrolls the tab from a finger dragged up or down the cover, following it', async () => {
+    layOut()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    expect(header(container).style.touchAction).toBe('pan-x')
+    const cover = coverSlot(container)
+    finger(cover, 'pointerdown', 100, 300)
+    // Within the slop it could still be a tap.
+    finger(cover, 'pointermove', 102, 295)
+    expect(scroller(container).scrollTop).toBe(0)
+    // A drag from here, without jumping by the slop.
+    finger(cover, 'pointermove', 102, 280)
+    expect(scroller(container).scrollTop).toBe(0)
+    finger(cover, 'pointermove', 104, 180)
+    expect(scroller(container).scrollTop).toBe(100)
+    finger(cover, 'pointermove', 104, 230)
+    expect(scroller(container).scrollTop).toBe(50)
+    finger(cover, 'pointerup', 104, 230)
+    finger(cover, 'pointermove', 104, 100)
+    expect(scroller(container).scrollTop).toBe(50)
+  })
+
+  it('leaves a sideways drag to the browser', async () => {
+    layOut()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    const cover = coverSlot(container)
+    finger(cover, 'pointerdown', 100, 300)
+    finger(cover, 'pointermove', 130, 296)
+    finger(cover, 'pointermove', 130, 200)
+    finger(cover, 'pointerup', 130, 200)
+    expect(scroller(container).scrollTop).toBe(0)
+  })
+
+  it("lets a tap press a button, and doesn't press the one a drag ends on", async () => {
+    layOut()
+    const playback = fakePlayback(4, 'Highway Blues')
+    const { container } = await mount(playback, (s) => s.togglePlaying())
+    const pause = button(container, 'Pause')!
+    finger(pause, 'pointerdown', 40, 500)
+    finger(pause, 'pointerup', 40, 500)
+    act(() => pause.click())
+    expect(playback.pause).toHaveBeenCalledTimes(1)
+
+    finger(pause, 'pointerdown', 40, 500)
+    finger(pause, 'pointermove', 40, 470)
+    finger(pause, 'pointermove', 40, 440)
+    finger(pause, 'pointerup', 40, 440)
+    expect(scroller(container).scrollTop).toBe(30)
+    act(() => pause.click())
+    expect(playback.pause).toHaveBeenCalledTimes(1)
+    // Only the drag's own click.
+    act(() => pause.click())
+    expect(playback.pause).toHaveBeenCalledTimes(2)
+  })
+
+  it("scrolls nothing from a mouse drag, or from a finger on another node's header", async () => {
+    layOut()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    finger(coverSlot(container), 'pointerdown', 100, 300, 'mouse')
+    finger(coverSlot(container), 'pointermove', 100, 200, 'mouse')
+    finger(coverSlot(container), 'pointerup', 100, 200, 'mouse')
+    expect(scroller(container).scrollTop).toBe(0)
+
+    await click(button(container, 'Dylan Moss Live'))
+    expect(title(container)).toBe('Dylan Moss Live')
+    finger(coverSlot(container), 'pointerdown', 100, 300)
+    finger(coverSlot(container), 'pointermove', 100, 200)
+    finger(coverSlot(container), 'pointerup', 100, 200)
+    expect(scroller(container).scrollTop).toBe(0)
+  })
+
   it("leaves any other node's header as it was, with nothing written on it", async () => {
     layOut()
     const frame = surface()

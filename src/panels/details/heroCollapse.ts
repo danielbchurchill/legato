@@ -25,10 +25,22 @@ import { useLayoutEffect, useRef, type RefObject } from 'react'
  *
  * The title keeps the width it has beside the small cover all the way, so
  * it never rewraps partway; the kind line and the byline, a line each,
- * reach the right edge at every size, which keeps the stepper there. */
+ * reach the right edge at every size, which keeps the stepper there.
+ *
+ * The open cover fills most of the panel, so a wheel over the header, or a
+ * finger dragged up or down it (a touch-screen laptop), scrolls the tab as
+ * if it had been over the tab. A tap and a sideways drag are left alone. */
 
 /** The space between the cover and the words, either way. */
 export const HERO_GAP = 12
+
+/** How far a finger moves on the header before it's a drag rather than a
+ * tap, and which way it's going is known. */
+export const TOUCH_SLOP = 8
+
+/** How long after a drag a click on the header is taken as the drag's own,
+ * and not let through to a button under the finger. */
+const DRAG_CLICK_MS = 400
 
 /** The cover every other node's header has. */
 export function heroCoverSize(wide: boolean): number {
@@ -179,6 +191,9 @@ export function useHeroCollapse(refs: HeroRefs, on: boolean, cover: number, scro
         return
       }
       set(hero, 'position', 'relative')
+      // A vertical drag is the header's own (onPointerMove, below); a
+      // sideways one is still the browser's.
+      set(head, 'touch-action', 'pan-x')
       set(title, 'max-width', px(width - cover - HERO_GAP))
       set(words, 'position', 'absolute')
       set(words, 'left', '0')
@@ -199,6 +214,48 @@ export function useHeroCollapse(refs: HeroRefs, on: boolean, cover: number, scro
       el.scrollTop += e.deltaY * line
     }
 
+    // So does a finger dragged up or down it, following the finger with no
+    // momentum. It's a drag once it has gone TOUCH_SLOP either way; mostly
+    // sideways, it's left to the browser, and a tap is a tap. A drag that
+    // ends over a button doesn't press it.
+    let drag: { id: number; x: number; y: number; top: number; moving: boolean } | null = null
+    let dragEnded = -Infinity
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' || !e.isPrimary) return
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, top: el.scrollTop, moving: false }
+    }
+    const onPointerMove = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return
+      if (!drag.moving) {
+        const dx = Math.abs(e.clientX - drag.x)
+        const dy = Math.abs(e.clientY - drag.y)
+        if (dx < TOUCH_SLOP && dy < TOUCH_SLOP) return
+        if (dx >= dy) {
+          drag = null
+          return
+        }
+        // From here, so the tab doesn't jump by the slop.
+        drag = { ...drag, y: e.clientY, top: el.scrollTop, moving: true }
+        try {
+          head.setPointerCapture(e.pointerId)
+        } catch {
+          // A pointer that's already gone.
+        }
+      }
+      el.scrollTop = drag.top - (e.clientY - drag.y)
+    }
+    const onPointerEnd = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return
+      if (drag.moving && e.type === 'pointerup') dragEnded = performance.now()
+      drag = null
+    }
+    const onClick = (e: MouseEvent) => {
+      if (performance.now() - dragEnded > DRAG_CLICK_MS) return
+      dragEnded = -Infinity
+      e.preventDefault()
+      e.stopPropagation()
+    }
+
     // The panel's width, the words' height (a new title, a font arriving)
     // and the scroller's height. The header's height and the words' width
     // change with every scroll, which needs nothing measured again.
@@ -213,6 +270,11 @@ export function useHeroCollapse(refs: HeroRefs, on: boolean, cover: number, scro
     resized()
     el.addEventListener('scroll', place, { passive: true })
     head.addEventListener('wheel', onWheel, { passive: true })
+    head.addEventListener('pointerdown', onPointerDown)
+    head.addEventListener('pointermove', onPointerMove)
+    head.addEventListener('pointerup', onPointerEnd)
+    head.addEventListener('pointercancel', onPointerEnd)
+    head.addEventListener('click', onClick, true)
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resized)
     observer?.observe(head)
     observer?.observe(words)
@@ -220,6 +282,11 @@ export function useHeroCollapse(refs: HeroRefs, on: boolean, cover: number, scro
     return () => {
       el.removeEventListener('scroll', place)
       head.removeEventListener('wheel', onWheel)
+      head.removeEventListener('pointerdown', onPointerDown)
+      head.removeEventListener('pointermove', onPointerMove)
+      head.removeEventListener('pointerup', onPointerEnd)
+      head.removeEventListener('pointercancel', onPointerEnd)
+      head.removeEventListener('click', onClick, true)
       observer?.disconnect()
       clear()
     }
