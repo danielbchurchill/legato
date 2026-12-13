@@ -214,6 +214,23 @@ export function useWorklist() {
   return useFetched<WorklistItem[]>('/hygiene/worklist', LIBRARY_EVENTS)
 }
 
+/* ---- Missing files (#666) ------------------------------------------------------ */
+
+/** The library folder a file is in: the deepest one whose path leads to it
+ * a whole folder at a time, so "/Music Old/a.flac" isn't in "/Music". A
+ * scan on Windows may store either separator, so both are read as one. */
+export function libraryFolderOf<F extends { path: string }>(filePath: string, folders: readonly F[]): F | null {
+  const forward = (p: string) => p.replaceAll('\\', '/')
+  const file = forward(filePath)
+  let found: { folder: F; depth: number } | null = null
+  for (const folder of folders) {
+    const base = forward(folder.path).replace(/\/+$/, '')
+    if (!file.startsWith(`${base}/`) || file.length === base.length + 1) continue
+    if (found == null || base.length > found.depth) found = { folder, depth: base.length }
+  }
+  return found?.folder ?? null
+}
+
 export function useTagWrites() {
   return useFetched<TagWrite[]>('/tag-writes', TAG_EVENTS)
 }

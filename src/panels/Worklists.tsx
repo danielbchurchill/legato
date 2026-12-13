@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useWsEvent } from '../hooks/useWs'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
 import { StatusDot, type Status } from '../ui/StatusDot'
@@ -15,6 +16,7 @@ import { decisionLine } from './artistLineWords'
 import {
   formatDiffValue,
   formatWhen,
+  libraryFolderOf,
   parseDiff,
   useArtistLineDecisions,
   useTagWrites,
@@ -228,11 +230,23 @@ function Duplicates({ onFocusNode }: { onFocusNode: (id: number) => void }) {
 
 type LibraryRoot = { id: number; path: string }
 
+type MissingItem = Extract<WorklistItem, { type: 'missing_file' | 'wont_decode' }>
+
+/* A rescan of a library folder, from when it's asked until the scan says
+ * it's over: running, or what went wrong. `epoch` is the reconnect epoch it
+ * was asked in: after an outage its end may never have arrived, so it's
+ * forgotten rather than left on "Rescanning…". */
+type Rescan = { epoch: number; failed: string | null }
+
+/* Missing files (#666). A rescan reads a folder again: a file back where it
+ * was leaves the list, and one that's gone for good stays, because a file
+ * that's only away (an unplugged drive) has to keep its plays for when it's
+ * back. */
 function MissingFiles({ onFocusNode }: { onFocusNode: (id: number) => void }) {
   const touch = useTouchLayout()
   const { data } = useWorklist()
   const [roots, setRoots] = useState<LibraryRoot[]>([])
-  const [rescanned, setRescanned] = useState<number | null>(null)
+  const [rescans, setRescans] = useState<Record<number, Rescan>>({})
   // Again after an outage (#119), when folders may have been added or
   // removed elsewhere.
   const reconnects = useReconnectEpoch()
@@ -242,21 +256,45 @@ function MissingFiles({ onFocusNode }: { onFocusNode: (id: number) => void }) {
       .then(setRoots)
       .catch(() => undefined)
   }, [reconnects])
-  const items = (data ?? []).filter((i) => i.type === 'missing_file' || i.type === 'wont_decode') as Extract<
-    WorklistItem,
-    { type: 'missing_file' | 'wont_decode' }
-  >[]
-  // The folders the missing files live under: a rescan of each finds files
-  // that moved back, and drops the ones that are gone for good.
-  const affected = roots.filter((root) => items.some((item) => item.filePath.startsWith(root.path)))
-  const rescan = (root: LibraryRoot) => {
-    setRescanned(root.id)
-    void fetch(`${API}/scan`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ libraryRootId: root.id }),
+
+  const rescanEnded = (payload: unknown, failed: string | null) => {
+    const { libraryRootId, error } = (payload ?? {}) as { libraryRootId?: number | null; error?: string }
+    if (libraryRootId == null) return
+    setRescans((current) => {
+      if (!(libraryRootId in current)) return current
+      const next = { ...current }
+      if (failed == null) delete next[libraryRootId]
+      else next[libraryRootId] = { epoch: reconnects, failed: error || failed }
+      return next
     })
   }
+  useWsEvent(['scan:done', 'scan:canceled', 'scan:paused'], (payload) => rescanEnded(payload, null))
+  useWsEvent(['scan:error'], (payload) => rescanEnded(payload, 'The scan stopped.'))
+
+  const items = (data ?? []).filter((i): i is MissingItem => i.type === 'missing_file' || i.type === 'wont_decode')
+  // The folders the listed files live under, each the deepest library
+  // folder that holds one.
+  const affected = roots.filter((root) => items.some((item) => libraryFolderOf(item.filePath, roots)?.id === root.id))
+
+  const rescan = async (root: LibraryRoot) => {
+    setRescans((current) => ({ ...current, [root.id]: { epoch: reconnects, failed: null } }))
+    let failed: string | null = null
+    try {
+      const response = await fetch(`${API}/scan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ libraryRootId: root.id }),
+      })
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null
+        failed = body?.error ?? `Legato answered ${response.status}.`
+      }
+    } catch {
+      failed = "Couldn't reach Legato."
+    }
+    if (failed != null) setRescans((current) => ({ ...current, [root.id]: { epoch: reconnects, failed } }))
+  }
+
   return (
     <>
       <Heading title="Missing files" count={data ? items.length : null}>
@@ -290,12 +328,29 @@ function MissingFiles({ onFocusNode }: { onFocusNode: (id: number) => void }) {
         {data && items.length === 0 && <Quiet>Every file is where Legato expects it.</Quiet>}
       </div>
       {affected.length > 0 && (
-        <div className="mt-[14px] flex flex-wrap gap-[8px]">
-          {affected.map((root) => (
-            <Button key={root.id} variant="secondary" disabled={rescanned === root.id} onClick={() => rescan(root)}>
-              {rescanned === root.id ? 'Rescanning…' : `Rescan ${root.path}`}
-            </Button>
-          ))}
+        <div className="mt-[14px] flex flex-col gap-[8px]">
+          <div className="flex flex-wrap gap-[8px]">
+            {affected.map((root) => {
+              const running = rescans[root.id]?.epoch === reconnects && rescans[root.id]?.failed == null
+              return (
+                // A long folder path truncates inside the list's width; each
+                // row above shows its whole path.
+                <Button key={root.id} variant="secondary" className="max-w-full" disabled={running} onClick={() => void rescan(root)}>
+                  <span className="min-w-0 truncate">{running ? 'Rescanning…' : `Rescan ${root.path}`}</span>
+                </Button>
+              )
+            })}
+          </div>
+          {affected.map((root) => {
+            const failed = rescans[root.id]?.epoch === reconnects ? rescans[root.id]?.failed : null
+            return (
+              failed && (
+                <p key={root.id} role="alert" className="text-small [overflow-wrap:anywhere] text-[var(--color-bad)]">
+                  Couldn't rescan {root.path}. {failed}
+                </p>
+              )
+            )
+          })}
         </div>
       )}
     </>
