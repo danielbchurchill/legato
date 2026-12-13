@@ -90,13 +90,16 @@ describe('computeShellLayout', () => {
 })
 
 // #293: the bar narrows with the free space, and what it holds gives way in
-// a fixed order, down to previous, play/pause and next.
+// a fixed order, down to previous, play/pause and next. #670's stop goes
+// after queue and volume, before the cover, so the desktop's narrowest
+// window keeps the cover.
 describe('the player as its bar narrows', () => {
-  const full = { cover: true, titleWidth: 180, shuffleAndRepeat: true, waveformBars: 56, queueAndVolume: true }
+  const full = { cover: true, titleWidth: 180, shuffleAndRepeat: true, stop: true, waveformBars: 56, queueAndVolume: true }
   const compact = { ...full, titleWidth: 112, waveformBars: 24 }
   const noTitle = { ...compact, titleWidth: 0 }
   const noQueueOrVolume = { ...noTitle, queueAndVolume: false }
-  const noCover = { ...noQueueOrVolume, cover: false }
+  const noStop = { ...noQueueOrVolume, stop: false }
+  const noCover = { ...noStop, cover: false }
   const transportOnly = { ...noCover, shuffleAndRepeat: false, waveformBars: 0 }
 
   // With both panels open, the bar is the window less 824px, so each part
@@ -105,12 +108,14 @@ describe('the player as its bar narrows', () => {
     [1544, 720, full],
     [1438, 614, full],
     [1437, 613, compact],
-    [1294, 470, compact],
-    [1293, 469, noTitle],
-    [1168, 344, noTitle],
-    [1167, 343, noQueueOrVolume],
-    [1100, 276, noQueueOrVolume],
-    [1088, 264, noQueueOrVolume],
+    [1328, 504, compact],
+    [1327, 503, noTitle],
+    [1202, 378, noTitle],
+    [1201, 377, noQueueOrVolume],
+    [1122, 298, noQueueOrVolume],
+    [1121, 297, noStop],
+    [1100, 276, noStop],
+    [1088, 264, noStop],
     [1087, 263, noCover],
     [1026, 202, noCover],
     [1025, 201, transportOnly],
@@ -119,6 +124,16 @@ describe('the player as its bar narrows', () => {
     const layout = computeShellLayout(windowWidth, 900, { leftOpen: true, rightOpen: true })
     expect(layout.playerWidth).toBe(bar)
     expect(layout.playerParts).toEqual(parts)
+  })
+
+  it("counts stop in the transport's width, after next and before repeat", () => {
+    // Shuffle 28, previous 30, play 34, next 30, stop 28 and repeat 28, 6px apart.
+    const transport = 28 + 30 + 34 + 30 + 28 + 28 + 5 * 6
+    // With 24 bars the transport is the middle column's wider half, so stop
+    // costs its 28px and a gap; with 56 the scrubber is, and it costs nothing.
+    expect(playerContentWidth(noQueueOrVolume) - playerContentWidth(noStop)).toBe(28 + 6)
+    expect(playerContentWidth(noQueueOrVolume)).toBe(1 + 12 + 48 + 14 + transport + 14 + 1)
+    expect(playerContentWidth(full)).toBe(playerContentWidth({ ...full, stop: false }))
   })
 
   it('fits everything it shows at every bar width', () => {

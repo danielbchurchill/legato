@@ -736,7 +736,8 @@ export function AddToPlaylist({ addition }: { addition: { albumId: number } | { 
  * and change cover. An artist's is edit tags alone. A person's is play next
  * and add to queue for everything they worked on, as the desktop's is
  * (#637). A node dragged into place on the map adds "release placement"
- * (#638), which gives it back to the layout. */
+ * (#638), which gives it back to the layout. The playing track's page adds
+ * stop (#670). */
 function More({
   data,
   playback,
@@ -759,7 +760,13 @@ function More({
     const outcome = await playback.queueTracks(personTracks ?? [], where).catch(() => null)
     toast.show(queuedWords({ kind: 'album', id: node.id, title: node.title }, outcome))
   }
+  // #670: the playing track's page has stop here, after the queue's own
+  // items, because a sixth 44px button doesn't fit its transport row at
+  // 320px wide. It empties the queue, so the page closes and the dock goes
+  // back to "Nothing playing".
+  const playing = playback.currentTitle != null && node.id === playback.status.currentRecordingNodeId
   const extra: MenuAction[] = [
+    ...(playing ? [{ label: 'stop', onSelect: () => void playback.stop() }] : []),
     ...(personTracks && personTracks.length > 0
       ? [
           { label: 'play next', onSelect: () => void queueAll('next') },

@@ -51,6 +51,7 @@ import {
   PLAYER_SCRUBBER_GAP,
   PLAYER_SHUFFLE_SIZE,
   PLAYER_SKIP_SIZE,
+  PLAYER_STOP_SIZE,
   PLAYER_TIME_WIDTH,
   PLAYER_TRANSPORT_GAP,
   PLAYER_VOLUME_SIZE,
@@ -230,6 +231,8 @@ export type PlayerParts = {
   /** The title column's width, or 0 when it's dropped. */
   titleWidth: number
   shuffleAndRepeat: boolean
+  /** Stop, between next and repeat (#670). */
+  stop: boolean
   /** Bars in the waveform, or 0 when the scrubber's dropped. */
   waveformBars: number
   queueAndVolume: boolean
@@ -240,24 +243,29 @@ export type PlayerParts = {
  * each set fits, widest first:
  *
  *   614  everything: a 180px title column and 56 waveform bars
- *   470  compact: a 112px title column and 24 bars
- *   344  no title column; the cover still says what's playing
- *   264  no queue or volume (the desktop minimum, 276, lands here)
+ *   504  compact: a 112px title column and 24 bars
+ *   378  no title column; the cover still says what's playing
+ *   298  no queue or volume
+ *   264  no stop (the desktop minimum, 276, lands here), which the palette
+ *        and the media keys still have (#670)
  *   202  no cover
  *   134  previous, play/pause and next alone: no shuffle, repeat or scrubber
  *
  * Those three never go, and the bar doesn't get narrower than they are. The
  * handoff puts the compact switch at 600, but 56 bars at their 1px minimum
  * with 2px gaps only fit from 614; between the two, the waveform ran 6px
- * into the duration. */
+ * into the duration. Stop made every stage with 24 bars 34px wider, since
+ * the transport is the middle column's wider half there, and none with 56,
+ * where the scrubber is. */
 const PLAYER_STAGES = stagesOf<PlayerParts>(
   [
-    { cover: true, titleWidth: 180, shuffleAndRepeat: true, waveformBars: 56, queueAndVolume: true },
-    { cover: true, titleWidth: 112, shuffleAndRepeat: true, waveformBars: 24, queueAndVolume: true },
-    { cover: true, titleWidth: 0, shuffleAndRepeat: true, waveformBars: 24, queueAndVolume: true },
-    { cover: true, titleWidth: 0, shuffleAndRepeat: true, waveformBars: 24, queueAndVolume: false },
-    { cover: false, titleWidth: 0, shuffleAndRepeat: true, waveformBars: 24, queueAndVolume: false },
-    { cover: false, titleWidth: 0, shuffleAndRepeat: false, waveformBars: 0, queueAndVolume: false },
+    { cover: true, titleWidth: 180, shuffleAndRepeat: true, stop: true, waveformBars: 56, queueAndVolume: true },
+    { cover: true, titleWidth: 112, shuffleAndRepeat: true, stop: true, waveformBars: 24, queueAndVolume: true },
+    { cover: true, titleWidth: 0, shuffleAndRepeat: true, stop: true, waveformBars: 24, queueAndVolume: true },
+    { cover: true, titleWidth: 0, shuffleAndRepeat: true, stop: true, waveformBars: 24, queueAndVolume: false },
+    { cover: true, titleWidth: 0, shuffleAndRepeat: true, stop: false, waveformBars: 24, queueAndVolume: false },
+    { cover: false, titleWidth: 0, shuffleAndRepeat: true, stop: false, waveformBars: 24, queueAndVolume: false },
+    { cover: false, titleWidth: 0, shuffleAndRepeat: false, stop: false, waveformBars: 0, queueAndVolume: false },
   ],
   playerContentWidth,
 )
@@ -268,7 +276,8 @@ const PLAYER_STAGES = stagesOf<PlayerParts>(
 export function playerContentWidth(parts: PlayerParts): number {
   const shuffle = parts.shuffleAndRepeat ? PLAYER_SHUFFLE_SIZE : 0
   const repeat = parts.shuffleAndRepeat ? PLAYER_REPEAT_SIZE : 0
-  const transport = sumWithGaps([shuffle, PLAYER_SKIP_SIZE, PLAYER_PLAY_SIZE, PLAYER_SKIP_SIZE, repeat], PLAYER_TRANSPORT_GAP)
+  const stop = parts.stop ? PLAYER_STOP_SIZE : 0
+  const transport = sumWithGaps([shuffle, PLAYER_SKIP_SIZE, PLAYER_PLAY_SIZE, PLAYER_SKIP_SIZE, stop, repeat], PLAYER_TRANSPORT_GAP)
   const bars = parts.waveformBars
   const waveform = bars * PLAYER_BAR_MIN_WIDTH + (bars - 1) * PLAYER_BAR_GAP
   const scrubber = bars > 0 ? sumWithGaps([PLAYER_TIME_WIDTH, waveform, PLAYER_TIME_WIDTH], PLAYER_SCRUBBER_GAP) : 0

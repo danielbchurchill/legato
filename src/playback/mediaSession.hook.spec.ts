@@ -49,7 +49,7 @@ const STATUS: PlaybackStatus = {
 }
 
 function controls(): MediaSessionControls {
-  return { play: vi.fn(), pause: vi.fn(), next: vi.fn(), previous: vi.fn(), seek: vi.fn() }
+  return { play: vi.fn(), pause: vi.fn(), next: vi.fn(), previous: vi.fn(), seek: vi.fn(), stop: vi.fn() }
 }
 
 let root: Root | null = null
@@ -99,7 +99,7 @@ describe('useMediaSession on WebKit (#407)', () => {
     session.activate()
     act(() => void audio.dispatchEvent(new Event('playing')))
 
-    expect([...session.commands!].sort()).toEqual(['nexttrack', 'pause', 'play', 'previoustrack', 'seekto'])
+    expect([...session.commands!].sort()).toEqual(['nexttrack', 'pause', 'play', 'previoustrack', 'seekto', 'stop'])
   })
 
   it('sets them again each time playback starts, after a load failure ended the last session', () => {

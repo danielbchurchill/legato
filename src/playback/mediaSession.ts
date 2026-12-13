@@ -28,6 +28,8 @@ export type MediaSessionControls = {
   next: () => unknown
   previous: () => unknown
   seek: (positionMs: number) => unknown
+  /** #670: the queue empties, as the player's stop button empties it. */
+  stop: () => unknown
 }
 
 export type TrackMetadata = { title: string; artist: string; album: string; artwork: MediaImage[] }
@@ -84,6 +86,8 @@ export function bindMediaSessionActions(
     ['pause', () => void controls().pause()],
     ['nexttrack', () => void controls().next()],
     ['previoustrack', () => void controls().previous()],
+    // #670: a headset's or a desktop browser's stop, where it has one.
+    ['stop', () => void controls().stop()],
     [
       'seekto',
       (details) => {

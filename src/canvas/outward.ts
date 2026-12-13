@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { API_BASE as API } from '../config/serverHost'
 import { ROLE_OF } from '../panels/mapShow'
-import type { QueueSource, TrackToPlay, usePlayback } from '../playback/usePlayback'
+import { onPlaybackStop, type QueueSource, type TrackToPlay, type usePlayback } from '../playback/usePlayback'
 import { registerCommands, type CommandContext } from '../search/commands'
 import { useGraph } from './graphContext'
 import type { GraphEdge, GraphNode } from './useGraphData'
@@ -629,7 +629,9 @@ export async function setOutwardReach(reach: OutwardReach): Promise<void> {
   busy = true
   try {
     await run.playback.clearUpNext()
-    if (first.length > 0) await run.playback.queueTracks(asTracks(run.index, first), 'end')
+    // A stop while up next was clearing ended the station (#670): queueing
+    // now would start the music again from an empty queue.
+    if (first.length > 0 && station?.generation === now.generation) await run.playback.queueTracks(asTracks(run.index, first), 'end')
   } finally {
     busy = false
   }
@@ -639,6 +641,14 @@ export async function setOutwardReach(reach: OutwardReach): Promise<void> {
  * it. The queue stays as it is. */
 export function stopOutward(): void {
   if (station && !station.stopped) set({ ...station, stopped: true })
+}
+
+/** A stop (#670): the station ends with the queue it was filling, and the
+ * map stops drawing it. A start still waiting on the play history gives up,
+ * so it doesn't start the music again after the stop. */
+export function endOutward(): void {
+  generation += 1
+  if (station) set(null)
 }
 
 /** For specs: a station as if it had started. */
@@ -671,6 +681,10 @@ export function useOutwardStation(playback: Playback): void {
   const confirmed = useRef<number | null>(null)
   const upNext = playback.upNext
 
+  // A stop ends the station at the press (#670), not once the stop has had
+  // its turn in the queue and the source has gone.
+  useEffect(() => onPlaybackStop(endOutward), [])
+
   useEffect(() => {
     if (!current) {
       confirmed.current = null
@@ -683,7 +697,8 @@ export function useOutwardStation(playback: Playback): void {
       set(null)
       return
     }
-    if (!ours || current.stopped || busy) return
+    // A station a stop has ended since this render isn't topped up (#670).
+    if (!ours || current.stopped || busy || station !== current) return
     const ahead = upNext.length
     if (ahead >= REFILL_BELOW || current.queuedTo >= current.plan.length) return
     const queued = new Set(upNext.map((e) => e.recordingNodeId))

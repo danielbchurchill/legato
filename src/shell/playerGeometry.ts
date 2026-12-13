@@ -17,10 +17,12 @@ export const PLAYER_COLUMN_GAP = 14
 
 export const PLAYER_COVER_SIZE = 48
 
-/* The transport: shuffle, previous, play/pause, next, repeat. */
+/* The transport: shuffle, previous, play/pause, next, stop, repeat. */
 export const PLAYER_SHUFFLE_SIZE = 28
 export const PLAYER_SKIP_SIZE = 30
 export const PLAYER_PLAY_SIZE = 34
+/** #670: stop, after next and before repeat, at repeat's size. */
+export const PLAYER_STOP_SIZE = 28
 export const PLAYER_REPEAT_SIZE = 28
 export const PLAYER_TRANSPORT_GAP = 6
 

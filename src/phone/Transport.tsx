@@ -12,7 +12,10 @@ import type { RepeatMode, usePlayback } from '../playback/usePlayback'
  * Repeat-one adds a "1" to the glyph, as the desktop player's does: on or
  * off is the colour, but all and one need a mark of their own. The same
  * playback state as every other player, so it drives the stream in a
- * browser and the native player alike. */
+ * browser and the native player alike.
+ *
+ * Stop (#670) isn't here: a sixth 44px target needs 300px, and the playing
+ * page has 288 at 320 wide. It's in that page's more (PhoneNode.tsx). */
 
 type Playback = ReturnType<typeof usePlayback>
 

@@ -93,3 +93,24 @@ describe('the commands icons', () => {
     expect(dot.getAttribute('fill')).toBe('currentColor')
   })
 })
+
+// Stop (#670): proicons' Square, the one shape in it, as the package draws it.
+describe('the stop icon', () => {
+  it('is a 16.5px square with 4px corners, an outline at 1.5 in currentColor', () => {
+    const svg = render('square').querySelector('svg')!
+    expect(svg.getAttribute('viewBox')).toBe('0 0 24 24')
+    const rects = svg.querySelectorAll('rect')
+    expect(rects).toHaveLength(1)
+    const rect = rects[0]!
+    expect([rect.getAttribute('x'), rect.getAttribute('y'), rect.getAttribute('width'), rect.getAttribute('height')]).toEqual([
+      '3.75',
+      '3.75',
+      '16.5',
+      '16.5',
+    ])
+    expect(rect.getAttribute('rx')).toBe('4')
+    expect(rect.getAttribute('fill')).toBe('none')
+    expect(rect.getAttribute('stroke')).toBe('currentColor')
+    expect(rect.getAttribute('stroke-width')).toBe('1.5')
+  })
+})
