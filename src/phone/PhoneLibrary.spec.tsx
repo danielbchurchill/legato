@@ -215,8 +215,9 @@ describe('the phone library tab', () => {
     expect(sortLine(container)).toBe('1 artist · name A–Z')
     await choose(container, 'tracks')
     expect(sortLine(container)).toBe('1 track · title A–Z')
-    await choose(container, 'people')
-    expect(sortLine(container)).toBe('2 people · name A–Z')
+    // #668: the fourth is "credits", as the server calls it.
+    await choose(container, 'credits')
+    expect(sortLine(container)).toBe('2 credits · name A–Z')
     expect(requests.some((url) => url.pathname.endsWith('/library/credits'))).toBe(true)
   })
 
@@ -231,8 +232,8 @@ describe('the phone library tab', () => {
 
   it('lists a person with what they did and on how many tracks, and opens them', async () => {
     const { container, onOpenNode } = await render()
-    await choose(container, 'people')
-    const person = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="People"] button')].find((b) =>
+    await choose(container, 'credits')
+    const person = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Credits"] button')].find((b) =>
       b.textContent?.includes('Tom Wilson'),
     )!
     expect(person.textContent).toContain('producer · engineer')
@@ -244,14 +245,32 @@ describe('the phone library tab', () => {
   // #603: everyone credited with a role, not only producers and engineers.
   it('lists a person credited only as a mixer, saying so', async () => {
     const { container, onOpenNode } = await render()
-    await choose(container, 'people')
-    const person = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="People"] button')].find((b) =>
+    await choose(container, 'credits')
+    const person = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Credits"] button')].find((b) =>
       b.textContent?.includes('Ana Faderman'),
     )!
     expect([...person.querySelectorAll('span span')].map((line) => line.textContent)).toEqual(['Ana Faderman', 'mixer'])
     expect(person.textContent).toContain('1 track')
     await act(async () => person.click())
     expect(onOpenNode).toHaveBeenCalledWith(301)
+  })
+
+  // #668: everyone credited with a role is "credits", the tab and its lines
+  // alike; the empty line still names the people by what they did.
+  it('says "credits" on the tab, its count and its empty line', async () => {
+    PAGES['/library/credits'] = []
+    try {
+      const { container } = await render()
+      const tabs = [...container.querySelectorAll('[aria-label="Show"] [role="tab"]')].map((tab) => tab.textContent)
+      expect(tabs).toEqual(['albums', 'artists', 'tracks', 'credits'])
+      await choose(container, 'credits')
+      expect(sortLine(container)).toBe('0 credits · name A–Z')
+      expect(container.textContent).toContain('No credits yet')
+      expect(container.textContent).toContain('The producers, engineers, mixers and players credited on your records appear here')
+      expect(container.textContent).not.toMatch(/\bpeople\b/i)
+    } finally {
+      PAGES['/library/credits'] = CREDITS
+    }
   })
 
   it('has no layout to show without a music folder, and sends you to the map to add one', async () => {

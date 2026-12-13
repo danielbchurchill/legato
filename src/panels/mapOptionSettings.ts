@@ -25,10 +25,12 @@ import { PEOPLE, SHOW, isOn, personRoles, shownRoles, type PeopleKey } from './m
 export const MAP_LAYOUTS = MAP_PRESET_IDS.map((id) => ({ value: id, label: MAP_PRESET_LABELS[id] }))
 
 export const MAP_SWITCHES = [
-  { key: 'showArtistLabels', label: 'Artist labels', defaultOn: true },
-  // #467: people's dots with their names off. On by default, as their
-  // labels always were.
-  { key: 'showCreditLabels', label: 'People labels', defaultOn: true },
+  // #668: "names", not "labels", so that "labels" on the screen only ever
+  // means record labels (#679).
+  { key: 'showArtistLabels', label: 'Artist names', defaultOn: true },
+  // #467: credits' dots with their names off. On by default, as their
+  // names always were.
+  { key: 'showCreditLabels', label: 'Credit names', defaultOn: true },
   // On by default: without it every line is the same faint grey until
   // something is selected, and a first map doesn't show what joins what.
   { key: 'colourEdgesByType', label: 'Colour lines by type', defaultOn: true },

@@ -93,18 +93,19 @@ function render(settings: Settings, placed: number[] = []) {
 }
 
 describe('the map options popover (#467)', () => {
-  it('has a producer labels switch beside artist labels, on until it is turned off', () => {
+  // #668: "names", so that "labels" only ever means record labels (#679).
+  it('has a credit names switch beside artist names, on until it is turned off', () => {
     const { container, switchFor, updateSettings } = render({ showProducers: 'true' })
     const switches = [...container.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label'))
-    expect(switches.indexOf('People labels')).toBe(switches.indexOf('Artist labels') + 1)
-    expect(switchFor('People labels').getAttribute('aria-checked')).toBe('true')
-    act(() => switchFor('People labels').click())
+    expect(switches.indexOf('Credit names')).toBe(switches.indexOf('Artist names') + 1)
+    expect(switchFor('Credit names').getAttribute('aria-checked')).toBe('true')
+    act(() => switchFor('Credit names').click())
     expect(updateSettings).toHaveBeenLastCalledWith({ showCreditLabels: 'false' })
   })
 
-  it('reads a saved producer labels setting', () => {
+  it('reads a saved credit names setting', () => {
     const { switchFor } = render({ showCreditLabels: 'false' })
-    expect(switchFor('People labels').getAttribute('aria-checked')).toBe('false')
+    expect(switchFor('Credit names').getAttribute('aria-checked')).toBe('false')
   })
 
   it('moves gravity, the center force, a step at a time', () => {
@@ -128,7 +129,7 @@ describe('the map options popover (#467)', () => {
     expect(updateSettings).toHaveBeenLastCalledWith({ edgeWidthScale: '1.95' })
   })
 
-  it('restores the defaults of gravity, node size, line width and producer labels in one write', () => {
+  it('restores the defaults of gravity, node size, line width and credit names in one write', () => {
     const { container, updateSettings } = render({
       forceCenterStrength: '0.15',
       [nodeSizeSettingKey('artist')]: '1.80',
@@ -148,8 +149,8 @@ describe('the map options popover (#467)', () => {
     })
   })
 
-  // #592: people by role.
-  it('shows the three kinds, then a chip per role under people, every role off on a new map', () => {
+  // #592: credits by role, under "credits" (#668).
+  it('shows the three kinds, then a chip per role under credits, every role off on a new map', () => {
     const { container, chip } = render({})
     const labels = [...container.querySelectorAll('button[aria-pressed]')].map((b) => b.textContent)
     expect(labels).toEqual(['artists', 'albums', 'tracks', 'producers', 'engineers', 'mixers', 'mastering', 'players', 'others'])
@@ -157,7 +158,8 @@ describe('the map options popover (#467)', () => {
     for (const role of ['producers', 'engineers', 'mixers', 'mastering', 'players', 'others']) {
       expect(chip(role).getAttribute('aria-pressed'), role).toBe('false')
     }
-    expect(container.textContent).toContain('people')
+    expect(container.textContent).toContain('credits')
+    expect(container.textContent).not.toContain('people')
   })
 
   it('saves each role on its own', () => {

@@ -150,7 +150,8 @@ describe("the bar's count", () => {
 
   it("counts an artist as theirs and a person as what they're credited on", () => {
     expect(summaryLine(summarise(index, [20]))).toBe('1 artist · 4 tracks · 4:30')
-    expect(summaryLine(summarise(index, [30, 10]))).toBe('1 album · 1 person · 4 tracks · 4:30')
+    // #668: a credited node counts as a credit, as the library's tab says.
+    expect(summaryLine(summarise(index, [30, 10]))).toBe('1 album · 1 credit · 4 tracks · 4:30')
   })
 
   it('plays an album in its own order, then the rest as they were picked, each track once', async () => {

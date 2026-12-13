@@ -19,8 +19,8 @@ import type { PhoneSearchState } from './searchState'
  * with its text at 16px, and the results under it. It's the palette's
  * search (searchData.ts): the same matches, ranked the same way, with the
  * same top result. Under the top result, the palette's groups in the
- * palette's order (#463): artists, albums, tracks, producers (the producers
- * and engineers credited on tracks), then playlists.
+ * palette's order (#463): artists, albums, tracks, credits (everyone
+ * credited with a role on a track, #668), then playlists.
  *
  * The field takes the focus in the tap that selects the tab (PhoneShell),
  * so iOS raises the keyboard. A result pushes its details on this tab, so
@@ -40,7 +40,7 @@ const GROUP_LABEL: Record<Group['type'], string> = {
   artist: 'artists',
   release: 'albums',
   recording: 'tracks',
-  credit: 'producers',
+  credit: 'credits',
   playlist: 'playlists',
 }
 
@@ -262,7 +262,7 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
       return commandsOnly && text ? (
         <Nothing title={`No commands match “${text}”`} body="Try another word, or leave out the “>” to look for music." />
       ) : (
-        <p className="px-[20px] pt-[12px] text-secondary text-[var(--color-ink-3)]">Artists, albums, tracks and people</p>
+        <p className="px-[20px] pt-[12px] text-secondary text-[var(--color-ink-3)]">Artists, albums, tracks and credits</p>
       )
     }
     return (
@@ -447,7 +447,7 @@ function usePeopleFacts(graph: GraphData, relations: SearchRelations) {
       tracksOf: (artistId: number) => artistTracks.get(artistId) ?? 0,
       credit: (creditId: number): CreditFacts => {
         const entry = credits.get(creditId)
-        if (!entry) return { role: 'producer', with: null, tracks: 0 }
+        if (!entry) return { role: 'credit', with: null, tracks: 0 }
         let best: number | null = null
         for (const [artist, count] of entry.artists) if (best == null || count > (entry.artists.get(best) ?? 0)) best = artist
         return {

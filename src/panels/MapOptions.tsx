@@ -60,8 +60,8 @@ export function MapOptions({ settings, updateSettings, mapPresets }: MapOptionsP
       </div>
 
       <ShowChips label="show" items={SHOW} settings={settings} updateSettings={updateSettings} />
-      {/* #592: people by role, each its own setting, all off on a new map. */}
-      <ShowChips label="people" items={PEOPLE} settings={settings} updateSettings={updateSettings} />
+      {/* #592: credits by role, each its own setting, all off on a new map. */}
+      <ShowChips label="credits" items={PEOPLE} settings={settings} updateSettings={updateSettings} />
 
       <div className="flex flex-col gap-[10px]">
         {MAP_SWITCHES.map((item) => (

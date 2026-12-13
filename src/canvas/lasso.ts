@@ -167,7 +167,7 @@ export function summaryLine(summary: SelectionSummary): string {
   return [
     summary.artists > 0 ? plural(summary.artists, 'artist') : null,
     summary.albums > 0 ? plural(summary.albums, 'album') : null,
-    summary.people > 0 ? plural(summary.people, 'person', 'people') : null,
+    summary.people > 0 ? plural(summary.people, 'credit') : null,
     plural(summary.tracks.length, 'track'),
     formatClock(summary.durationMs),
   ]
