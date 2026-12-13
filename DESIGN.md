@@ -30,7 +30,7 @@ Layout only, beside the shell's other measurements in `src/styles/tokens.css`:
 
 ### Icons
 
-Eleven more proicons glyphs, vendored like the rest: `history` (History, the listening trail), `location` (follow along), `directions` (the queue as a route), `pulse` (play outward), `branch` (path between two), `square-drag` (select several), `pin` (a node you placed), `chevron-left` and `chevron-right` (back and forward, siblings, breadcrumb separators), `panel-right-contract` (close the details panel), `person` (people, where a glyph has to say it). New code uses the real chevrons rather than rotating `chevron-down`.
+Eleven more proicons glyphs, vendored like the rest: `history` (History, the listening trail), `location` (follow along), `directions` (the queue as a route), `pulse` (play outward), `branch` (path between two), `square-drag` (select several), `pin` (a node you placed), `chevron-left` and `chevron-right` (back and forward, siblings, breadcrumb separators), `panel-right-contract` (close the details panel), `person` (people, where a glyph has to say it). New code uses the real chevrons rather than rotating `chevron-down`. `square` (Square) came later, for stop: the player's stop button and the palette's "Stop", filled as play and pause are (#670). proicons has no stop glyph of its own.
 
 ### Panels
 
@@ -257,6 +257,7 @@ As built (#641):
 | Open Library health / Insights / Account | | `database` / `lightbulb` / `person` | | | |
 | Open Settings | preferences | `settings` | | ⌘, | |
 | Shuffle library | random, play | `arrow-swap` | | | |
+| Stop | playback, music, clear, queue | `square` | | | while something is loaded (#670) |
 | Fit the map | zoom, everything | `eye` | | | on the map |
 | Map options | sliders, layout | `sliders` | | | on the map |
 | Switch to paper / Switch to ink | theme, light, dark | `brightness` / `moon` | | | the other theme |
