@@ -28,6 +28,8 @@ function untagged(fields: Partial<NormalizedTags> = {}): NormalizedTags {
     channels: 2,
     releaseDate: null,
     pressingDate: null,
+    originalDate: null,
+    originalYear: null,
     bpm: null,
     label: null,
     releaseType: null,
@@ -159,6 +161,17 @@ describe("withPathTags", () => {
   it("adds nothing to a file whose tags have it all", () => {
     const tags = untagged({ title: "T", artist: "A", album: "B", trackNo: 1 });
     expect(withPathTags(tags, file, ROOT)).toEqual(tags);
+  });
+
+  // #672's original date and year are the file's alone: kept as the scan
+  // read them, and never made up from a folder.
+  it("keeps the original date and year the scan read, and never sets them", () => {
+    const dated = withPathTags(untagged({ originalDate: "1969-09-26", originalYear: 1969 }), file, ROOT);
+    expect(dated).toMatchObject({ title: "Play God", originalDate: "1969-09-26", originalYear: 1969 });
+    expect(withoutPathTags(dated)).toMatchObject({ originalDate: "1969-09-26", originalYear: 1969 });
+
+    const undated = withPathTags(untagged(), "/music/Some Artist/1969/01 One.wav", ROOT);
+    expect(undated).toMatchObject({ album: "1969", originalDate: null, originalYear: null, releaseDate: null });
   });
 
   it("can be taken back out", () => {

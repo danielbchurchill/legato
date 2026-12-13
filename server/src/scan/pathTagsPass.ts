@@ -72,7 +72,18 @@ function changeFor(row: Row): Change | null {
   return same ? null : { row, before, after };
 }
 
-function apply(db: Database, { row, before, after }: Change): void {
+// Inside a chunk's transaction, which takes the write lock as it begins
+// (sqlite.ts), the row is read again and the change worked out from that: a
+// rescan, #672's original years (scan/originalYears.ts) or the artist-credit
+// pass may have written it since the page was read, and whatever they wrote
+// stays. Answers whether the row changed.
+function apply(db: Database, candidate: Row): boolean {
+  const fresh = db.prepare("SELECT tags_raw, recording_node_id, match_source, missing_since FROM files WHERE id = ?").get(candidate.id) as
+    Pick<Row, "tags_raw" | "recording_node_id" | "match_source" | "missing_since"> | undefined;
+  if (!fresh) return false;
+  const change = changeFor({ ...candidate, ...fresh });
+  if (!change) return false;
+  const { row, before, after } = change;
   const tagsRaw = JSON.stringify(after);
   db.prepare("UPDATE files SET tags_raw = ? WHERE id = ?").run(tagsRaw, row.id);
   if (before.trackNo !== after.trackNo) db.prepare("UPDATE files SET track_no = ? WHERE id = ?").run(after.trackNo, row.id);
@@ -92,7 +103,7 @@ function apply(db: Database, { row, before, after }: Change): void {
   // tier matched, and a MusicBrainz lookup when what it searches with (the
   // recording's title and the artist) is new. A missing file is left to the
   // scan that finds it again, as the rest of the recompute leaves it.
-  if (row.missing_since != null) return;
+  if (row.missing_since != null) return true;
   if (
     (before.title !== after.title || before.artist !== after.artist) &&
     (row.match_source === "unmatched" || row.match_source === "fuzzy_pending")
@@ -100,6 +111,7 @@ function apply(db: Database, { row, before, after }: Change): void {
     tryFuzzyMatch(db, { ...row, tags_raw: tagsRaw });
   }
   if (was !== now || before.artist !== after.artist) enqueueEnrichmentIfNeeded(db, row.recording_node_id);
+  return true;
 }
 
 /** Gives every stored row the path's fields by this build's rules, once per
@@ -113,9 +125,10 @@ export function applyPathTagsIfOwed(db: Database): number {
     const rows = page.all(after) as Row[];
     if (rows.length === 0) break;
     after = rows[rows.length - 1]!.id;
-    const changes = rows.map(changeFor).filter((change): change is Change => change !== null);
-    writeInChunks(db, changes, (change) => apply(db, change));
-    changed += changes.length;
+    const candidates = rows.filter((row) => changeFor(row) !== null);
+    writeInChunks(db, candidates, (row) => {
+      if (apply(db, row)) changed++;
+    });
   }
   // Only once every row is done: a run that stops partway leaves the rest,
   // and the version, to the next one.

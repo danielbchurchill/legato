@@ -240,6 +240,25 @@ describe("the recompute's pass over rows stored before", () => {
     expect(snapshot(rows[3]!)).toMatchObject({ title: "At The Top", appearsOn: [], performedBy: [] });
   });
 
+  // #672: the original date and year are the file's, and the pass leaves
+  // them as they are, or absent on a row read before they were kept, which
+  // scan/originalYears.ts reads again.
+  it("keeps the original date and year a row has, and adds none to a row that hasn't them yet", async () => {
+    const [dated, undated] = await library();
+    for (const row of [dated!, undated!]) storedBefore(row);
+    const raw = (row: Row) => JSON.parse(rowOf(row.id).tags_raw) as Record<string, unknown>;
+    db.prepare("UPDATE files SET tags_raw = json_set(tags_raw, '$.originalDate', '1969-09-26', '$.originalYear', 1969) WHERE id = ?").run(
+      dated!.id,
+    );
+    db.prepare("UPDATE files SET tags_raw = json_remove(tags_raw, '$.originalDate', '$.originalYear') WHERE id = ?").run(undated!.id);
+    db.prepare("DELETE FROM settings WHERE key = ?").run(PATH_RULES_SETTING);
+
+    applyPathTagsIfOwed(db);
+    expect(raw(dated!)).toMatchObject({ title: "Play God", originalDate: "1969-09-26", originalYear: 1969 });
+    expect(raw(undated!)).toMatchObject({ title: "Another One" });
+    expect("originalYear" in raw(undated!)).toBe(false);
+  });
+
   it("writes nothing the second time, nor when asked again by the same rules", async () => {
     const rows = await library();
     for (const row of rows) storedBefore(row);
