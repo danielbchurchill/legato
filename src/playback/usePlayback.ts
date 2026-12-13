@@ -264,6 +264,19 @@ function reportPlay(entry: PlayInProgress): void {
 // Everywhere else the <audio> element still gets a source per track.
 const USE_TAPE = !IS_TAURI && canUseTape()
 
+/* #670: told of a stop at the press, before it waits its turn behind a
+ * rebuild. Play outward listens (canvas/outward.ts): a station ends there and
+ * then, and a start of one still waiting on the play history gives up, so
+ * nothing it was about to queue starts the music again after the stop. */
+const stopListeners = new Set<() => void>()
+
+export function onPlaybackStop(listener: () => void): () => void {
+  stopListeners.add(listener)
+  return () => {
+    stopListeners.delete(listener)
+  }
+}
+
 export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode: RepeatMode = 'off') {
   const [status, setStatus] = useState<PlaybackStatus>({
     playing: false,
@@ -332,7 +345,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
 
   // Serializes every queue-mutating operation (playTracks/next/previous/
   // toggleShuffle/reorderQueue/removeFromQueue/addToQueue/playNext/pause/
-  // resume) so a click fired while a previous one is still in flight runs
+  // resume/stop) so a click fired while a previous one is still in flight runs
   // strictly after it instead of interleaving with it. Each of those reads
   // currentIndex.current/playSequence.current, then runs a chain of sequential `await
   // invoke(...)` Tauri calls (queue_stop, queue_enqueue,
@@ -1122,7 +1135,12 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
     [playTracks],
   )
 
-  const stop = useCallback(async () => {
+  // Everything stops and the queue empties: the play in progress is
+  // reported, the native session or the <audio> element is stopped, and the
+  // player goes back to nothing loaded. The unserialized core, for next()
+  // past the end and a deleted track that leaves nothing, which already
+  // hold the lock (see playTracksCore's comment on re-entering it).
+  const stopCore = useCallback(async () => {
     finalizeCurrentPlay()
     if (IS_TAURI) {
       await invoke('queue_stop')
@@ -1138,18 +1156,33 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
     originalOrder.current = []
     setShuffled(false)
     setUpNext([])
-    setStatus({
+    setStatus((s) => ({
       playing: false,
       positionMs: 0,
       currentRecordingNodeId: null,
       currentFileId: null,
       currentDurationMs: null,
       streaming: false,
-      volume: status.volume,
-    })
+      volume: s.volume,
+    }))
     setCurrentTitle(null)
     clearStartFailure()
-  }, [clearStartFailure, finalizeCurrentPlay, status.volume])
+  }, [clearStartFailure, finalizeCurrentPlay])
+
+  // #670: the stop button, the palette's "Stop", the lock screen's and the
+  // OS media keys' stop. It waits its turn like every other queue action,
+  // so a stop pressed during a rebuild lands after that rebuild's
+  // queue_play rather than between its queue_stop and queue_enqueue, and
+  // whatever was pressed before it runs first. The source is cleared at the
+  // press, as playTracks sets its own, so play outward sees at once that the
+  // queue isn't its own any more and doesn't top an empty one up again
+  // (canvas/outward.ts); a play pressed after the stop sets its own source
+  // and runs after it. Those listening hear about it at the press too.
+  const stop = useCallback(() => {
+    setQueueSource(null)
+    for (const listener of stopListeners) listener()
+    return serialized(stopCore)
+  }, [serialized, stopCore])
 
   // Full stop/re-enqueue/play rebuild onto playSequence[targetIndex] — the
   // native counterpart to startWebTrack above. Shared by previous() (which
@@ -1209,7 +1242,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
         // playSequence instead. Past the end, nothing is left to try.
         if (failedStart.current) {
           if (playSequence.current[currentIndex.current + 1]) await jumpToIndexTauri(currentIndex.current + 1)
-          else await stop()
+          else await stopCore()
           return
         }
         // repeat-one: Rust's Sink only ever holds the one looping track
@@ -1218,12 +1251,12 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
         // instead, which just restarts the current track.
         if (repeatModeRef.current === 'one') {
           const ok = await jumpToIndexTauri(currentIndex.current)
-          if (!ok) await stop()
+          if (!ok) await stopCore()
           return
         }
         await invoke('queue_skip')
       }),
-    [serialized, advanceWebTrack, jumpToIndexTauri, stop],
+    [serialized, advanceWebTrack, jumpToIndexTauri, stopCore],
   )
 
   // #81: pause/resume used to run outside `serialized`, the one queue-
@@ -1400,14 +1433,14 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
 
       currentPlay.current = null
       if (after.length === 0) {
-        await stop()
+        await stopCore()
         return
       }
       playSequence.current = [...before, ...after]
       if (!IS_TAURI) startWebTrack(before.length)
       else await jumpToIndexTauri(before.length)
     },
-    [jumpToIndexTauri, rebuildTauriQueueInPlace, startWebTrack, stop],
+    [jumpToIndexTauri, rebuildTauriQueueInPlace, startWebTrack, stopCore],
   )
 
   useWsEvent(['trash:changed'], (payload) => {
@@ -1607,7 +1640,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
     queueSource,
     shuffled,
     // True whenever a playTracks/next/previous/toggleShuffle/reorderQueue/
-    // removeFromQueue/addToQueue/playNext/pause/resume call is running or
+    // removeFromQueue/addToQueue/playNext/pause/resume/stop call is running or
     // queued behind one that is — see the `serialized` lock above. Drive
     // button-disabled states off this rather than tracking per-call pending
     // state locally, since any of these operations blocks all the others.
