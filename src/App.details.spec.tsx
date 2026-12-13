@@ -99,7 +99,7 @@ vi.mock('./playback/usePlayback', () => {
       return t[key]
     },
   })
-  return { usePlayback: () => playback, NEXT_REPEAT_MODE: { off: 'all', all: 'one', one: 'off' } }
+  return { usePlayback: () => playback, onPlaybackStop: () => () => undefined, NEXT_REPEAT_MODE: { off: 'all', all: 'one', one: 'off' } }
 })
 
 import App from './App'
