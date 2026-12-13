@@ -98,8 +98,7 @@ export function normalizeTags(common: ICommonTagsResult, format: IFormat): Norma
     // TDRC/YEAR-only ID3 tag).
     releaseDate: common.originalDate ?? common.releaseDate ?? common.date ?? (common.year != null ? String(common.year) : null),
     pressingDate: common.date ?? null,
-    originalDate: common.originalDate ?? null,
-    originalYear: validYear(common.originalYear),
+    ...originalDates(common),
     bpm: common.bpm ?? null,
     label: common.labels?.[0] ?? null,
     releaseType: common.releaseType?.[0] ?? null,
@@ -119,6 +118,12 @@ function emptyToNull(list: string[]): string[] | null {
   return list.length > 0 ? list : null;
 }
 
+/** #672: what a file's tags say about when its music first came out. Also
+ *  scan/originalYears.ts's, for files read before these were kept. */
+export function originalDates(common: ICommonTagsResult): { originalDate: string | null; originalYear: number | null } {
+  return { originalDate: common.originalDate ?? null, originalYear: validYear(common.originalYear) };
+}
+
 // music-metadata parses a year tag with parseInt, so "unknown" comes back as
 // NaN and "0000" as 0. A year is four digits, as a date's leading year is.
 function validYear(year: number | undefined): number | null {
@@ -131,6 +136,14 @@ export type ParsedFile = {
    *  of NormalizedTags so tags_raw stays a small JSON blob. */
   picture: EmbeddedPicture | null;
 };
+
+/** #672: only the original date and year, for a file whose other tags are
+ *  already stored: no duration, which can mean reading a whole MP3, and no
+ *  pictures. */
+export async function readOriginalDates(filePath: string): Promise<{ originalDate: string | null; originalYear: number | null }> {
+  const { common } = await parseFile(filePath, { duration: false, skipCovers: true });
+  return originalDates(common);
+}
 
 export async function parseTags(filePath: string): Promise<ParsedFile> {
   const { common, format } = await parseFile(filePath, { duration: true });

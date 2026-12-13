@@ -32,6 +32,7 @@ import { GIT_SHA, VERSION } from "./version.js";
 import { startUpdateChecks } from "./update/check.js";
 import { trimStreamCacheOnStart } from "./stream/budget.js";
 import { startCacheSweeps } from "./cover/sweepSchedule.js";
+import { startOriginalYearsRead } from "./scan/originalYears.js";
 import { CACHE_DIR } from "./stream/cache.js";
 import { insightsComputed } from "./insights/recompute.js";
 import { similarityComputed } from "./similarity/similarity.js";
@@ -356,6 +357,13 @@ void trimStreamCacheOnStart(CACHE_DIR, (message) => app.log.info(message)).catch
 // starts and after each scan, off the request loop, with one log line for
 // each cache when any go (cover/sweepSchedule.ts).
 startCacheSweeps(db, (level, message) => app.log[level](message));
+
+// #672: a library scanned before original years were kept (ID3v2.3's TORY,
+// ORIGINALYEAR) has its files' original years read once, in the background
+// a few seconds after the start, never beside a scan or a recompute, and
+// then one recompute works out the albums' (scan/originalYears.ts). A
+// library that's caught up reads its files table and logs nothing.
+startOriginalYearsRead(db, (level, message) => app.log[level](message));
 
 // #468: Insights reads who your artists are tied to from tables a recompute
 // fills (insights/recompute.ts). A server upgraded to it has a library and
