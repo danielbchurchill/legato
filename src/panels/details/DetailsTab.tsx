@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react'
 import { Button } from '../../ui/Button'
 import { formatClock, formatCount, formatDuration, NO_VALUE } from '../../ui/format'
 import { AlbumReleaseMatch } from '../AlbumReleaseMatch'
+import { RecordingMatch } from '../ManualMatch'
 import { ArtistLineActions } from '../ArtistLineActions'
 import { formatBitrate, formatFormat } from '../format'
 import { useJson, type NodeDetailsData } from '../nodeDetailsData'
@@ -16,8 +17,9 @@ import { Section, Stat } from './Section'
  * rows (an 84px label column, the value in mono, truncated), a track's three
  * most recent plays, and "edit tags", which turns the rows into the tag
  * editor, its review and its write, exactly as the metadata tab did (#464).
- * An album adds "change cover", and keeps matching by hand (#594); an artist
- * keeps splitting a joined line (#595). What's written about it follows.
+ * An album adds "change cover", and keeps matching by hand (#594), and a
+ * track can be matched to a recording by hand (#667); an artist keeps
+ * splitting a joined line (#595). What's written about it follows.
  *
  * The tag values the header already says (a track's title, artist and
  * album; an album's title and artist; an artist's name) aren't repeated, and
@@ -227,6 +229,20 @@ export function DetailsTab({ data, editAsked, onEditStarted, onOpenNode, onChang
       {node.type === 'release' && (
         <div className="px-[8px]">
           <AlbumReleaseMatch albumId={node.id} sheet={false} onApplied={reload} />
+        </div>
+      )}
+      {/* #667: a track's recording, set by hand whether or not it's matched.
+       * A match that folds it into a recording that already had the ID
+       * moves the panel there. */}
+      {node.type === 'recording' && (
+        <div className="px-[8px]">
+          <RecordingMatch
+            nodeId={node.id}
+            title={node.title}
+            artist={data.artistName}
+            matched={metadata?.mbid != null}
+            onMatched={(matched) => (matched.nodeId !== node.id ? onOpenNode(matched.nodeId) : reload())}
+          />
         </div>
       )}
       {node.type === 'artist' && (

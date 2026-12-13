@@ -5,7 +5,6 @@ import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
 import { AlertDialog } from '../ui/Dialog'
 import { StatusDot, type Status } from '../ui/StatusDot'
-import { TextField } from '../ui/TextField'
 import { useTouchLayout } from '../ui/touchLayout'
 import { formatCount, formatDuration, NO_VALUE, plural } from '../ui/format'
 import { useToast } from '../ui/toastContext'
@@ -16,6 +15,7 @@ import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
 import { fileFactList, playsAfterMergeLine, type DuplicateFile, type DuplicatePair } from './duplicates'
 import { decisionLine } from './artistLineWords'
+import { recordingPage, recordingSearch } from './gapLinks'
 import {
   forgetAllQuestion,
   forgetMissingCopies,
@@ -32,6 +32,7 @@ import {
   type TagWrite,
   type WorklistItem,
 } from './healthData'
+import { ManualMatch, OutLink } from './ManualMatch'
 import { MetadataGaps } from './MetadataGaps'
 import { TitledContext } from './titledContext'
 import { requestDelete } from './trashApi'
@@ -500,6 +501,8 @@ function EnrichmentItem({
   const graph = useGraph()
   const [candidates, setCandidates] = useState<Candidate[] | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
+  // None of the candidates is it: the paste box, as a row without any has.
+  const [pasting, setPasting] = useState(false)
   // Again after an outage (#119), keeping the pick if it's still there.
   const reconnects = useReconnectEpoch()
   useEffect(() => {
@@ -520,50 +523,79 @@ function EnrichmentItem({
     })
     onDone()
   }
-  const subtitle = graph.byId.get(item.nodeId)?.subtitle
+  // The server names the track's artist and album (#667); one from before
+  // then leaves the map's own line for it.
+  const named = item.artist !== undefined || item.album !== undefined
+  const artist = named ? (item.artist ?? null) : (graph.byId.get(item.nodeId)?.subtitle ?? null)
+  const byline = named ? [item.artist, item.album].filter(Boolean).join(' · ') : artist
   return (
     <Card>
-      <button
-        type="button"
-        onClick={() => onFocusNode(item.nodeId)}
-        className={`flex min-w-0 flex-col text-left ${touch ? 'touch-target' : ''}`}
-      >
-        <span className="truncate text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]">{item.nodeTitle}</span>
-        {(subtitle || item.note) && (
-          <span className="text-small [overflow-wrap:anywhere] text-[var(--color-ink-2)]">{subtitle ?? item.note}</span>
-        )}
-      </button>
-      {candidates && candidates.length > 0 ? (
+      <div className="flex flex-col">
+        <button
+          type="button"
+          onClick={() => onFocusNode(item.nodeId)}
+          className={`flex min-w-0 flex-col text-left ${touch ? 'touch-target' : ''}`}
+        >
+          <span className="truncate text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]">{item.nodeTitle}</span>
+          {(byline || item.note) && (
+            <span className="text-small [overflow-wrap:anywhere] text-[var(--color-ink-2)]">{byline || item.note}</span>
+          )}
+        </button>
+        <OutLink href={recordingSearch({ title: item.nodeTitle, artist })} className="self-start">
+          Search MusicBrainz
+        </OutLink>
+      </div>
+      {candidates && candidates.length > 0 && !pasting ? (
         <>
           <div role="radiogroup" aria-label={`Releases for ${item.nodeTitle}`} className="flex flex-col gap-[6px]">
             {candidates.map((c) => {
               const selected = c.mbid === chosen
+              const page = recordingPage(c.mbid)
               return (
-                <button
+                // The recording's link sits on the row, over the facts
+                // line's end, but outside the radio: a link can't be inside
+                // a button.
+                <div
                   key={c.mbid}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => setChosen(c.mbid)}
-                  className={`flex flex-col rounded-[var(--radius-control)] border px-[10px] py-[8px] text-left transition-colors duration-[var(--motion-fast)] ${
+                  className={`relative overflow-hidden rounded-[var(--radius-control)] border transition-colors duration-[var(--motion-fast)] ${
                     selected
                       ? 'border-[var(--color-accent)] bg-[color-mix(in_srgb,var(--color-accent)_10%,transparent)]'
-                      : 'border-[var(--color-line)] hover:bg-[var(--color-wash)]'
+                      : 'border-[var(--color-line)]'
                   }`}
                 >
-                  <span className="text-[length:var(--text-body)] leading-[20px] font-medium text-[var(--color-ink)]">
-                    {c.release_title ?? c.mbid}
-                  </span>
-                  <span className="mono text-[11px] text-[var(--color-ink-2)]">
-                    {[c.release_date?.slice(0, 4), `${Math.round(c.score * 100)}% match`, formatDelta(c.duration_delta_ms)]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setChosen(c.mbid)}
+                    className={`flex w-full flex-col px-[10px] py-[8px] text-left ${selected ? '' : 'hover:bg-[var(--color-wash)]'}`}
+                  >
+                    <span className="text-[length:var(--text-body)] leading-[20px] font-medium [overflow-wrap:anywhere] text-[var(--color-ink)]">
+                      {c.release_title ?? c.mbid}
+                    </span>
+                    <span className={`mono text-[11px] text-[var(--color-ink-2)] ${page ? 'pr-[84px]' : ''}`}>
+                      {[c.release_date?.slice(0, 4), `${Math.round(c.score * 100)}% match`, formatDelta(c.duration_delta_ms)]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </button>
+                  {page && (
+                    <span className="absolute right-[10px] bottom-[7px] flex">
+                      <OutLink
+                        href={page}
+                        label={`Open ${c.release_title ?? 'this recording'} on MusicBrainz`}
+                        className={touch ? 'touch-target' : ''}
+                        compact
+                      >
+                        MusicBrainz
+                      </OutLink>
+                    </span>
+                  )}
+                </div>
               )
             })}
           </div>
-          <div className="flex gap-[8px]">
+          <div className="flex flex-wrap items-center gap-[8px]">
             <Button variant="primary" disabled={!chosen} onClick={() => void use()}>
               Use this release
             </Button>
@@ -571,70 +603,27 @@ function EnrichmentItem({
               Skip
             </Button>
           </div>
+          <p className="flex flex-wrap items-baseline gap-x-[6px] text-small text-[var(--color-ink-2)]">
+            None of these?
+            <Button onClick={() => setPasting(true)}>paste its link</Button>
+          </p>
         </>
       ) : (
-        candidates && <ManualMatch nodeId={item.nodeId} onDone={onDone} />
+        candidates && (
+          <ManualMatch
+            nodeId={item.nodeId}
+            intro={
+              pasting
+                ? 'None of these? Paste the MusicBrainz link of the recording this track is.'
+                : "Nothing to pick from. Paste the track's MusicBrainz recording link."
+            }
+            autoFocus={pasting}
+            dismiss={pasting ? { label: 'Back', onClick: () => setPasting(false) } : { label: 'Skip', onClick: onDone }}
+            onMatched={onDone}
+          />
+        )
       )}
     </Card>
-  )
-}
-
-/* A track MusicBrainz found nothing for has no candidates to pick from
- * (#272). The way out is the recording's own MusicBrainz link: the server
- * looks it up once and applies it like any other match. Its error says
- * what to paste instead, so it's shown as it comes. */
-function ManualMatch({ nodeId, onDone }: { nodeId: number; onDone: () => void }) {
-  const [reference, setReference] = useState('')
-  const [pending, setPending] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-  const submit = async () => {
-    const value = reference.trim()
-    if (!value || pending) return
-    setPending(true)
-    setProblem(null)
-    try {
-      const res = await fetch(`${API}/hygiene/manual-match/${nodeId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference: value }),
-      })
-      if (res.ok) {
-        onDone()
-        return
-      }
-      const body = (await res.json().catch(() => null)) as { error?: string } | null
-      setProblem(body?.error ?? "That didn't match. Try the link again.")
-    } catch {
-      setProblem("Couldn't reach the Legato server.")
-    } finally {
-      setPending(false)
-    }
-  }
-  return (
-    <form
-      className="flex flex-col gap-[8px]"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void submit()
-      }}
-    >
-      <span className="text-small text-[var(--color-ink-2)]">Nothing to pick from. Paste the track's MusicBrainz recording link.</span>
-      <TextField
-        label="MusicBrainz recording link or ID"
-        placeholder="musicbrainz.org/recording/…"
-        value={reference}
-        onChange={setReference}
-      />
-      {problem && <p className="text-small [overflow-wrap:anywhere] text-[var(--color-bad)]">{problem}</p>}
-      <div className="flex gap-[8px]">
-        <Button variant="primary" type="submit" disabled={!reference.trim() || pending}>
-          {pending ? 'Matching…' : 'Match'}
-        </Button>
-        <Button variant="secondary" onClick={onDone}>
-          Skip
-        </Button>
-      </div>
-    </form>
   )
 }
 

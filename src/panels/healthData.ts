@@ -23,7 +23,17 @@ export type WorklistItem =
       candidateNodeId: number
       candidateTitle: string
     }
-  | { type: 'enrichment_flag'; nodeId: number; nodeTitle: string; note: string | null; updatedAt: string }
+  | {
+      type: 'enrichment_flag'
+      nodeId: number
+      nodeTitle: string
+      /** The track's artist and album (#667). A server from before then sends neither. */
+      artist?: string | null
+      album?: string | null
+      albumId?: number | null
+      note: string | null
+      updatedAt: string
+    }
   | {
       type: 'missing_file'
       fileId: number

@@ -43,6 +43,18 @@ function respond(path: string, method: string, body: unknown): unknown {
   if (/^\/tag-manager\/albums\/[^/]+\/tracks$/.test(url.pathname))
     return { total: server.tracks.length, items: server.tracks.slice(offset, offset + limit) }
   if (/^\/tag-manager\/albums\/\d+\/files$/.test(url.pathname)) return server.files
+  if (url.pathname === '/hygiene/release-match/7' && method === 'POST') {
+    return {
+      token: 't',
+      release: { mbid: MBID, title: 'Abbey Road', artist: 'The Beatles', date: '1969-09-26', discs: 1, tracks: 17 },
+      replaces: null,
+      placed: [],
+      unplaced: [],
+      missing: [],
+      writes: { fileCount: 0, formats: [], skipped: [] },
+    }
+  }
+  if (url.pathname.startsWith('/hygiene/manual-match/')) return { nodeId: Number(url.pathname.split('/').pop()), mbid: MBID, merged: false }
   if (url.pathname === '/tag-writes' && method === 'POST') {
     const { fileId, changes } = body as { fileId: number; changes: Record<string, string> }
     const diff = Object.entries(changes).map(([field, newValue]) => ({ field, oldValue: '', newValue }))
@@ -330,5 +342,68 @@ describe('MetadataGaps', () => {
     expect(container.querySelector('input[aria-label$="for the album"]')).toBeNull()
     expect(container.querySelectorAll('a')).toHaveLength(0)
     expect(container.textContent).toContain('Loose')
+  })
+
+  // #667: the release found under "look it up", pasted where it's found.
+  it("sets an album's release by hand from its detail", async () => {
+    const { container } = await render()
+    await act(async () => button(container, /^Album 7/).click())
+    await settle()
+    expect(container.textContent).toContain('musicbrainz release')
+    await act(async () => type(container.querySelector<HTMLInputElement>('input[aria-label="MusicBrainz release link or ID"]')!, MBID))
+    await act(async () => button(container, 'Look up').click())
+    await settle()
+    expect(requests.filter((r) => r.method === 'POST').map((r) => [r.path, r.body])).toEqual([
+      ['/hygiene/release-match/7', { reference: MBID }],
+    ])
+    expect(container.textContent).toContain('review before matching')
+    expect(container.textContent).toContain('Abbey Road')
+  })
+
+  it('offers no release for the tracks with no album', async () => {
+    server.tracks = []
+    const { container } = await render()
+    await act(async () => button(container, /^No album/).click())
+    await settle()
+    expect(container.querySelector('input[aria-label="MusicBrainz release link or ID"]')).toBeNull()
+  })
+
+  it("matches an unmatched track to its recording's pasted link, and only an unmatched one", async () => {
+    server.tracks = [
+      { id: 11, title: 'Come Together', artist: 'The Beatles', discNo: 1, trackNo: 1, missing: ['unmatched'], plays: 0, files: [{ id: 21, missing: ['unmatched'] }] },
+      { id: 12, title: 'Something', artist: 'The Beatles', discNo: 1, trackNo: 2, missing: ['label'], plays: 0, files: [{ id: 22, missing: ['label'] }] },
+    ]
+    const { container } = await render()
+    await act(async () => button(container, /^Album 7/).click())
+    await settle()
+    expect([...container.querySelectorAll('button')].filter((b) => b.textContent === 'match')).toHaveLength(1)
+
+    await act(async () => button(container, 'match').click())
+    const field = container.querySelector<HTMLInputElement>('input[aria-label="MusicBrainz recording link or ID"]')!
+    expect(document.activeElement).toBe(field)
+    const search = [...container.querySelectorAll('a')].find((a) => a.textContent === 'Search MusicBrainz')!
+    expect(new URL(search.getAttribute('href')!).searchParams.get('query')).toBe('recording:"Come Together" AND artist:"The Beatles"')
+
+    await act(async () => type(field, `https://musicbrainz.org/recording/${MBID}`))
+    await act(async () => button(container, 'Match').click())
+    await settle()
+    expect(requests.filter((r) => r.method === 'POST').map((r) => [r.path, r.body])).toEqual([
+      ['/hygiene/manual-match/11', { reference: `https://musicbrainz.org/recording/${MBID}` }],
+    ])
+    expect(container.querySelector('input[aria-label="MusicBrainz recording link or ID"]')).toBeNull()
+    expect(container.textContent).toContain('matched')
+  })
+
+  it('cancels a match without asking anything', async () => {
+    server.tracks = [
+      { id: 11, title: 'Come Together', artist: 'The Beatles', discNo: 1, trackNo: 1, missing: ['unmatched'], plays: 0, files: [{ id: 21, missing: ['unmatched'] }] },
+    ]
+    const { container } = await render()
+    await act(async () => button(container, /^Album 7/).click())
+    await settle()
+    await act(async () => button(container, 'match').click())
+    await act(async () => button(container, 'Cancel').click())
+    expect(container.querySelector('input[aria-label="MusicBrainz recording link or ID"]')).toBeNull()
+    expect(requests.some((r) => r.path.startsWith('/hygiene/manual-match/'))).toBe(false)
   })
 })

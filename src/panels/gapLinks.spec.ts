@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { albumLinks, picardNote, PICARD_SITE } from './gapLinks'
+import { albumLinks, picardNote, PICARD_SITE, recordingPage, recordingSearch } from './gapLinks'
 
 const MBID = 'B84EE12A-09EF-421B-82DE-0441A926375B'
 
@@ -60,5 +60,27 @@ describe('picardNote', () => {
       expect(note).toMatch(/^Picard is MusicBrainz's free tagger/)
       expect(note).not.toContain('\n')
     }
+  })
+})
+
+describe('recordingSearch (#667)', () => {
+  it("searches MusicBrainz's recordings by the title and the artist, quoting what needs it", () => {
+    const url = new URL(recordingSearch({ title: 'Say "Yes"', artist: 'Elliott Smith' }))
+    expect(url.origin + url.pathname).toBe('https://musicbrainz.org/search')
+    expect(url.searchParams.get('query')).toBe('recording:"Say \\"Yes\\"" AND artist:"Elliott Smith"')
+    expect(url.searchParams.get('type')).toBe('recording')
+    expect(url.searchParams.get('method')).toBe('advanced')
+  })
+
+  it('searches by the title alone without an artist', () => {
+    expect(new URL(recordingSearch({ title: 'Untitled', artist: null })).searchParams.get('query')).toBe('recording:"Untitled"')
+  })
+})
+
+describe('recordingPage (#667)', () => {
+  it("links a recording's page by its ID, and nothing for anything else", () => {
+    expect(recordingPage(MBID)).toBe('https://musicbrainz.org/recording/b84ee12a-09ef-421b-82de-0441a926375b')
+    expect(recordingPage('mb-studio')).toBeNull()
+    expect(recordingPage(null)).toBeNull()
   })
 })

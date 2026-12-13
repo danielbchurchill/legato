@@ -47,6 +47,22 @@ export function albumLinks(album: LinkAlbum, { localPicard }: { localPicard: boo
   }
 }
 
+/* ---- A track's recording (#667) --------------------------------------------- */
+
+export type LinkTrack = { title: string; artist: string | null | undefined }
+
+/** MusicBrainz's search for a track's recording, by its title and artist,
+ * for Lookups to confirm and anywhere a recording's ID is pasted. */
+export function recordingSearch(track: LinkTrack): string {
+  const query = [`recording:${phrase(track.title)}`, track.artist ? `artist:${phrase(track.artist)}` : null].filter(Boolean).join(' AND ')
+  return `https://musicbrainz.org/search?${new URLSearchParams({ query, type: 'recording', method: 'advanced' })}`
+}
+
+/** A recording's page on MusicBrainz, or null for anything that isn't an ID. */
+export function recordingPage(mbid: string | null | undefined): string | null {
+  return mbid && MBID.test(mbid) ? `https://musicbrainz.org/recording/${mbid.toLowerCase()}` : null
+}
+
 /** The one line under the links that says what Picard is. */
 export function picardNote({ opensRelease, localPicard }: { opensRelease: boolean; localPicard: boolean }): string {
   if (opensRelease) return "Picard is MusicBrainz's free tagger. With it open on this computer, the link loads this release into it."
