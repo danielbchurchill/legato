@@ -4,13 +4,16 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccountContext, type AccountUser } from '../auth/accountContext'
 import { ToastProvider } from '../ui/Toast'
-import { DEFAULT_GAP_VIEW, libraryFolderOf, type WorklistItem } from './healthData'
+import { DEFAULT_GAP_VIEW, forgotWords, libraryFolderOf, type WorklistItem } from './healthData'
+import { closeDeleteRequest, usePendingDelete } from './trashApi'
 import { Worklist } from './Worklists'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-/* Missing files (#666): a rescan says when it fails, of the folder the
- * file is really in. */
+/* Missing files (#666): a missing copy whose track has another on the disk
+ * can be forgotten, one or every one; the track's last copy offers the
+ * track's delete; and a rescan says when it fails, of the folder the file
+ * is really in. */
 
 const ws = vi.hoisted(() => ({ handlers: new Map<string, Set<(payload?: unknown) => void>>() }))
 
@@ -33,14 +36,16 @@ vi.mock('../hooks/useWs', () => ({
 }))
 
 const OWNER: AccountUser = { role: 'owner', provider: 'local', displayName: null, email: null }
+const LEGACY: AccountUser = { role: 'legacy', provider: 'github', displayName: 'Sam', email: null }
 
-const missing = (fileId: number, nodeId: number, nodeTitle: string, filePath: string): WorklistItem => ({
+const missing = (fileId: number, nodeId: number, nodeTitle: string, filePath: string, copiesOnDisk?: number): WorklistItem => ({
   type: 'missing_file',
   fileId,
   filePath,
   nodeId,
   nodeTitle,
   missingSince: '2026-12-01 10:00:00',
+  ...(copiesOnDisk == null ? {} : { copiesOnDisk }),
 })
 
 let worklist: WorklistItem[]
@@ -50,9 +55,9 @@ let root: Root | null = null
 
 beforeEach(() => {
   worklist = [
-    missing(1, 10, 'Harbour Lights', '/music/Night Ferry/01 Harbour Lights.mp3'),
-    missing(2, 11, 'Tide', '/music/Night Ferry/02 Tide.mp3'),
-    missing(3, 12, 'Lantern', '/music/Night Ferry/03 Lantern.flac'),
+    missing(1, 10, 'Harbour Lights', '/music/Night Ferry/01 Harbour Lights.mp3', 1),
+    missing(2, 11, 'Tide', '/music/Night Ferry/02 Tide.mp3', 1),
+    missing(3, 12, 'Lantern', '/music/Night Ferry/03 Lantern.flac', 0),
   ]
   requests = []
   answers = {}
@@ -82,16 +87,30 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  act(() => closeDeleteRequest())
   act(() => root?.unmount())
   root = null
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
 
+/* The dialog holds itself mounted through its 120ms exit (Dialog.tsx). */
+async function dialogGone() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  })
+}
+
 async function settle() {
   await act(async () => {
     for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0))
   })
+}
+
+const pending: { title: string | null } = { title: null }
+function PendingDelete() {
+  pending.title = usePendingDelete()?.title ?? null
+  return null
 }
 
 async function mount(user: AccountUser | null) {
@@ -107,6 +126,7 @@ async function mount(user: AccountUser | null) {
           ToastProvider,
           null,
           createElement(Worklist, { kind: 'missing', gapView: DEFAULT_GAP_VIEW, onGapViewChange: () => undefined, onFocusNode: () => undefined }),
+          createElement(PendingDelete),
         ),
       ),
     ),
@@ -136,9 +156,82 @@ function emit(name: string, payload: unknown) {
   })
 }
 
+const posts = () => requests.filter((r) => r.method === 'POST').map((r) => r.path)
+
+describe('a missing copy', () => {
+  it("is forgotten at once when its track has another copy, and the track's last copy offers the track's delete", async () => {
+    await mount(OWNER)
+    expect(document.body.textContent).toContain('The track plays another copy.')
+    expect(document.body.textContent).toContain("The track's only copy.")
+    expect(buttons().filter((b) => b === 'Forget')).toHaveLength(2)
+
+    answers['POST /hygiene/missing-files/1/forget'] = { status: 200, body: { fileId: 1 } }
+    worklist = worklist.filter((i) => i.type !== 'missing_file' || i.fileId !== 1)
+    await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Forget')!.click())
+    await settle()
+    expect(posts()).toEqual(['/hygiene/missing-files/1/forget'])
+    expect(document.body.textContent).not.toContain('Harbour Lights')
+
+    await click('Delete track')
+    expect(pending.title).toBe('Lantern')
+    expect(posts()).toEqual(['/hygiene/missing-files/1/forget'])
+  })
+
+  it("says why it wasn't forgotten", async () => {
+    answers['POST /hygiene/missing-files/1/forget'] = {
+      status: 409,
+      body: { reason: 'back_on_disk', error: "It's back where Legato last saw it. Rescan its folder and it leaves the list." },
+    }
+    await mount(OWNER)
+    await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Forget')!.click())
+    await settle()
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe("It's back where Legato last saw it. Rescan its folder and it leaves the list.")
+    expect(document.body.textContent).toContain('Harbour Lights')
+  })
+
+  it('offers nothing to an account that isn’t the owner, nor to a server too old to say', async () => {
+    await mount(LEGACY)
+    expect(buttons()).toEqual(['Harbour Lights', 'Tide', 'Lantern', 'Rescan /music'])
+    act(() => root?.unmount())
+
+    worklist = [missing(1, 10, 'Harbour Lights', '/music/a.mp3')]
+    await mount(OWNER)
+    expect(buttons()).toEqual(['Harbour Lights', 'Rescan /music'])
+    expect(document.body.textContent).not.toContain('copy')
+  })
+})
+
+describe('forgetting every missing copy', () => {
+  it('asks first, naming the count, and says what happened', async () => {
+    answers['POST /hygiene/missing-files/forget'] = {
+      status: 200,
+      body: { forgotten: 1, skipped: [{ fileId: 2, reason: 'folder_away', error: '' }] },
+    }
+    await mount(OWNER)
+    await click('Forget 2 missing copies')
+    const dialog = document.querySelector('[role="alertdialog"]')!
+    expect(dialog.querySelector('h2')?.textContent).toBe('Forget 2 missing copies?')
+    expect(dialog.textContent).toContain('Nothing on the disk changes')
+    expect(posts()).toEqual([])
+
+    await click('Forget 2')
+    expect(posts()).toEqual(['/hygiene/missing-files/forget'])
+    await dialogGone()
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+    expect(document.body.textContent).toContain('1 missing copy forgotten.')
+    expect(document.body.textContent).toContain("1 was left: it's back where it was, or on a drive that isn't connected.")
+  })
+
+  it("isn't offered for one", async () => {
+    worklist = [missing(1, 10, 'Harbour Lights', '/music/a.mp3', 1)]
+    await mount(OWNER)
+    expect(buttons()).not.toContain('Forget 1 missing copy')
+  })
+})
+
 describe('rescanning', () => {
   it('rescans only the folder a file is in, and comes back from "Rescanning…" when the scan ends or fails', async () => {
-    worklist = [missing(1, 10, 'Old Song', '/music old/old.mp3')]
+    worklist = [missing(1, 10, 'Old Song', '/music old/old.mp3', 0)]
     answers['POST /scan'] = { status: 200, body: { jobIds: [5] } }
     await mount(OWNER)
     expect(buttons()).toContain('Rescan /music old')
@@ -182,5 +275,18 @@ describe('the words and the folder match', () => {
     expect(libraryFolderOf('/Musical/f.flac', folders)).toBeNull()
     expect(libraryFolderOf('/Music', folders)).toBeNull()
     expect(libraryFolderOf('/x.flac', [{ id: 5, path: '/' }])?.id).toBe(5)
+  })
+
+  it('says how forgetting every missing copy went', () => {
+    expect(forgotWords({ forgotten: 44, skipped: [] })).toEqual({
+      title: 'forgotten',
+      description: '44 missing copies forgotten. Their tracks play the copies that are left.',
+    })
+    expect(forgotWords({ forgotten: 0, skipped: [{ fileId: 1, reason: 'back_on_disk', error: '' }, { fileId: 2, reason: 'folder_away', error: '' }] }))
+      .toEqual({
+        title: 'nothing forgotten',
+        description: "2 were left: they're back where they were, or on a drive that isn't connected. Rescan their folders instead.",
+      })
+    expect(forgotWords({ forgotten: 0, skipped: [] }).title).toBe('nothing to forget')
   })
 })

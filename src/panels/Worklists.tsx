@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
+import { useAccount } from '../auth/accountContext'
 import { useWsEvent } from '../hooks/useWs'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
+import { AlertDialog } from '../ui/Dialog'
 import { StatusDot, type Status } from '../ui/StatusDot'
 import { TextField } from '../ui/TextField'
 import { useTouchLayout } from '../ui/touchLayout'
-import { formatDuration, NO_VALUE } from '../ui/format'
+import { formatCount, formatDuration, NO_VALUE, plural } from '../ui/format'
+import { useToast } from '../ui/toastContext'
 import { BackRow } from '../shell/SidePanel'
 import type { WorklistKind } from '../shell/panels'
 import { useGraph } from '../canvas/graphContext'
@@ -14,6 +17,10 @@ import { useReconnectEpoch } from '../connect/reconnect'
 import { fileFactList, playsAfterMergeLine, type DuplicateFile, type DuplicatePair } from './duplicates'
 import { decisionLine } from './artistLineWords'
 import {
+  forgetAllQuestion,
+  forgetMissingCopies,
+  forgetMissingFile,
+  forgotWords,
   formatDiffValue,
   formatWhen,
   libraryFolderOf,
@@ -27,6 +34,7 @@ import {
 } from './healthData'
 import { MetadataGaps } from './MetadataGaps'
 import { TitledContext } from './titledContext'
+import { requestDelete } from './trashApi'
 import { Card, Heading, Quiet } from './worklistParts'
 
 /* The worklists Library health opens: each a page with a way back, a title
@@ -241,12 +249,22 @@ type Rescan = { epoch: number; failed: string | null }
 /* Missing files (#666). A rescan reads a folder again: a file back where it
  * was leaves the list, and one that's gone for good stays, because a file
  * that's only away (an unplugged drive) has to keep its plays for when it's
- * back. */
+ * back. So the owner gets a way out for each: a missing copy whose track
+ * still has another on the disk is forgotten (its plays move to that copy),
+ * and the track's last copy offers the track's own delete, which lists the
+ * file as already gone. After a duplicate clean-up, one button forgets
+ * every missing copy at once, after a question that names the count. */
 function MissingFiles({ onFocusNode }: { onFocusNode: (id: number) => void }) {
   const touch = useTouchLayout()
-  const { data } = useWorklist()
+  const toast = useToast()
+  const owner = useAccount()?.role === 'owner'
+  const { data, reload } = useWorklist()
   const [roots, setRoots] = useState<LibraryRoot[]>([])
   const [rescans, setRescans] = useState<Record<number, Rescan>>({})
+  const [forgetting, setForgetting] = useState<ReadonlySet<number>>(new Set())
+  const [problems, setProblems] = useState<Record<number, string>>({})
+  const [asking, setAsking] = useState(false)
+  const [forgettingAll, setForgettingAll] = useState(false)
   // Again after an outage (#119), when folders may have been added or
   // removed elsewhere.
   const reconnects = useReconnectEpoch()
@@ -272,6 +290,7 @@ function MissingFiles({ onFocusNode }: { onFocusNode: (id: number) => void }) {
   useWsEvent(['scan:error'], (payload) => rescanEnded(payload, 'The scan stopped.'))
 
   const items = (data ?? []).filter((i): i is MissingItem => i.type === 'missing_file' || i.type === 'wont_decode')
+  const forgettable = items.filter((i) => i.type === 'missing_file' && (i.copiesOnDisk ?? 0) > 0)
   // The folders the listed files live under, each the deepest library
   // folder that holds one.
   const affected = roots.filter((root) => items.some((item) => libraryFolderOf(item.filePath, roots)?.id === root.id))
@@ -295,11 +314,43 @@ function MissingFiles({ onFocusNode }: { onFocusNode: (id: number) => void }) {
     if (failed != null) setRescans((current) => ({ ...current, [root.id]: { epoch: reconnects, failed } }))
   }
 
+  const forget = async (item: MissingItem) => {
+    setForgetting((ids) => new Set(ids).add(item.fileId))
+    setProblems((current) => {
+      const next = { ...current }
+      delete next[item.fileId]
+      return next
+    })
+    const result = await forgetMissingFile(item.fileId)
+    setForgetting((ids) => {
+      const next = new Set(ids)
+      next.delete(item.fileId)
+      return next
+    })
+    if (!result.ok) setProblems((current) => ({ ...current, [item.fileId]: result.error }))
+    reload()
+  }
+
+  const forgetAll = async () => {
+    setForgettingAll(true)
+    const result = await forgetMissingCopies()
+    setForgettingAll(false)
+    setAsking(false)
+    toast.show(result.ok ? forgotWords(result.value) : { title: "couldn't forget them", description: result.error })
+    reload()
+  }
+
+  const question = forgetAllQuestion(forgettable.length)
   return (
     <>
       <Heading title="Missing files" count={data ? items.length : null}>
         Legato can't find or read these files where it last saw them. A drive that's unplugged shows up here too.
       </Heading>
+      {owner && forgettable.length > 1 && (
+        <Button variant="secondary" className="mb-[10px] self-start" onClick={() => setAsking(true)}>
+          {`Forget ${plural(forgettable.length, 'missing copy', 'missing copies')}`}
+        </Button>
+      )}
       <div className="flex flex-col gap-[10px]">
         {items.map((item) => (
           <Card key={item.fileId} className="gap-[4px]">
@@ -322,6 +373,15 @@ function MissingFiles({ onFocusNode }: { onFocusNode: (id: number) => void }) {
             </span>
             {item.type === 'wont_decode' && (
               <span className="text-small [overflow-wrap:anywhere] text-[var(--color-ink-2)]">{item.error}</span>
+            )}
+            {item.type === 'missing_file' && item.copiesOnDisk != null && (
+              <MissingCopyAction
+                item={item}
+                owner={owner}
+                busy={forgetting.has(item.fileId)}
+                problem={problems[item.fileId] ?? null}
+                onForget={() => void forget(item)}
+              />
             )}
           </Card>
         ))}
@@ -352,6 +412,59 @@ function MissingFiles({ onFocusNode }: { onFocusNode: (id: number) => void }) {
             )
           })}
         </div>
+      )}
+      <AlertDialog
+        open={asking}
+        onCancel={() => setAsking(false)}
+        onConfirm={() => void forgetAll()}
+        title={question.title}
+        description={question.description}
+        confirmLabel={forgettingAll ? 'Forgetting…' : `Forget ${formatCount(forgettable.length)}`}
+        destructive
+        busy={forgettingAll}
+        className="w-[min(420px,calc(100vw-32px))]"
+      />
+    </>
+  )
+}
+
+/* Under a missing file: whether its track has another copy on the disk,
+ * and for the owner, the way out that follows from it. */
+function MissingCopyAction({
+  item,
+  owner,
+  busy,
+  problem,
+  onForget,
+}: {
+  item: Extract<WorklistItem, { type: 'missing_file' }>
+  owner: boolean
+  busy: boolean
+  problem: string | null
+  onForget: () => void
+}) {
+  const another = (item.copiesOnDisk ?? 0) > 0
+  return (
+    <>
+      <div className="flex items-center justify-between gap-[8px]">
+        <span className="text-small text-[var(--color-ink-2)]">
+          {another ? 'The track plays another copy.' : "The track's only copy."}
+        </span>
+        {owner &&
+          (another ? (
+            <Button variant="secondary" size="sm" disabled={busy} onClick={onForget}>
+              {busy ? 'Forgetting…' : 'Forget'}
+            </Button>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={() => requestDelete({ kind: 'track', id: item.nodeId, title: item.nodeTitle })}>
+              Delete track
+            </Button>
+          ))}
+      </div>
+      {problem && (
+        <p role="alert" className="text-small [overflow-wrap:anywhere] text-[var(--color-bad)]">
+          {problem}
+        </p>
       )}
     </>
   )

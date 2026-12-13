@@ -3,7 +3,7 @@ import { useWsEvent } from '../hooks/useWs'
 import { useCoalescedWsEvent } from '../hooks/useCoalescedWsEvent'
 import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
-import { formatCount } from '../ui/format'
+import { formatCount, plural } from '../ui/format'
 import type { DbInspectorSnapshot } from './DatabaseInspector'
 import type { LineDecision } from './artistLineWords'
 
@@ -24,7 +24,18 @@ export type WorklistItem =
       candidateTitle: string
     }
   | { type: 'enrichment_flag'; nodeId: number; nodeTitle: string; note: string | null; updatedAt: string }
-  | { type: 'missing_file'; fileId: number; filePath: string; nodeId: number; nodeTitle: string; missingSince: string }
+  | {
+      type: 'missing_file'
+      fileId: number
+      filePath: string
+      nodeId: number
+      nodeTitle: string
+      missingSince: string
+      /** How many of the track's other files are on the disk (#666): one or
+       * more and this one can be forgotten, none and it's the track's last
+       * copy. Absent from a server older than #666. */
+      copiesOnDisk?: number
+    }
   | { type: 'wont_decode'; fileId: number; filePath: string; nodeId: number; nodeTitle: string; error: string; updatedAt: string }
 
 export type TagWriteStatus = 'pending_review' | 'approved' | 'written' | 'failed' | 'reverted'
@@ -215,6 +226,55 @@ export function useWorklist() {
 }
 
 /* ---- Missing files (#666) ------------------------------------------------------ */
+
+/** POST /hygiene/missing-files/forget: how many missing copies went, and
+ * each one left because it's back on the disk or its folder is away. */
+export type ForgetAllOutcome = { forgotten: number; skipped: { fileId: number; reason: string; error: string }[] }
+
+type Answer<T> = { ok: true; value: T } | { ok: false; error: string }
+
+async function post<T>(path: string): Promise<Answer<T>> {
+  let response: Response
+  try {
+    response = await fetch(`${API}${path}`, { method: 'POST' })
+  } catch {
+    return { ok: false, error: "Couldn't reach Legato." }
+  }
+  const body = (await response.json().catch(() => null)) as { error?: string } | null
+  if (response.ok) return { ok: true, value: body as T }
+  return { ok: false, error: body?.error ?? `Legato answered ${response.status}.` }
+}
+
+/** Takes one missing copy out of the library; its track has another. */
+export const forgetMissingFile = (fileId: number) => post<unknown>(`/hygiene/missing-files/${fileId}/forget`)
+
+/** Every missing copy whose track has another on the disk, worked out by
+ * the server when it runs. */
+export const forgetMissingCopies = () => post<ForgetAllOutcome>('/hygiene/missing-files/forget')
+
+/** The question "Forget N missing copies" asks. */
+export function forgetAllQuestion(count: number): { title: string; description: string } {
+  return {
+    title: `Forget ${plural(count, 'missing copy', 'missing copies')}?`,
+    description:
+      "Each is a file Legato can't find any more, of a track that still has another copy on the disk. Legato forgets them and moves their plays to the copies that are left. Nothing on the disk changes, and this can't be undone.",
+  }
+}
+
+/** The toast after forgetting every missing copy. */
+export function forgotWords({ forgotten, skipped }: ForgetAllOutcome): { title: string; description: string } {
+  const said: string[] = []
+  if (forgotten > 0) said.push(`${plural(forgotten, 'missing copy', 'missing copies')} forgotten. Their tracks play the copies that are left.`)
+  if (skipped.length > 0) {
+    said.push(
+      skipped.length === 1
+        ? "1 was left: it's back where it was, or on a drive that isn't connected. Rescan its folder instead."
+        : `${skipped.length} were left: they're back where they were, or on a drive that isn't connected. Rescan their folders instead.`,
+    )
+  }
+  if (said.length === 0) return { title: 'nothing to forget', description: 'Every missing file is the last copy of its track.' }
+  return { title: forgotten > 0 ? 'forgotten' : 'nothing forgotten', description: said.join(' ') }
+}
 
 /** The library folder a file is in: the deepest one whose path leads to it
  * a whole folder at a time, so "/Music Old/a.flac" isn't in "/Music". A
