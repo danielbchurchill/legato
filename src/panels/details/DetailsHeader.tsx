@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { Button } from '../../ui/Button'
 import { CoverArt } from '../../ui/CoverArt'
 import { Equaliser } from '../../ui/Equaliser'
@@ -39,6 +40,12 @@ import { canPlayOutward, startOutward } from '../../canvas/outward'
  * between an album and its tracks keeps the very same image element where
  * it was (TrackAlbum). The words fade into place instead.
  *
+ * The playing track's cover (#674) starts at the panel's full content width
+ * with the words under it, and collapses into this header as the tab
+ * scrolls (heroCollapse.ts lays it out). It's the same small image element,
+ * with the full-size image over it once that has loaded, so leaving for the
+ * album keeps the image that was there.
+ *
  * A person (#637; DESIGN.md, "People") has no image slot: the 24px kind
  * line ("person · producer · player", their roles, most tracks first), the
  * name in text-display and a mono line of totals 4px under it. A person
@@ -57,6 +64,11 @@ export type DetailsHeaderProps = {
   works: PersonWorksData | null
   /** The node shown is the playing track. */
   playing: boolean
+  /** The cover opens to the full width and collapses as the tab scrolls:
+   * the playing track, or the one before it while the next one loads. */
+  hero: boolean
+  /** The header under the breadcrumb, for the collapse. */
+  headerRef: Ref<HTMLDivElement>
   playback: Playback
   wide: boolean
   tabs: readonly DetailsTab[]
@@ -91,6 +103,8 @@ export function DetailsHeader({
   albumTracks,
   works,
   playing,
+  hero,
+  headerRef,
   playback,
   wide,
   tabs,
@@ -115,16 +129,20 @@ export function DetailsHeader({
   const next = at >= 0 && albumTracks && at < albumTracks.length - 1 ? albumTracks[at + 1] : null
 
   return (
-    <>
-      <div className="mt-[8px] flex shrink-0 items-stretch gap-[12px]">
+    // Over the top of the tab while the hero is open, which it lies on.
+    <div ref={headerRef} className={`flex shrink-0 flex-col ${hero ? 'relative z-[1]' : ''}`}>
+      <div data-hero className="mt-[8px] flex shrink-0 items-stretch gap-[12px]">
         {photo && (
-          <CoverArt
-            nodeId={coverId}
-            size="thumb"
-            radius={node.type === 'artist' || person ? 'round' : 'art'}
-            alt={`Cover art for ${node.title}`}
-            className={`self-start ${wide ? 'size-[120px]' : 'size-[96px]'}`}
-          />
+          <div data-hero-cover className={`relative shrink-0 self-start ${wide ? 'size-[120px]' : 'size-[96px]'}`}>
+            <CoverArt
+              nodeId={coverId}
+              size="thumb"
+              radius={node.type === 'artist' || person ? 'round' : 'art'}
+              alt={`Cover art for ${node.title}`}
+              className="size-full"
+            />
+            {hero && <CoverArt nodeId={coverId} size="full" absent="none" style={{ position: 'absolute', inset: 0 }} />}
+          </div>
         )}
         <div ref={words} data-hero-words className={`flex min-w-0 flex-1 flex-col justify-center gap-[2px] ${photo ? '' : 'px-[4px]'}`}>
           <div className="flex min-h-[24px] items-center gap-[6px] text-small text-[var(--color-ink-2)]">
@@ -184,7 +202,7 @@ export function DetailsHeader({
         onChange={onTabChange}
         className="mt-[12px] w-full border-b border-[var(--color-line)]"
       />
-    </>
+    </div>
   )
 }
 
