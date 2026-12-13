@@ -523,7 +523,7 @@ describe("a recording matched by hand from Library health (#272)", () => {
       url: `/api/v1/hygiene/manual-match/${track!.recordingId}`,
       payload: { reference: `https://musicbrainz.org/recording/${mbid}` },
     });
-    expect(res.statusCode).toBe(204);
+    expect(res.statusCode).toBe(200);
 
     await applyTagWrite(track!.path, { mbRecordingId: "5b11f4ce-a62d-471e-81fc-a69a8278c7da" });
     await scanFile(db, rootId, track!.path);

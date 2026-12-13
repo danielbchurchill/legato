@@ -95,6 +95,12 @@ export function hygieneRoutes(db: Database) {
     // #272: a no-match item has no candidates to resolve, so the person
     // pastes the recording's MusicBrainz link instead. This is the only
     // place that lookup happens, so MusicBrainz is asked only on that click.
+    //
+    // #667: a track's details and the gaps list paste one too, matched or
+    // not. The answer says which recording the track is on now: a recording
+    // that already had the ID takes its files (applyMatch), and whoever
+    // showed the old one follows it there. A client from before this took
+    // any 2xx as done, so a body changes nothing for it.
     app.post<{ Params: { nodeId: string }; Body: { reference?: string } | undefined }>(
       "/hygiene/manual-match/:nodeId",
       async (request, reply) => {
@@ -118,8 +124,8 @@ export function hygieneRoutes(db: Database) {
           return { error: result.error };
         }
 
-        broadcast("hygiene:changed", { nodeId });
-        reply.code(204);
+        broadcast("hygiene:changed", { nodeId: result.nodeId });
+        return { nodeId: result.nodeId, mbid: result.mbid, merged: result.nodeId !== nodeId };
       },
     );
 

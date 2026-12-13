@@ -129,7 +129,8 @@ describe("POST /hygiene/manual-match/:nodeId (#272)", () => {
       reference: `https://musicbrainz.org/recording/${MBID}`,
     });
 
-    expect(res.statusCode).toBe(204);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ nodeId, mbid: MBID, merged: false });
     expect(mbClient.lookupRecording).toHaveBeenCalledWith(MBID);
     expect(db.prepare("SELECT mbid FROM nodes WHERE id = ?").get(nodeId)).toEqual({ mbid: MBID });
     expect(db.prepare("SELECT match_source, match_confidence FROM files WHERE recording_node_id = ?").get(nodeId)).toEqual({
@@ -145,7 +146,8 @@ describe("POST /hygiene/manual-match/:nodeId (#272)", () => {
 
     const res = await inject("POST", `/hygiene/manual-match/${nodeId}`, { reference: `  ${MBID.toUpperCase()} ` });
 
-    expect(res.statusCode).toBe(204);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ nodeId, mbid: MERGED_INTO });
     expect(mbClient.lookupRecording).toHaveBeenCalledWith(MBID);
     expect(db.prepare("SELECT mbid FROM nodes WHERE id = ?").get(nodeId)).toEqual({ mbid: MERGED_INTO });
   });
@@ -189,6 +191,47 @@ describe("POST /hygiene/manual-match/:nodeId (#272)", () => {
 
     expect(res.statusCode).toBe(502);
     expect(db.prepare("SELECT mbid FROM nodes WHERE id = ?").get(nodeId)).toEqual({ mbid: null });
+  });
+
+  // #667: a track's details paste an ID whether or not the track is matched.
+  it("moves a track that's already matched onto the recording pasted", async () => {
+    const nodeId = makeRecording("Matched Wrongly");
+    db.prepare("UPDATE nodes SET mbid = ? WHERE id = ?").run(MERGED_INTO, nodeId);
+    mocked(mbClient.lookupRecording).mockResolvedValue({ mbid: MBID, title: "Matched Wrongly" });
+
+    const res = await inject("POST", `/hygiene/manual-match/${nodeId}`, { reference: MBID });
+
+    expect(res.json()).toEqual({ nodeId, mbid: MBID, merged: false });
+    expect(db.prepare("SELECT mbid FROM nodes WHERE id = ?").get(nodeId)).toEqual({ mbid: MBID });
+    expect(db.prepare("SELECT recording_mbid FROM matches_by_hand").all()).toEqual([{ recording_mbid: MBID }]);
+  });
+
+  // #667: applyMatch folds a track into a recording that already has the ID,
+  // and whoever showed the old one follows the answer there.
+  it("says which recording the track landed on when one already had the ID", async () => {
+    const existing = makeRecording("Come Together");
+    db.prepare("UPDATE nodes SET mbid = ? WHERE id = ?").run(MBID, existing);
+    const nodeId = makeRecording("Come Together (copy)");
+    const fileId = (db.prepare("SELECT id FROM files WHERE recording_node_id = ?").get(nodeId) as { id: number }).id;
+    mocked(mbClient.lookupRecording).mockResolvedValue({ mbid: MBID, title: "Come Together" });
+
+    const res = await inject("POST", `/hygiene/manual-match/${nodeId}`, { reference: `https://musicbrainz.org/recording/${MBID}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ nodeId: existing, mbid: MBID, merged: true });
+    expect(db.prepare("SELECT recording_node_id AS node FROM files WHERE id = ?").get(fileId)).toEqual({ node: existing });
+  });
+
+  it("follows a track whose only file is missing", async () => {
+    const existing = makeRecording("Come Together");
+    db.prepare("UPDATE nodes SET mbid = ? WHERE id = ?").run(MBID, existing);
+    const nodeId = makeRecording("Gone");
+    db.prepare("UPDATE files SET missing_since = datetime('now') WHERE recording_node_id = ?").run(nodeId);
+    mocked(mbClient.lookupRecording).mockResolvedValue({ mbid: MBID, title: "Come Together" });
+
+    const res = await inject("POST", `/hygiene/manual-match/${nodeId}`, { reference: MBID });
+
+    expect(res.json()).toEqual({ nodeId: existing, mbid: MBID, merged: true });
   });
 
   it("refuses a node that isn't a recording", async () => {
