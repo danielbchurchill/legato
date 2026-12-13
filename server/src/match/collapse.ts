@@ -191,8 +191,10 @@ async function tryAcoustidMatch(db: Database, file: FileRow): Promise<boolean> {
 // every file — freshly scanned, rescanned, or inserted directly by a test
 // — passes through before it could ever be selected as someone else's
 // candidate, so writing it here keeps the index self-healing without
-// needing every caller to duplicate the normalization.
-function tryFuzzyMatch(db: Database, file: FileRow): boolean {
+// needing every caller to duplicate the normalization. Issue #682: the
+// recompute's path pass (scan/pathTagsPass.ts) runs it too, for a stored
+// file the path has just given a title or artist.
+export function tryFuzzyMatch(db: Database, file: FileRow): boolean {
   const tags = parseTagsRaw(file.tags_raw);
   if (!tags?.title || !tags?.artist) return false;
 
