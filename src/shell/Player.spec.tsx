@@ -83,6 +83,7 @@ function renderPlayer(
           onSetVolume: noop,
           onNext: noop,
           onPrevious: noop,
+          onStop: noop,
           onToggleShuffle: noop,
           onCycleRepeat: noop,
           ...overrides,
@@ -148,7 +149,8 @@ describe('Player streaming label (#185)', () => {
 describe('Player in a narrow bar', () => {
   const buttons = (container: HTMLElement) => [...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))
 
-  it('keeps the cover, the whole transport and the scrubber at the narrowest desktop window', () => {
+  // #670: stop goes before the cover, so this window is as it was before it.
+  it('keeps the cover, the transport but stop, and the scrubber at the narrowest desktop window', () => {
     const container = renderPlayer(null, undefined, computeShellLayout(1100, 700, { leftOpen: true, rightOpen: true }))
     expect(buttons(container)).toEqual([
       "Show the playing track's details",
@@ -173,6 +175,55 @@ describe('Player in a narrow bar', () => {
   })
 })
 
+// #670: stop, after next and before repeat, empties the queue.
+describe('Player stop', () => {
+  const buttons = (container: HTMLElement) => [...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))
+  const stop = (container: HTMLElement) => container.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')
+
+  it('sits after next and before repeat', () => {
+    expect(buttons(renderPlayer(null))).toEqual([
+      "Show the playing track's details",
+      'Shuffle off',
+      'Previous track',
+      'Play',
+      'Next track',
+      'Stop',
+      'Repeat off',
+      "The playing track's details",
+      'Volume, 100%',
+    ])
+  })
+
+  it('stops, filled as play and pause are', () => {
+    const onStop = vi.fn()
+    const container = renderPlayer(null, undefined, undefined, false, { onStop })
+    const button = stop(container)!
+    expect(button.querySelector('rect')!.getAttribute('fill')).toBe('currentColor')
+    act(() => button.click())
+    expect(onStop).toHaveBeenCalledOnce()
+  })
+
+  it('can be pressed while the queue is busy, when the rest of the transport waits', () => {
+    const onStop = vi.fn()
+    const container = renderPlayer(null, undefined, undefined, false, { onStop, queueBusy: true })
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Next track"]')!.disabled).toBe(true)
+    expect(stop(container)!.disabled).toBe(false)
+    act(() => stop(container)!.click())
+    expect(onStop).toHaveBeenCalledOnce()
+  })
+
+  it('stays once queue and volume have gone, and goes before the cover', () => {
+    const withoutQueue = computeShellLayout(1150, 1024, { leftOpen: true, rightOpen: true })
+    expect(withoutQueue.playerParts.queueAndVolume).toBe(false)
+    expect(stop(renderPlayer(null, undefined, withoutQueue))).not.toBeNull()
+    document.body.innerHTML = ''
+
+    const narrowest = computeShellLayout(1100, 700, { leftOpen: true, rightOpen: true })
+    expect(narrowest.playerParts.cover).toBe(true)
+    expect(stop(renderPlayer(null, undefined, narrowest))).toBeNull()
+  })
+})
+
 // #449, Legato v4 (#635): the cover opens and closes the playing track's
 // details, as info does.
 describe('Player cover', () => {
@@ -187,8 +238,8 @@ describe('Player cover', () => {
     ['the whole bar', computeShellLayout(1440, 1024, { leftOpen: false, rightOpen: false })],
     ['a compact bar', computeShellLayout(1400, 1024, { leftOpen: true, rightOpen: true })],
     ['a bar without the title', computeShellLayout(1250, 1024, { leftOpen: true, rightOpen: true })],
-    ['a bar without queue and volume', computeShellLayout(1120, 1024, { leftOpen: true, rightOpen: true })],
-    ['the narrowest desktop window', computeShellLayout(1100, 700, { leftOpen: true, rightOpen: true })],
+    ['a bar without queue and volume', computeShellLayout(1150, 1024, { leftOpen: true, rightOpen: true })],
+    ['the narrowest desktop window, without stop', computeShellLayout(1100, 700, { leftOpen: true, rightOpen: true })],
   ]
 
   it.each(widths)("toggles the playing track's details in %s", (_, layout) => {
@@ -298,6 +349,7 @@ describe('Player geometry', () => {
     expect(width('Previous track')).toBe(px(geometry.PLAYER_SKIP_SIZE))
     expect(width('Play')).toBe(px(geometry.PLAYER_PLAY_SIZE))
     expect(width('Next track')).toBe(px(geometry.PLAYER_SKIP_SIZE))
+    expect(width('Stop')).toBe(px(geometry.PLAYER_STOP_SIZE))
     expect(width('Repeat off')).toBe(px(geometry.PLAYER_REPEAT_SIZE))
     expect(width("The playing track's details")).toBe(px(geometry.PLAYER_QUEUE_SIZE))
     expect(width('Volume, 100%')).toBe(px(geometry.PLAYER_VOLUME_SIZE))

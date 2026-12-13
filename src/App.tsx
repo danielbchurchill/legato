@@ -806,6 +806,7 @@ function Workspace({
             onSetVolume={playback.setVolume}
             onNext={playback.next}
             onPrevious={playback.previous}
+            onStop={playback.stop}
             onToggleShuffle={playback.toggleShuffle}
             onCycleRepeat={() => void updateSettings({ repeatMode: NEXT_REPEAT_MODE[repeatMode] })}
           />

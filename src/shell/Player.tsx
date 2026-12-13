@@ -34,6 +34,7 @@ import {
   PLAYER_SCRUBBER_GAP,
   PLAYER_SHUFFLE_SIZE,
   PLAYER_SKIP_SIZE,
+  PLAYER_STOP_SIZE,
   PLAYER_TIME_WIDTH,
   PLAYER_TRANSPORT_GAP,
   PLAYER_VOLUME_SIZE,
@@ -43,7 +44,8 @@ import {
  * the free space. It replaces the 514×121 transport dock.
  *
  * Left to right: the cover, title over artist, the transport over its
- * scrubber, then the info and volume buttons. The cover, the title and info
+ * scrubber, then the info and volume buttons. The transport is shuffle,
+ * previous, play/pause, next, stop and repeat (#670). The cover, the title and info
  * all open the details panel on the playing track, and close it again from
  * there (Legato v4, #635; #449 made the cover a way in, #451 the title);
  * the artist goes to the artist (#451). Up next is the playing track's
@@ -224,6 +226,8 @@ type PlayerProps = {
   onSetVolume: (value: number) => void
   onNext: () => void
   onPrevious: () => void
+  /** #670: stops playback and empties the queue, back to the idle pill. */
+  onStop: () => void
   onToggleShuffle: () => void
   onCycleRepeat: () => void
 }
@@ -247,6 +251,7 @@ export function Player({
   onSetVolume,
   onNext,
   onPrevious,
+  onStop,
   onToggleShuffle,
   onCycleRepeat,
 }: PlayerProps) {
@@ -392,6 +397,14 @@ export function Player({
             onClick={onNext}
             tooltipPlacement="top"
           />
+          {/* #670: stop empties the queue, and the bar gives way to the idle
+           * pill. Filled, as play and pause are. It stays enabled while the
+           * queue is busy: it waits its turn behind whatever is running and
+           * a second press does nothing more, and a stop pressed during a
+           * long start or a rebuild is the one worth having. */}
+          {parts.stop && (
+            <IconButton icon="square" label="Stop" size={PLAYER_STOP_SIZE} filled onClick={onStop} tooltipPlacement="top" />
+          )}
           {/* Repeat-one gets a "1" badge: on/off is the wash, but all vs one
            * needs a mark of its own. */}
           {parts.shuffleAndRepeat && (
