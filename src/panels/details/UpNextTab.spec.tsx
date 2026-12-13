@@ -3,7 +3,8 @@
 // Up next and the queue as a route (#639): a row's number is an accent badge
 // while the map numbers its stop, pointing at a row rings its stop on the
 // map, and pointing at a badge on the map washes its row. The numbers sit in
-// one column three digits wide (#669).
+// one column three digits wide, and play outward's rows are never lit
+// (#669).
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -155,6 +156,16 @@ describe('up next while playing outward (#640)', () => {
     const head = container.querySelector('li[aria-label^="Step"]')!
     expect((head.firstElementChild as HTMLElement).style.width).toBe(`${NUMBER_COLUMN}px`)
     expect(head.querySelector('.bg-\\[image\\:var\\(--accent-fill\\)\\]')).not.toBeNull()
+  })
+
+  it('keeps its rows’ numbers plain while the route is on, and the steps’ badges lit (#669)', () => {
+    act(() => setOutwardForTest(station(7)))
+    const container = render(outward())
+    act(() => setRouteShown([0, 1, 2, 3]))
+    const trackRows = rows(container).filter((row) => row.querySelector('[data-position]'))
+    expect(trackRows.map((row) => row.querySelector('[data-position]')!.hasAttribute('data-lit')).every((l) => !l)).toBe(true)
+    expect(trackRows[0]!.querySelector('[data-position]')!.className).toContain('bg-[var(--color-wash-2)]')
+    expect(container.querySelector('li[aria-label^="Step"] .bg-\\[image\\:var\\(--accent-fill\\)\\]')).not.toBeNull()
   })
 
   it('heads nothing once the queue comes from somewhere else', () => {

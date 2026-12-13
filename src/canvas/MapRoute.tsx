@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type Sigma from 'sigma'
+import type { QueueSource } from '../playback/usePlayback'
 
 /* The queue as a route (Legato v4, #639): up next, drawn across the map.
  * DESIGN.md, "Legato v4" › The queue as a route.
@@ -17,6 +18,9 @@ import type Sigma from 'sigma'
  * badge plays that entry. The route redraws when the queue changes, and
  * never animates in.
  *
+ * While play outward fills the queue, its steps' badges are the map's
+ * numbers, so the route's stops are 3px accent dots instead (#669).
+ *
  * Drawn on the map's overlay layers (Canvas.tsx), from the positions sigma
  * already holds, on every frame sigma draws. */
 
@@ -32,13 +36,22 @@ const LINE_ALPHA = 0.95
 /** A queued track on the route: its place in up next and its node. */
 export type RouteStop = { index: number; key: string; badge: boolean }
 
+/** Whether the route numbers its stops for a queue from `source`: not while
+ * play outward fills it, since its steps' badges are numbers on the map
+ * already, and two sets would read as one. */
+export function routeNumbered(source: QueueSource | null | undefined): boolean {
+  return source?.kind !== 'outward'
+}
+
 /** The route through a queue: the line's nodes in order, from the playing
  * node, and the stops it marks, up to the queue's ninth place. `drawn` says
- * whether the map draws a node. */
+ * whether the map draws a node; `numbered`, whether a stop is a badge or a
+ * dot (routeNumbered). */
 export function routeStops(
   playingKey: string | null,
   queue: readonly string[],
   drawn: (key: string) => boolean,
+  numbered = true,
 ): { line: string[]; stops: RouteStop[] } {
   const line: string[] = []
   if (playingKey != null && drawn(playingKey)) line.push(playingKey)
@@ -48,15 +61,18 @@ export function routeStops(
     const key = queue[index]!
     if (!drawn(key)) continue
     line.push(key)
-    stops.push({ index, key, badge: true })
+    stops.push({ index, key, badge: numbered })
   }
   return { line, stops }
 }
 
 /** Whether up next's row at `index` shows its number in an accent badge:
- * a row whose stop the map is numbering (`shown`, from useRouteShown). */
-export function rowLit(index: number, shown: ReadonlySet<number>): boolean {
-  return index < ROUTE_STOPS && shown.has(index)
+ * a row whose stop the map is drawing (`shown`, from useRouteShown), while
+ * the route numbers its stops (`numbered`, routeNumbered). Up next asks for
+ * itself rather than waiting on the map's next frame, so a queue that
+ * becomes play outward's never lights a row for a frame. */
+export function rowLit(index: number, shown: ReadonlySet<number>, numbered: boolean): boolean {
+  return numbered && index < ROUTE_STOPS && shown.has(index)
 }
 
 export type ScreenPoint = { x: number; y: number }
@@ -148,8 +164,9 @@ export function drawRouteLine(
   ctx.restore()
 }
 
-/** Badges, dots and the hovered row's ring, on the layer over the dots.
- * Later stops first, so where two share a node the lower number shows. */
+/** Badges, or play outward's dots, and the hovered row's ring, on the
+ * layer over the dots. Later stops first, so where two share a node the
+ * lower number shows. */
 export function drawRouteMarks(
   ctx: CanvasRenderingContext2D,
   stops: readonly DrawnStop[],

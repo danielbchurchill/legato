@@ -1,16 +1,19 @@
 // The queue as a route (#639): stops in order from the playing node, hidden
 // tracks skipped with their numbers kept, nine numbered stops and nothing
-// after (#669), a badge under the pointer, and a stop played from the map.
+// after (#669), dots in place of numbers for play outward's queue, a badge
+// under the pointer, and a stop played from the map.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BADGE_RADIUS,
   ROUTE_STOPS,
+  STOP_DOT_RADIUS,
   badgeAt,
   clipSegment,
   drawRouteLine,
   drawRouteMarks,
   getRouteHover,
   playUpNext,
+  routeNumbered,
   routeStops,
   rowLit,
   setRouteHover,
@@ -63,6 +66,26 @@ describe('the route through a queue', () => {
     expect(routeStops('p', ['a', 'b'], all).stops.map((s) => s.index)).toEqual([0, 1])
     expect(routeStops('p', [], all)).toEqual({ line: ['p'], stops: [] })
   })
+
+  it('numbers no stop of play outward’s queue, whose steps carry the numbers', () => {
+    const { line, stops } = routeStops('p', ['a', 'b', 'c'], all, false)
+    expect(line).toEqual(['p', 'a', 'b', 'c'])
+    expect(stops.map((s) => [s.index, s.badge])).toEqual([
+      [0, false],
+      [1, false],
+      [2, false],
+    ])
+  })
+})
+
+describe('whether the route numbers its stops', () => {
+  it('does for every queue but play outward’s', () => {
+    expect(routeNumbered(null)).toBe(true)
+    expect(routeNumbered(undefined)).toBe(true)
+    expect(routeNumbered({ kind: 'release', nodeId: 1 })).toBe(true)
+    expect(routeNumbered({ kind: 'library' })).toBe(true)
+    expect(routeNumbered({ kind: 'outward', nodeId: 1, name: 'Tidewater', reach: 'links' })).toBe(false)
+  })
 })
 
 const stop = (index: number, x: number, y: number, badge = true): DrawnStop => ({ index, key: `k${index}`, badge, x, y, radius: 1.5 })
@@ -98,6 +121,21 @@ describe('drawing the marks', () => {
     expect(texts).toEqual(['fillText(9,30,10.5)', 'fillText(2,20,10.5)', 'fillText(1,10,10.5)'])
     // The ring: 8px badge + 3px out, round stop 1.
     expect(calls).toContain(`arc(20,10,${BADGE_RADIUS + 3},0,${Math.PI * 2})`)
+  })
+
+  it('draws play outward’s stops as dots with no numbers', () => {
+    const calls: string[] = []
+    const ctx = new Proxy(
+      {},
+      {
+        get: (_, name) => (name === 'canvas' ? {} : (...args: unknown[]) => calls.push(`${String(name)}(${args.join(',')})`)),
+        set: () => true,
+      },
+    ) as unknown as CanvasRenderingContext2D
+    drawRouteMarks(ctx, [stop(0, 10, 10, false), stop(1, 20, 10, false)], { accent: '#a0f', onAccent: '#111' }, null)
+    expect(calls.filter((c) => c.startsWith('fillText'))).toEqual([])
+    expect(calls).toContain(`arc(10,10,${STOP_DOT_RADIUS},0,${Math.PI * 2})`)
+    expect(calls).toContain(`arc(20,10,${STOP_DOT_RADIUS},0,${Math.PI * 2})`)
   })
 })
 
@@ -147,10 +185,15 @@ describe('the dashed line', () => {
 describe('up next’s badges', () => {
   it('light where the map numbers the stop', () => {
     const shown = new Set([0, 2, 11])
-    expect(rowLit(0, shown)).toBe(true)
-    expect(rowLit(1, shown)).toBe(false)
+    expect(rowLit(0, shown, true)).toBe(true)
+    expect(rowLit(1, shown, true)).toBe(false)
     // Past the ninth, the route has ended.
-    expect(rowLit(11, shown)).toBe(false)
+    expect(rowLit(11, shown, true)).toBe(false)
+  })
+
+  it('stay plain for play outward’s queue, whatever the map draws', () => {
+    const shown = new Set([0, 1, 2])
+    expect([0, 1, 2].map((i) => rowLit(i, shown, false))).toEqual([false, false, false])
   })
 })
 

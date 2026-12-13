@@ -23,7 +23,7 @@ import { NodePlayingHalo } from './NodePlayingHalo'
 import { SelectionRing } from './SelectionRing'
 import { MapPills, MapToolbar } from './MapChrome'
 import { createFollowAlong, followAfter, type FollowTarget } from './followAlong'
-import { badgeAt, createOverlayCanvas, drawRouteLine, drawRouteMarks, getRouteHover, playUpNext, routeStops, setRouteHover, setRouteShown, subscribeRouteHover, type DrawnStop } from './MapRoute'
+import { badgeAt, createOverlayCanvas, drawRouteLine, drawRouteMarks, getRouteHover, playUpNext, routeNumbered, routeStops, setRouteHover, setRouteShown, subscribeRouteHover, type DrawnStop } from './MapRoute'
 import { LINES_UNDER_TRAIL, drawTrailLine, drawTrailRings, trailNodes, trailSummary, useTrailSessions, type TrailPoint } from './MapTrail'
 import { MiniMap } from './MiniMap'
 import { drawOutwardLinks, drawOutwardMarks, indexGraph, outwardMarks, useOutward, type OutwardMarks } from './outward'
@@ -680,7 +680,7 @@ type Props = {
   onHoldNode?: (id: number) => void
   /** "details ›" on the node card: opens the right-hand details panel. */
   onOpenDetails: () => void
-  playback: Pick<ReturnType<typeof usePlayback>, 'playNode' | 'playAlbum' | 'playTracks' | 'queueTracks' | 'status' | 'queueBusy' | 'upNext' | 'next'>
+  playback: Pick<ReturnType<typeof usePlayback>, 'playNode' | 'playAlbum' | 'playTracks' | 'queueTracks' | 'status' | 'queueBusy' | 'upNext' | 'queueSource' | 'next'>
   onStats?: (stats: { nodes: number; edges: number }) => void
   /** Settings "hover-dim": a held hover focuses the hovered node's
    * neighbourhood the way a selection focuses a cluster. */
@@ -954,12 +954,13 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   // The playing node's key while the map follows it: its label draws first.
   const followLabelKeyRef = useRef<string | null>(null)
   // What the route and the trail draw (#639), read on every frame: the
-  // route's playing node and queue, and the trail's tracks, oldest first.
+  // route's playing node and queue, whether it numbers its stops (#669),
+  // and the trail's tracks, oldest first.
   // And #640's: play outward's rings, badges and links, the path's chain
   // and stops, and the selection's rings. `dimLines` is the trail's or a
   // path's: every other line at 60%.
   const modesDrawRef = useRef<{
-    route: { playing: string | null; queue: string[] } | null
+    route: { playing: string | null; queue: string[]; numbered: boolean } | null
     trail: number[] | null
     playing: string | null
     outward: OutwardMarks | null
@@ -2018,7 +2019,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         drawTrailRings(over, [...visited.values()], colors.ink2)
       }
       if (modes.route) {
-        const { line, stops } = routeStops(modes.route.playing, modes.route.queue, (key) => drawnAt(key) != null)
+        const { line, stops } = routeStops(modes.route.playing, modes.route.queue, (key) => drawnAt(key) != null, modes.route.numbered)
         drawRouteLine(under, line.map((key) => drawnAt(key)!), colors, renderer.getDimensions())
         routeDrawn = stops.map((stop) => ({ ...stop, ...drawnAt(stop.key)! }))
         const hover = getRouteHover()
@@ -2746,6 +2747,9 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   const routeOn = mapMode?.route ?? false
   const trailOn = mapMode?.trail != null
   const upNext = playback.upNext
+  // While play outward fills the queue, its steps' badges are the map's
+  // only numbers, and the route's stops are dots (#669).
+  const routeNumbers = routeNumbered(playback.queueSource)
   // #640: play outward, the path between two and a selection of several.
   // A selection, a path or a station draws on the desktop's map and the
   // phone's alike; the phone has no bar or pills until its tools do.
@@ -2769,7 +2773,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     const dimLines = trailOn || pathDrawn != null
     const chain = pathDrawn ? chainSteps(pathDrawn, graphIndex) : []
     modesDrawRef.current = {
-      route: routeOn ? { playing: playingKey, queue: upNext.map((entry) => nodeKey(entry.recordingNodeId)) } : null,
+      route: routeOn ? { playing: playingKey, queue: upNext.map((entry) => nodeKey(entry.recordingNodeId)), numbered: routeNumbers } : null,
       trail: trailOn ? trailNodes(trailSessions, playingId) : null,
       playing: playingKey,
       outward: outwardShown ? outwardMarks(outwardShown.walk, nodeKey) : null,
@@ -2787,7 +2791,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     pathLabelKeysRef.current = stops
     if (dimmed !== dimLines || relabel) rendererRef.current?.refresh()
     else rendererRef.current?.scheduleRender()
-  }, [routeOn, trailOn, upNext, playingId, trailSessions, outwardShown, pathDrawn, selection, graphIndex])
+  }, [routeOn, trailOn, upNext, routeNumbers, playingId, trailSessions, outwardShown, pathDrawn, selection, graphIndex])
 
   // A path, once it's drawn, is framed whole as focusNodes frames a set,
   // and nothing is selected: the pill names it instead of a card. A camera

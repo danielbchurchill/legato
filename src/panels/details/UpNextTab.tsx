@@ -6,7 +6,7 @@ import { Kbd } from '../../ui/Kbd'
 import { MOD_KEY_LABEL } from '../../shell/keys'
 import { formatClock, formatDuration, NO_VALUE } from '../../ui/format'
 import { useGraph } from '../../canvas/graphContext'
-import { getRouteHover, playUpNext, rowLit, setRouteHover, useRouteHover, useRouteShown } from '../../canvas/MapRoute'
+import { getRouteHover, playUpNext, routeNumbered, rowLit, setRouteHover, useRouteHover, useRouteShown } from '../../canvas/MapRoute'
 import { useOutward, type OutwardStep } from '../../canvas/outward'
 import type { QueueEntry, usePlayback } from '../../playback/usePlayback'
 import { sourceLine, usePlaylistName } from '../queueSource'
@@ -32,7 +32,9 @@ import { Empty } from './Empty'
  * While play outward fills the queue (#640), the line reads "outward from
  * …" with "N so far" at the right, and a 30px header starts each step: an
  * accent badge with the step's number, in the rows' number column, and what
- * it is ("this album", "more from Bob Dylan"). */
+ * it is ("this album", "more from Bob Dylan"). Its rows' numbers stay
+ * plain, route or no route, so the steps' are the only accent numbers
+ * (#669). */
 
 /** The number column: as wide as a three-digit badge in mono 11 with its
  * 5px sides. */
@@ -58,6 +60,8 @@ export function UpNextTab({
   const [dropAt, setDropAt] = useState<number | null>(null)
   const routeShown = useRouteShown()
   const routeHover = useRouteHover()
+  // Play outward's queue has the steps' numbers; the route numbers none.
+  const numbered = routeNumbered(playback.queueSource)
   // #640: the station filling this queue, while it's the queue's source.
   const station = useOutward()
   const source = playback.queueSource
@@ -136,7 +140,7 @@ export function UpNextTab({
               count={playback.upNext.length}
               artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
               busy={playback.queueBusy}
-              lit={rowLit(i, routeShown)}
+              lit={rowLit(i, routeShown, numbered)}
               pointed={routeHover?.from === 'map' && routeHover.index === i}
               dropTarget={dropAt === i && dragFrom !== i}
               onPlay={() => void jumpTo(i)}

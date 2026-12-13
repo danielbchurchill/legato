@@ -5,6 +5,7 @@ import { IconButton } from '../ui/IconButton'
 import { formatClock, formatDuration, NO_VALUE } from '../ui/format'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { useGraph } from '../canvas/graphContext'
+import { routeNumbered, rowLit, useRouteShown } from '../canvas/MapRoute'
 import { setOutwardReach, stopOutward, useOutward, type OutwardReach, type OutwardStep } from '../canvas/outward'
 import { Tabs } from '../ui/Tabs'
 import { Empty } from '../panels/details/Empty'
@@ -27,10 +28,12 @@ import { slotShift, stepHeads, targetAt } from './upNextSteps'
  * #644). A 36px line names where the queue came from as the desktop's does
  * (sourceLine: "playing from Highway 61 Revisited", or "replaying tonight"
  * for a session from History), with the count and the length in mono and
- * clear at the right. Then 52px rows: the position in an accent badge at
- * the end of the desktop's 30px number column, so the covers line up at 9,
- * 10 and 100 (#669), a 40px cover, the title (16px) over the artist, the
- * mono length.
+ * clear at the right. Then 52px rows: the position in a wash-2 badge at the
+ * end of the desktop's 30px number column, so the covers line up at 9, 10
+ * and 100 (#669), a 40px cover, the title (16px) over the artist, the mono
+ * length. A position is lit, its badge the accent's, only where the
+ * desktop's would be: while the map's route numbers its stop (MapRoute's
+ * rowLit), which it never does for play outward's queue.
  *
  * While play outward fills the queue (#640), the line reads "outward from
  * …" with "N so far" at the right; under it, its reach as an xs segmented
@@ -126,6 +129,9 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
   const station = useOutward()
   const source = playback.queueSource
   const outward = source?.kind === 'outward' && station?.origin === source.nodeId ? station : null
+  // The rows the map's route numbers, as the desktop's up next lights them.
+  const routeShown = useRouteShown()
+  const numbered = routeNumbered(source)
   const reduced = usePrefersReducedMotion()
   const [pending, setPending] = useState<Pending | null>(null)
   const [lifted, setLifted] = useState<number | null>(null)
@@ -450,6 +456,7 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
                 count={entries.length}
                 artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
                 busy={queueBusy}
+                lit={rowLit(i, routeShown, numbered)}
                 lifted={lifted === i}
                 open={open === i}
                 onPlay={() => void jumpTo(i)}
@@ -510,6 +517,8 @@ type UpNextRowProps = {
   count: number
   artist: string | null
   busy: boolean
+  /** The map's route numbers this row's stop: its badge is the accent's. */
+  lit: boolean
   lifted: boolean
   open: boolean
   onPlay: () => void
@@ -517,7 +526,7 @@ type UpNextRowProps = {
   onRemove: () => void
 }
 
-function UpNextRow({ entry, index, count, artist, busy, lifted, open, onPlay, onMove, onRemove }: UpNextRowProps) {
+function UpNextRow({ entry, index, count, artist, busy, lit, lifted, open, onPlay, onMove, onRemove }: UpNextRowProps) {
   return (
     <li
       data-index={index}
@@ -536,7 +545,10 @@ function UpNextRow({ entry, index, count, artist, busy, lifted, open, onPlay, on
           <span
             aria-hidden="true"
             data-position
-            className="mono inline-flex h-[18px] min-w-[18px] items-center justify-center justify-self-end rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]"
+            data-lit={lit || undefined}
+            className={`mono inline-flex h-[18px] min-w-[18px] items-center justify-center justify-self-end rounded-full px-[5px] text-[11px] leading-none ${
+              lit ? 'bg-[image:var(--accent-fill)] text-[var(--color-on-accent)]' : 'bg-[var(--color-wash-2)] text-[var(--color-ink-2)]'
+            }`}
           >
             {index + 1}
           </span>
