@@ -2,6 +2,7 @@ import type { Database } from "../sqlite.js";
 import { libraryRevision } from "../libraryRevision.js";
 import type { Ref } from "./model.js";
 import { playedAt, playTotal, singlePlay } from "../playCounts.js";
+import { earliest, firstReleaseYearSql } from "../entities/originalYears.js";
 
 /* #468: the cards read from plays and the albums table.
  *
@@ -233,44 +234,87 @@ function waiting(db: Database, played: Set<number>): { albums: WaitingRow[]; tot
 
 export type Decade = { decade: number; albums: number };
 
-/** Your albums by the decade of their earliest track, and how many have
- *  no year at all. */
-export function decades(db: Database): { decades: Decade[]; undated: number } {
+/** #672: every album's earliest and latest year its tracks first came out,
+ *  and whose it is. Recompute keeps them (entities/originalYears.ts); the
+ *  album's MusicBrainz first release is folded in again here, since one
+ *  that lands after the recompute would otherwise wait for the next scan.
+ *  An album recompute hasn't reached since migration 0068 has its own
+ *  years meanwhile. */
+function albumOriginalYears(db: Database): { artist: number | null; first: number | null; last: number | null }[] {
   const rows = db
     .prepare(
-      `SELECT CASE WHEN al.year_min BETWEEN 1000 AND 9999 THEN (al.year_min / 10) * 10 END AS decade, COUNT(*) AS albums
-         FROM albums al JOIN nodes n ON n.id = al.node_id AND n.type = 'release'
-        GROUP BY decade ORDER BY decade`,
+      `SELECT al.primary_artist_node_id AS artist,
+              COALESCE(al.original_year_min, al.year_min) AS first,
+              COALESCE(al.original_year_max, al.original_year_min, al.year_max, al.year_min) AS last,
+              ${firstReleaseYearSql("al.node_id")} AS firstRelease
+         FROM albums al JOIN nodes n ON n.id = al.node_id AND n.type = 'release'`,
     )
-    .all() as { decade: number | null; albums: number }[];
+    .all() as { artist: number | null; first: number | null; last: number | null; firstRelease: number | null }[];
+  const year = (y: number | null) => (y != null && y >= 1000 && y <= 9999 ? y : null);
+  // Folding a later date in is a min, so it applies to both ends: the
+  // latest track can't have come out after the album first did.
+  return rows.map((r) => ({
+    artist: r.artist,
+    first: earliest(year(r.first), year(r.firstRelease)),
+    last: earliest(year(r.last), year(r.firstRelease)),
+  }));
+}
+
+/** Your albums by the decade their earliest track first came out, and how
+ *  many have no year at all. */
+export function decades(db: Database): { decades: Decade[]; undated: number } {
+  const counts = new Map<number, number>();
+  let undated = 0;
+  for (const { first } of albumOriginalYears(db)) {
+    if (first == null) undated++;
+    else counts.set(Math.floor(first / 10) * 10, (counts.get(Math.floor(first / 10) * 10) ?? 0) + 1);
+  }
   return {
-    decades: rows.filter((r): r is Decade => r.decade != null),
-    undated: rows.find((r) => r.decade == null)?.albums ?? 0,
+    decades: [...counts].sort((a, b) => a[0] - b[0]).map(([decade, albums]) => ({ decade, albums })),
+    undated,
   };
 }
 
 export type CareerRow = { artist: Ref; first: number; last: number; albums: number; focus: number[] };
 
-/** The artists whose albums span the most years, ten or more. */
+/** The artists whose albums span the most years, ten or more, by when
+ *  their music first came out, so a reissue doesn't stretch a career. */
 export function careers(db: Database): CareerRow[] {
-  return (
-    db
-      .prepare(
-        `SELECT a.id AS id, a.title AS title, MIN(al.year_min) AS first, MAX(COALESCE(al.year_max, al.year_min)) AS last,
-                COUNT(*) AS albums
-           FROM albums al JOIN nodes a ON a.id = al.primary_artist_node_id AND a.type = 'artist'
-          WHERE al.year_min BETWEEN 1000 AND 9999
-          GROUP BY al.primary_artist_node_id
-         HAVING albums >= 2 AND last - first >= 10
-          ORDER BY last - first DESC, albums DESC, a.id
-          LIMIT ${ROWS}`,
-      )
-      .all() as { id: number; title: string; first: number; last: number; albums: number }[]
-  ).map((r) => ({
-    artist: { id: r.id, title: r.title, type: "artist" },
-    first: r.first,
-    last: r.last,
-    albums: r.albums,
-    focus: [r.id],
-  }));
+  const spans = new Map<number, { first: number; last: number; albums: number }>();
+  for (const { artist, first, last } of albumOriginalYears(db)) {
+    if (artist == null || first == null) continue;
+    const span = spans.get(artist);
+    const end = last ?? first;
+    if (!span) spans.set(artist, { first, last: end, albums: 1 });
+    else {
+      span.first = Math.min(span.first, first);
+      span.last = Math.max(span.last, end);
+      span.albums++;
+    }
+  }
+  // The longest first, and names for only as many as could be shown: an
+  // album's artist is always an artist node, but one merged away since the
+  // recompute has none.
+  const long = [...spans]
+    .filter(([, s]) => s.albums >= 2 && s.last - s.first >= 10)
+    .sort(([a, x], [b, y]) => y.last - y.first - (x.last - x.first) || y.albums - x.albums || a - b)
+    .slice(0, ROWS * 4);
+  if (long.length === 0) return [];
+  const names = new Map(
+    (
+      db
+        .prepare(`SELECT id, title FROM nodes WHERE type = 'artist' AND id IN (${long.map(() => "?").join(",")})`)
+        .all(...long.map(([id]) => id)) as { id: number; title: string }[]
+    ).map((r) => [r.id, r.title]),
+  );
+  return long
+    .filter(([id]) => names.has(id))
+    .slice(0, ROWS)
+    .map(([id, s]) => ({
+      artist: { id, title: names.get(id)!, type: "artist" },
+      first: s.first,
+      last: s.last,
+      albums: s.albums,
+      focus: [id],
+    }));
 }

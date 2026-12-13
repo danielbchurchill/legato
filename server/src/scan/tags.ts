@@ -33,6 +33,15 @@ export type NormalizedTags = {
   // pressed" and "when was this music made" routinely disagree, and
   // whichever one wins a merged field is lost for good.
   pressingDate: string | null;
+  // #672: when the music first came out, as a tagger writes it apart from
+  // the date. originalDate is ID3v2.4's TDOR and Vorbis's ORIGINALDATE, and
+  // releaseDate already prefers it. originalYear is a bare year: ID3v2.3's
+  // TORY and TXXX:originalyear, Vorbis and MP4's ORIGINALYEAR, which is how
+  // Picard tags an ID3v2.3 file, since 2.3 has no TDOR. Nothing read it
+  // before #672. Both keys are written even when null, which is how
+  // scan/originalYears.ts tells a file read since from one it reads again.
+  originalDate: string | null;
+  originalYear: number | null;
   bpm: number | null;
   label: string | null;
   releaseType: string | null;
@@ -89,6 +98,8 @@ export function normalizeTags(common: ICommonTagsResult, format: IFormat): Norma
     // TDRC/YEAR-only ID3 tag).
     releaseDate: common.originalDate ?? common.releaseDate ?? common.date ?? (common.year != null ? String(common.year) : null),
     pressingDate: common.date ?? null,
+    originalDate: common.originalDate ?? null,
+    originalYear: validYear(common.originalYear),
     bpm: common.bpm ?? null,
     label: common.labels?.[0] ?? null,
     releaseType: common.releaseType?.[0] ?? null,
@@ -106,6 +117,12 @@ export function normalizeTags(common: ICommonTagsResult, format: IFormat): Norma
 
 function emptyToNull(list: string[]): string[] | null {
   return list.length > 0 ? list : null;
+}
+
+// music-metadata parses a year tag with parseInt, so "unknown" comes back as
+// NaN and "0000" as 0. A year is four digits, as a date's leading year is.
+function validYear(year: number | undefined): number | null {
+  return year != null && Number.isInteger(year) && year >= 1000 && year <= 9999 ? year : null;
 }
 
 export type ParsedFile = {

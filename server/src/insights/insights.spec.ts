@@ -407,6 +407,17 @@ describe("Sounds alike", () => {
     expect(titles(rows[0]!.artists).sort()).toEqual(["Nick Drake", "Vashti Bunyan"]);
   });
 
+  it("says the decade a reissue first came out (#672)", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Nick Drake", "Pink Moon", { year: 2013, originalYear: 1972, genre: ["folk"], tracks: 3 });
+    lib.album("Vashti Bunyan", "Just Another Diamond Day", { year: 2000, firstRelease: "1970-12-01", genre: ["folk"], tracks: 3 });
+    lib.aggregate();
+    recomputeInsights(db);
+    libraryChanged();
+    const rows = soundsAlike(db, loadModel(db));
+    expect(rows.map((r) => r.shared)).toEqual([["folk", "1970s"]]);
+  });
+
   it("never pairs artists who are already connected", () => {
     const { id } = ready();
     const model = loadModel(db);
@@ -587,5 +598,58 @@ describe("Library shape and careers", () => {
       ["Bob Dylan", 1966, 1997],
       ["George Harrison", 1970, 1987],
     ]);
+  });
+
+  // #672: a reissue counts from when it first came out, by each kind of
+  // original date: its files' ORIGINALYEAR, and its album's MusicBrainz
+  // first release. ORIGINALDATE is the album's own year already
+  // (scan/tags.ts), and entities/originalYears.spec.ts covers all three.
+  it("counts a reissue in the decade it first came out", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Nick Drake", "Pink Moon", { year: 2013, originalYear: 1972 });
+    lib.album("Nick Drake", "Bryter Layter", { year: 2013, firstRelease: "1971-03-01" });
+    lib.album("Nick Drake", "Five Leaves Left", { year: 2013 });
+    lib.aggregate();
+    expect(decades(db)).toEqual({
+      decades: [
+        { decade: 1970, albums: 2 },
+        { decade: 2010, albums: 1 },
+      ],
+      undated: 0,
+    });
+  });
+
+  it("doesn't stretch a career with a reissue", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Vashti Bunyan", "Just Another Diamond Day", { year: 1970 });
+    lib.album("Vashti Bunyan", "Some Things Just Stick in Your Mind", { year: 2007, originalYear: 1964 });
+    lib.album("Nick Drake", "Pink Moon", { year: 1972 });
+    lib.album("Nick Drake", "Pink Moon (Remastered)", { year: 2013, firstRelease: "1972-02-25" });
+    lib.aggregate();
+    expect(careers(db)).toEqual([]);
+    // A remaster is still a career's end where nothing says otherwise.
+    lib.album("Nick Drake", "Made to Love Magic", { year: 2004 });
+    lib.aggregate();
+    expect(careers(db).map((c) => [c.artist.title, c.first, c.last, c.albums])).toEqual([["Nick Drake", 1972, 2004, 3]]);
+  });
+
+  it("takes a MusicBrainz first release that landed after the recompute, without another", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Nick Drake", "Pink Moon", { year: 1972 });
+    const remaster = lib.album("Nick Drake", "Pink Moon (Remastered)", { year: 2013 });
+    lib.aggregate();
+    expect(careers(db).map((c) => c.artist.title)).toEqual(["Nick Drake"]);
+    lib.firstRelease(remaster.id, "1972-02-25");
+    expect(careers(db)).toEqual([]);
+    expect(decades(db).decades).toEqual([{ decade: 1970, albums: 2 }]);
+  });
+
+  it("reads an album's own years until a recompute has worked out its original ones", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Nick Drake", "Pink Moon", { year: 1972 });
+    lib.album("Nick Drake", "Made to Love Magic", { year: 2004 });
+    lib.aggregate();
+    db.prepare("UPDATE albums SET original_year_min = NULL, original_year_max = NULL").run();
+    expect(careers(db).map((c) => [c.first, c.last])).toEqual([[1972, 2004]]);
   });
 });

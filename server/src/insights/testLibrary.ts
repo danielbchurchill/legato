@@ -63,6 +63,10 @@ export class TestLibrary {
       with?: string[];
       featuring?: string[];
       addedAt?: string;
+      /** #672: a reissue's: the year its files' ORIGINALYEAR says. */
+      originalYear?: number;
+      /** #672: the album's MusicBrainz first-release date. */
+      firstRelease?: string;
     } = {},
   ): { id: number; tracks: number[] } {
     const album = this.node("release", title);
@@ -73,10 +77,18 @@ export class TestLibrary {
       this.db.prepare("INSERT INTO recordings (node_id) VALUES (?)").run(rec);
       this.db
         .prepare(
-          `INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size, duration_ms, genre)
-           VALUES (?, ?, ?, datetime('now'), 0, 200000, ?)`,
+          `INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size, duration_ms, genre, tags_raw)
+           VALUES (?, ?, ?, datetime('now'), 0, 200000, ?, ?)`,
         )
-        .run(rec, this.root, `/test/${rec}.flac`, options.genre ? JSON.stringify(options.genre) : null);
+        .run(
+          rec,
+          this.root,
+          `/test/${rec}.flac`,
+          options.genre ? JSON.stringify(options.genre) : null,
+          options.originalYear != null
+            ? JSON.stringify({ releaseDate: String(options.year ?? ""), originalYear: options.originalYear })
+            : null,
+        );
       this.edge(rec, this.artist(artist), "performed_by");
       for (const other of options.with ?? []) this.edge(rec, this.artist(other), "performed_by");
       for (const guest of options.featuring ?? []) this.edge(rec, this.artist(guest), "featured_artist");
@@ -88,7 +100,18 @@ export class TestLibrary {
       }
       tracks.push(rec);
     }
+    if (options.firstRelease) this.firstRelease(album, options.firstRelease);
     return { id: album, tracks };
+  }
+
+  /** #672: MusicBrainz says `album` first came out on `date`, as an album
+   *  lookup records it (enrich/credits.ts). */
+  firstRelease(album: number, date: string): void {
+    this.db
+      .prepare(
+        "INSERT INTO field_provenance (node_id, field, value, source, confidence) VALUES (?, 'first_release_date', ?, 'musicbrainz', 1)",
+      )
+      .run(album, date);
   }
 
   /** `member` is in `group`. Either may be one of your artists. */

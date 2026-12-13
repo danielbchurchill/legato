@@ -3,6 +3,7 @@ import { writeInChunks } from "../writeInChunks.js";
 import { albumFolder } from "../match/albumIdentity.js";
 import { pickMode } from "./mode.js";
 import { findBridgeMembers, MEMBER_EDGES_SQL, type MemberEdge } from "./bridges.js";
+import { COPY_DATES_SQL, copyOriginalYear, earliest, fileOriginalYears, firstReleaseYears, type CopyDates } from "./originalYears.js";
 
 export type EdgeRef = { fromNode: number; toNode: number };
 
@@ -13,7 +14,19 @@ export type AlbumAggregate = {
   totalDurationMs: number;
   yearMin: number | null;
   yearMax: number | null;
+  /** #672: the earliest and latest year its tracks first came out
+   *  (originalYears.ts), which Insights reads where the others are the
+   *  album's own. */
+  originalYearMin: number | null;
+  originalYearMax: number | null;
 };
+
+/** #672: what the original years are worked out from. `recording` is each
+ *  track's earliest year by its files' tags (fileOriginalYears), and
+ *  `firstRelease` each album's MusicBrainz first-release year. */
+export type OriginalYearSources = { recording: Map<number, number>; firstRelease: Map<number, number> };
+
+const NO_ORIGINALS: OriginalYearSources = { recording: new Map(), firstRelease: new Map() };
 
 export type ArtistAggregate = {
   nodeId: number;
@@ -52,6 +65,7 @@ export function computeAlbumAggregates(
   recordingDurationMs: Map<number, number | null>,
   recordingYear: Map<number, number | null>,
   copyYears: AlbumCopyYears = new Map(),
+  originals: OriginalYearSources = NO_ORIGINALS,
 ): AlbumAggregate[] {
   const recordingsByRelease = new Map<number, number[]>();
   for (const e of appearsOn) {
@@ -73,9 +87,18 @@ export function computeAlbumAggregates(
     // Issue #618: a track with copies on more than one album counts the
     // year its copies on this album carry (albumCopyYears below).
     const ownYears = copyYears.get(releaseNodeId);
-    const years = recordingIds
-      .map((id) => (ownYears?.has(id) ? ownYears.get(id) : recordingYear.get(id)))
-      .filter((y): y is number => y != null && !Number.isNaN(y));
+    const known = (y: number | null | undefined): y is number => y != null && !Number.isNaN(y);
+    const years = recordingIds.map((id) => (ownYears?.has(id) ? ownYears.get(id)!.year : recordingYear.get(id))).filter(known);
+    // #672: and the year it first came out, by the same copies, or else by
+    // all of its files, then this album's MusicBrainz first release.
+    const firstRelease = originals.firstRelease.get(releaseNodeId);
+    const originalYears = recordingIds
+      .map((id) => {
+        const own = ownYears?.get(id);
+        const tagged = own ? own.original : earliest(originals.recording.get(id), recordingYear.get(id));
+        return earliest(tagged, firstRelease);
+      })
+      .filter(known);
 
     const artistCounts = new Map<number, number>();
     for (const id of recordingIds) {
@@ -92,6 +115,8 @@ export function computeAlbumAggregates(
       totalDurationMs,
       yearMin: years.length > 0 ? Math.min(...years) : null,
       yearMax: years.length > 0 ? Math.max(...years) : null,
+      originalYearMin: originalYears.length > 0 ? Math.min(...originalYears) : null,
+      originalYearMax: originalYears.length > 0 ? Math.max(...originalYears) : null,
     });
   }
   return result;
@@ -145,9 +170,10 @@ export function computeArtistAggregates(appearsOn: EdgeRef[], performerEdges: Ed
 }
 
 /** Issue #618: album → track → the year that track's copies on that album
- *  carry, or null when they carry none. Only for tracks with copies on
- *  more than one album. */
-export type AlbumCopyYears = Map<number, Map<number, number | null>>;
+ *  carry, or null when they carry none, and (#672) the earliest year those
+ *  copies say its music came out. Only for tracks with copies on more than
+ *  one album. */
+export type AlbumCopyYears = Map<number, Map<number, { year: number | null; original: number | null }>>;
 
 // Issue #618: a track's year (its released_in edge, match/edges.ts) is the
 // earliest any of its copies carries, the year it first came out, and a
@@ -172,8 +198,8 @@ function albumCopyYears(db: Database, appearsOn: EdgeRef[]): AlbumCopyYears {
   const albumsOf = new Map<number, number[]>();
   for (const e of appearsOn) albumsOf.set(e.fromNode, [...(albumsOf.get(e.fromNode) ?? []), e.toNode]);
   const copiesOf = db.prepare(
-    `SELECT file_path AS path, CASE WHEN json_valid(tags_raw) THEN json_extract(tags_raw, '$.releaseDate') END AS date
-       FROM files WHERE recording_node_id = ? AND missing_since IS NULL`,
+    `SELECT f.file_path AS path, ${COPY_DATES_SQL}
+       FROM files f WHERE f.recording_node_id = ? AND f.missing_since IS NULL`,
   );
   const folderKeys = db.prepare(`SELECT key FROM release_keys WHERE node_id = ? AND key LIKE '["folder",%'`);
   const foldersOf = new Map<number, Set<string>>();
@@ -198,9 +224,11 @@ function albumCopyYears(db: Database, appearsOn: EdgeRef[]): AlbumCopyYears {
   for (const recording of shared) {
     const albums = albumsOf.get(recording);
     if (!albums || albums.length < 2) continue;
-    const copies = (copiesOf.all(recording) as { path: string; date: unknown }[]).map((copy) => ({
+    const copies = (copiesOf.all(recording) as ({ path: string } & CopyDates)[]).map((copy) => ({
       folder: albumFolder(copy.path),
-      year: typeof copy.date === "string" && /^\d{4}/.test(copy.date) ? Number(copy.date.slice(0, 4)) : null,
+      year:
+        typeof copy.releaseDate === "string" && /^\d{4}/.test(copy.releaseDate) ? Number(copy.releaseDate.slice(0, 4)) : null,
+      original: copyOriginalYear(copy),
     }));
     for (const album of albums) {
       const folders = albumFolders(album);
@@ -209,7 +237,10 @@ function albumCopyYears(db: Database, appearsOn: EdgeRef[]): AlbumCopyYears {
       const years = own.map((copy) => copy.year).filter((year): year is number => year != null);
       let byRecording = result.get(album);
       if (!byRecording) result.set(album, (byRecording = new Map()));
-      byRecording.set(recording, years.length > 0 ? Math.min(...years) : null);
+      byRecording.set(recording, {
+        year: years.length > 0 ? Math.min(...years) : null,
+        original: own.reduce<number | null>((min, copy) => earliest(min, copy.original), null),
+      });
     }
   }
   return result;
@@ -367,6 +398,44 @@ export function refreshTrackKeys(db: Database, recordingNodeIds: number[]): void
   for (const { nodeId, keys } of changed) update.run(keys.artist, keys.album, keys.format, nodeId);
 }
 
+/** #672: each track's original year: the earliest of its files' (fileOriginalYears),
+ *  its own year (released_in) and the MusicBrainz first release of every
+ *  album it's on. */
+export function trackOriginalYears(
+  appearsOn: EdgeRef[],
+  recordingYear: Map<number, number | null>,
+  originals: OriginalYearSources,
+): Map<number, number | null> {
+  const out = new Map<number, number | null>();
+  for (const [id, year] of recordingYear) out.set(id, earliest(originals.recording.get(id), year));
+  for (const [id, year] of originals.recording) if (!out.has(id)) out.set(id, year);
+  for (const e of appearsOn) {
+    const firstRelease = originals.firstRelease.get(e.toNode);
+    if (firstRelease != null) out.set(e.fromNode, earliest(out.get(e.fromNode), firstRelease));
+  }
+  return out;
+}
+
+// recordings.original_year, which the similarity features and Sounds alike
+// read after this (similarity/similarity.ts, insights/links.ts). Only the
+// rows whose answer changed are written, as the track keys are.
+function writeTrackOriginalYears(
+  db: Database,
+  appearsOn: EdgeRef[],
+  recordingYear: Map<number, number | null>,
+  originals: OriginalYearSources,
+): void {
+  const wanted = trackOriginalYears(appearsOn, recordingYear, originals);
+  const changed = (
+    db.prepare("SELECT node_id AS nodeId, original_year AS year FROM recordings").all() as { nodeId: number; year: number | null }[]
+  ).flatMap(({ nodeId, year }) => {
+    const want = wanted.get(nodeId) ?? null;
+    return want === year ? [] : [{ nodeId, year: want }];
+  });
+  const update = db.prepare("UPDATE recordings SET original_year = ? WHERE node_id = ?");
+  writeInChunks(db, changed, ({ nodeId, year }) => update.run(year, nodeId));
+}
+
 export function recomputeEntities(db: Database): void {
   // An album's artist is the one the map clusters it under
   // (src/canvas/clusters.ts), which is also how the Library's Artists tab
@@ -406,7 +475,18 @@ export function recomputeEntities(db: Database): void {
     .all() as { nodeId: number; year: number | null }[];
   const recordingYear = new Map(yearRows.map((r) => [r.nodeId, r.year]));
 
-  const albums = computeAlbumAggregates(appearsOn, performedBy, recordingDurationMs, recordingYear, albumCopyYears(db, appearsOn));
+  // #672: when each track and album first came out (originalYears.ts).
+  const originals: OriginalYearSources = { recording: fileOriginalYears(db), firstRelease: firstReleaseYears(db) };
+  writeTrackOriginalYears(db, appearsOn, recordingYear, originals);
+
+  const albums = computeAlbumAggregates(
+    appearsOn,
+    performedBy,
+    recordingDurationMs,
+    recordingYear,
+    albumCopyYears(db, appearsOn),
+    originals,
+  );
   const artists = computeArtistAggregates(appearsOn, performerEdges);
   // Issue #466: a member with no tracks who links two of these artists gets
   // a row with none, which places them on the map (entities/bridges.ts).
@@ -424,14 +504,17 @@ export function recomputeEntities(db: Database): void {
   for (const album of albums) if (!releaseIds.has(album.nodeId)) album.primaryArtistNodeId = null;
 
   const upsertAlbum = db.prepare(
-    `INSERT INTO albums (node_id, primary_artist_node_id, track_count, total_duration_ms, year_min, year_max)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO albums (node_id, primary_artist_node_id, track_count, total_duration_ms, year_min, year_max,
+                         original_year_min, original_year_max)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(node_id) DO UPDATE SET
        primary_artist_node_id = excluded.primary_artist_node_id,
        track_count = excluded.track_count,
        total_duration_ms = excluded.total_duration_ms,
        year_min = excluded.year_min,
        year_max = excluded.year_max,
+       original_year_min = excluded.original_year_min,
+       original_year_max = excluded.original_year_max,
        updated_at = datetime('now')`,
   );
   const upsertArtist = db.prepare(
@@ -446,7 +529,16 @@ export function recomputeEntities(db: Database): void {
   // Issue #281: in pieces (writeInChunks.ts), so recompute's worker never
   // holds the write lock for long.
   writeInChunks(db, albums, (a) =>
-    upsertAlbum.run(a.nodeId, a.primaryArtistNodeId, a.trackCount, a.totalDurationMs, a.yearMin, a.yearMax),
+    upsertAlbum.run(
+      a.nodeId,
+      a.primaryArtistNodeId,
+      a.trackCount,
+      a.totalDurationMs,
+      a.yearMin,
+      a.yearMax,
+      a.originalYearMin,
+      a.originalYearMax,
+    ),
   );
   writeInChunks(db, artists, (a) => upsertArtist.run(a.nodeId, a.trackCount, a.albumCount));
   db.transaction(() => {
