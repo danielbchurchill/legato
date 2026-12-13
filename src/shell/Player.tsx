@@ -398,13 +398,13 @@ export function Player({
             tooltipPlacement="top"
           />
           {/* #670: stop empties the queue, and the bar gives way to the idle
-           * pill. Filled, as play and pause are. It stays enabled while the
-           * queue is busy: it waits its turn behind whatever is running and
-           * a second press does nothing more, and a stop pressed during a
-           * long start or a rebuild is the one worth having. */}
-          {parts.stop && (
-            <IconButton icon="square" label="Stop" size={PLAYER_STOP_SIZE} filled onClick={onStop} tooltipPlacement="top" />
-          )}
+           * pill. Outlined at 1.5 in ink-2, as next and repeat are: play and
+           * pause are filled only because they sit in the ink circle, and a
+           * filled square read heavier than its neighbours. It stays enabled
+           * while the queue is busy: it waits its turn behind whatever is
+           * running and a second press does nothing more, and a stop pressed
+           * during a long start or a rebuild is the one worth having. */}
+          {parts.stop && <IconButton icon="square" label="Stop" size={PLAYER_STOP_SIZE} onClick={onStop} tooltipPlacement="top" />}
           {/* Repeat-one gets a "1" badge: on/off is the wash, but all vs one
            * needs a mark of its own. */}
           {parts.shuffleAndRepeat && (

@@ -152,7 +152,7 @@ import volumeMute from '../assets/icons/volume-mute.svg?raw'
  * stop button and the palette's "Stop". proicons has no stop glyph of its
  * own (its Pause is tagged "stop"; Record Stop is a square in a circle,
  * which reads as recording), and a square is what every player draws. It's
- * a closed shape, so it fills, as play and pause do. */
+ * drawn outlined, as the package has it, like next and repeat beside it. */
 const GLYPHS = {
   add,
   'arrow-left': arrowLeft,
@@ -216,7 +216,7 @@ export type IconName = keyof typeof GLYPHS
  * of the same glyph. Filling an open path (arrow-swap's arrows, add's cross)
  * would flood the space between strokes instead, so `filled` is a no-op for
  * everything else and callers can pass it without checking. */
-const FILLABLE = new Set<IconName>(['play', 'pause', 'heart', 'square'])
+const FILLABLE = new Set<IconName>(['play', 'pause', 'heart'])
 
 type IconProps = {
   name: IconName

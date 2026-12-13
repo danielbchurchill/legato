@@ -194,11 +194,16 @@ describe('Player stop', () => {
     ])
   })
 
-  it('stops, filled as play and pause are', () => {
+  it('stops, outlined in the same ink as next', () => {
     const onStop = vi.fn()
     const container = renderPlayer(null, undefined, undefined, false, { onStop })
     const button = stop(container)!
-    expect(button.querySelector('rect')!.getAttribute('fill')).toBe('currentColor')
+    const rect = button.querySelector('rect')!
+    expect(rect.getAttribute('fill')).toBe('none')
+    expect(rect.getAttribute('stroke')).toBe('currentColor')
+    expect(rect.getAttribute('stroke-width')).toBe('1.5')
+    // The same tone and hover as next; only the size differs, in style.
+    expect(button.className).toBe(container.querySelector('button[aria-label="Next track"]')!.className)
     act(() => button.click())
     expect(onStop).toHaveBeenCalledOnce()
   })

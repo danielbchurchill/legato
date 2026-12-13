@@ -113,13 +113,4 @@ describe('the stop icon', () => {
     expect(rect.getAttribute('stroke')).toBe('currentColor')
     expect(rect.getAttribute('stroke-width')).toBe('1.5')
   })
-
-  it('fills, as play and pause do', () => {
-    const container = document.createElement('div')
-    document.body.appendChild(container)
-    const root = createRoot(container)
-    roots.push(root)
-    act(() => root.render(<Icon name="square" filled />))
-    expect(container.querySelector('rect')!.getAttribute('fill')).toBe('currentColor')
-  })
 })
