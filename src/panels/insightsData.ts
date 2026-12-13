@@ -47,7 +47,6 @@ export type FamilyRow = { artists: Ref[]; total: number; through: Ref[]; focus: 
 export type ConnectedRow = { artist: Ref; artists: number; people: number; focus: number[] }
 export type TogetherRow = { artists: [Ref, Ref]; tracks: number; focus: number[] }
 export type AlikeRow = { artists: [Ref, Ref]; score: number; shared: string[]; focus: number[] }
-export type PlayedRow = { node: Ref; plays: number; by: Ref | null; focus: number[] }
 export type RediscoverRow = { artist: Ref; plays: number; lastPlayed: string; focus: number[] }
 export type WaitingRow = { album: Ref; by: Ref | null; year: number | null; addedAt: string; focus: number[] }
 export type CareerRow = { artist: Ref; first: number; last: number; albums: number; focus: number[] }
@@ -69,8 +68,6 @@ export type Insights =
       recordedTogether: TogetherRow[]
       soundsAlike: AlikeRow[]
       pathSuggestion: { from: Ref; to: Ref } | null
-      mostPlayed: { artists: PlayedRow[]; albums: PlayedRow[]; tracks: PlayedRow[] }
-      onRepeat: PlayedRow[]
       rediscover: RediscoverRow[]
       waiting: { albums: WaitingRow[]; total: number }
       shape: { decades: { decade: number; albums: number }[]; undated: number; labels: { label: Ref; albums: number }[] }
@@ -97,8 +94,6 @@ export type CardId =
   | 'mostConnected'
   | 'islands'
   | 'soundsAlike'
-  | 'mostPlayed'
-  | 'onRepeat'
   | 'rediscover'
   | 'waiting'
   | 'careers'
@@ -115,8 +110,6 @@ export function cardsWithSomethingToSay(insights: ReadyInsights): CardId[] {
     mostConnected: insights.mostConnected.length > 0,
     islands: insights.islands != null,
     soundsAlike: insights.soundsAlike.length > 0,
-    mostPlayed: insights.mostPlayed.artists.length + insights.mostPlayed.albums.length + insights.mostPlayed.tracks.length > 0,
-    onRepeat: insights.onRepeat.length > 0,
     rediscover: insights.rediscover.length > 0,
     waiting: insights.waiting.albums.length > 0,
     careers: insights.careers.length > 0,

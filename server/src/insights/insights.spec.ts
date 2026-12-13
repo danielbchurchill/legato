@@ -410,7 +410,12 @@ describe("Sounds alike", () => {
   it("says the decade a reissue first came out (#672)", () => {
     const lib = new TestLibrary(db);
     lib.album("Nick Drake", "Pink Moon", { year: 2013, originalYear: 1972, genre: ["folk"], tracks: 3 });
-    lib.album("Vashti Bunyan", "Just Another Diamond Day", { year: 2000, firstRelease: "1970-12-01", genre: ["folk"], tracks: 3 });
+    lib.album("Vashti Bunyan", "Just Another Diamond Day", {
+      year: 2000,
+      firstRelease: "1970-12-01",
+      genre: ["folk"],
+      tracks: 3,
+    });
     lib.aggregate();
     recomputeInsights(db);
     libraryChanged();
@@ -503,37 +508,11 @@ describe("How are these connected?", () => {
 });
 
 describe("listening", () => {
-  it("counts the most played artists, albums and tracks", () => {
-    const { lib, albums } = ready();
-    lib.play(albums.pinkMoon.tracks[0]!, 4);
-    lib.play(albums.pinkMoon.tracks[1]!, 2);
-    lib.play(albums.abbeyRoad.tracks[0]!, 3);
-    const { mostPlayed } = listening(db);
-    expect(mostPlayed.artists.map((r) => [r.node.title, r.plays])).toEqual([
-      ["Nick Drake", 6],
-      ["The Beatles", 3],
-    ]);
-    expect(mostPlayed.albums.map((r) => [r.node.title, r.plays, r.by?.title])).toEqual([
-      ["Pink Moon", 6, "Nick Drake"],
-      ["Abbey Road", 3, "The Beatles"],
-    ]);
-    expect(mostPlayed.tracks.map((r) => [r.node.title, r.plays, r.by?.title])).toEqual([
-      ["Pink Moon 1", 4, "Nick Drake"],
-      ["Abbey Road 1", 3, "The Beatles"],
-      ["Pink Moon 2", 2, "Nick Drake"],
-    ]);
-  });
-
+  // #672: Most played and On repeat are History's now (plays/history.ts).
   it("is empty with nothing played", () => {
     ready();
-    const { mostPlayed, onRepeat, rediscover } = listening(db);
-    expect([mostPlayed.artists, mostPlayed.albums, mostPlayed.tracks, onRepeat, rediscover]).toEqual([
-      [],
-      [],
-      [],
-      [],
-      [],
-    ]);
+    const { rediscover } = listening(db);
+    expect(rediscover).toEqual([]);
   });
 
   it("finds artists played a lot and not for months", () => {
@@ -544,14 +523,6 @@ describe("listening", () => {
     const rows = listening(db).rediscover;
     expect(rows.map((r) => [r.artist.title, r.plays])).toEqual([["Bob Dylan", 6]]);
     expect(Date.now() - Date.parse(rows[0]!.lastPlayed)).toBeGreaterThan(199 * 86_400_000);
-  });
-
-  it("finds tracks on repeat in the last month", () => {
-    const { lib, albums } = ready();
-    lib.play(albums.folsom.tracks[0]!, 3, 5);
-    lib.play(albums.folsom.tracks[1]!, 2, 5);
-    lib.play(albums.abbeyRoad.tracks[0]!, 5, 60);
-    expect(listening(db).onRepeat.map((r) => [r.node.title, r.plays])).toEqual([["At Folsom Prison 1", 3]]);
   });
 
   it("lists albums never played, newest added first", () => {
@@ -569,9 +540,11 @@ describe("listening", () => {
 
   it("reads plays again once one lands", () => {
     const { lib, albums } = ready();
-    expect(listening(db).mostPlayed.tracks).toEqual([]);
-    lib.play(albums.folsom.tracks[0]!);
-    expect(listening(db).mostPlayed.tracks.map((r) => r.node.title)).toEqual(["At Folsom Prison 1"]);
+    lib.play(albums.blonde.tracks[0]!, 6, 200);
+    expect(listening(db).waiting.albums.map((r) => r.album.title)).not.toContain("Blonde on Blonde");
+    expect(listening(db).rediscover.map((r) => r.artist.title)).toEqual(["Bob Dylan"]);
+    lib.play(albums.blonde.tracks[1]!, 1, 1);
+    expect(listening(db).rediscover).toEqual([]);
   });
 });
 
@@ -630,7 +603,9 @@ describe("Library shape and careers", () => {
     // A remaster is still a career's end where nothing says otherwise.
     lib.album("Nick Drake", "Made to Love Magic", { year: 2004 });
     lib.aggregate();
-    expect(careers(db).map((c) => [c.artist.title, c.first, c.last, c.albums])).toEqual([["Nick Drake", 1972, 2004, 3]]);
+    expect(careers(db).map((c) => [c.artist.title, c.first, c.last, c.albums])).toEqual([
+      ["Nick Drake", 1972, 2004, 3],
+    ]);
   });
 
   it("takes a MusicBrainz first release that landed after the recompute, without another", () => {

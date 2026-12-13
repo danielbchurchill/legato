@@ -2,14 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE as API } from '../config/serverHost'
 import { useReconnectEpoch } from '../connect/reconnect'
 import { useWsEvent } from '../hooks/useWs'
-import type { TrackToPlay } from '../playback/usePlayback'
+import type { TrackToPlay, usePlayback } from '../playback/usePlayback'
 import { formatClock, plural } from '../ui/format'
 import { useFetched } from './healthData'
 
 /* History's data (#642): the sessions GET /plays/history serves, the most
  * played GET /plays/top ranks, and the words they're shown with. The server
  * says what a session is (server/src/plays/history.ts); this side names it
- * by when it was, in the device's own time. */
+ * by when it was, in the device's own time. Since #672 most played ranks
+ * artists and albums too, and carries what's on repeat: Insights' cards,
+ * moved here, where they follow plays as they land. */
 
 /** One play, as the contract between W09, W06 and W11 has it. */
 export type HistoryPlay = {
@@ -45,6 +47,15 @@ export type TopTrack = {
   playCount: number
   lastPlayedAt: string | null
 }
+
+/** #672: an artist or an album by plays in the range. */
+export type TopArtist = { nodeId: number; title: string; playCount: number; lastPlayedAt: string | null }
+export type TopAlbum = TopArtist & { artistTitle: string | null }
+
+/** GET /plays/top: the range's tracks, artists and albums, and the tracks
+ * on repeat, played three times or more in the last 30 days whatever the
+ * range. */
+export type TopPlays = { tracks: TopTrack[]; artists: TopArtist[]; albums: TopAlbum[]; onRepeat: TopTrack[] }
 
 export type TopRange = '30d' | 'year' | 'all'
 
@@ -244,9 +255,24 @@ export function mergeNewest(sessions: HistorySession[] | null, newest: HistorySe
   return [newest, ...sessions]
 }
 
-/** The most played tracks in a range, kept fresh as plays land. */
-export function useTopTracks(range: TopRange, limit = 50): TopTrack[] | null {
-  return useFetched<{ tracks: TopTrack[] }>(`/plays/top?range=${range}&limit=${limit}`, PLAY_EVENTS, { keep: true }).data?.tracks ?? null
+/** The most played in a range, kept fresh as plays land. A server from
+ * before #672 ranks tracks alone. */
+export function useTopPlays(range: TopRange, limit = 50): TopPlays | null {
+  const data = useFetched<Partial<TopPlays>>(`/plays/top?range=${range}&limit=${limit}`, PLAY_EVENTS, { keep: true }).data
+  return data ? { tracks: data.tracks ?? [], artists: data.artists ?? [], albums: data.albums ?? [], onRepeat: data.onRepeat ?? [] } : null
+}
+
+type Playback = ReturnType<typeof usePlayback>
+
+/** Plays an artist's tracks as a queue named for them, as their details'
+ * play does (#357): GET /nodes/:id/credits names the tracks, `titleOf` their
+ * titles where the map knows them. */
+export async function playArtist(playback: Playback, artist: { id: number; title: string }, titleOf: (id: number) => string) {
+  const credits = await fetch(`${API}/nodes/${artist.id}/credits`)
+    .then((r) => (r.ok ? (r.json() as Promise<{ tracks?: number[] }>) : null))
+    .catch(() => null)
+  const tracks = (credits?.tracks ?? []).map((id) => ({ id, title: titleOf(id) }))
+  if (tracks.length > 0) await playback.playTracks(tracks, 0, { kind: 'artist', nodeId: artist.id, name: artist.title })
 }
 
 /** The newest few plays, across sessions: Collections' "recently played". */

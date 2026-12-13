@@ -130,8 +130,6 @@ describe('cardsWithSomethingToSay', () => {
     recordedTogether: [],
     soundsAlike: [],
     pathSuggestion: null,
-    mostPlayed: { artists: [], albums: [], tracks: [] },
-    onRepeat: [],
     rediscover: [],
     waiting: { albums: [], total: 0 },
     shape: { decades: [{ decade: 1970, albums: 3 }], undated: 0, labels: [] },

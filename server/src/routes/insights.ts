@@ -28,7 +28,8 @@ import { connectAny, pathTracks } from "../insights/path.js";
  *
  * The connection cards come from insights/model.ts, kept per change to the
  * library; the listening cards from one pass over plays, kept until the
- * next play (insights/listening.ts). None of it
+ * next play (insights/listening.ts). #672 moved Most played and On repeat
+ * to History (GET /plays/top). None of it
  * calls the similarity ranking (/nodes/:id/similar): "Sounds alike" reads
  * pairs recompute stored. */
 
@@ -53,8 +54,6 @@ export function insightsRoutes(db: Database) {
         recordedTogether: recordedTogether(model),
         soundsAlike: soundsAlike(db, model),
         pathSuggestion: pathSuggestion(model),
-        mostPlayed: played.mostPlayed,
-        onRepeat: played.onRepeat,
         rediscover: played.rediscover,
         waiting: played.waiting,
         shape: { decades: shape.decades, undated: shape.undated, labels: topLabels(model) },

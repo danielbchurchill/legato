@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { usePlayback } from '../playback/usePlayback'
 import { HistoryPanel } from './HistoryPanel'
 import { getMapModes, resetMapModesForTest } from '../canvas/mapModes'
-import type { HistorySession, TopTrack } from './historyData'
+import type { HistorySession, TopPlays, TopTrack } from './historyData'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -55,6 +55,8 @@ const YESTERDAY: HistorySession = {
 
 let sessions: HistorySession[]
 let top: Record<string, TopTrack[]>
+// #672: what /plays/top adds to every range's tracks.
+let topMore: Partial<Omit<TopPlays, 'tracks'>>
 let requests: string[]
 const roots: Root[] = []
 
@@ -63,6 +65,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW)
   sessions = [TONIGHT, YESTERDAY]
   top = {}
+  topMore = {}
   requests = []
   vi.stubGlobal(
     'matchMedia',
@@ -90,7 +93,8 @@ beforeEach(() => {
       requests.push(`${pathname.replace(/^.*\/api\/v1/, '')}?${searchParams}`)
       let body: unknown = {}
       if (pathname.endsWith('/plays/history')) body = { sessions: searchParams.get('before') ? [] : sessions }
-      else if (pathname.endsWith('/plays/top')) body = { tracks: top[searchParams.get('range') ?? ''] ?? [] }
+      else if (pathname.endsWith('/plays/top')) body = { tracks: top[searchParams.get('range') ?? ''] ?? [], ...topMore }
+      else if (pathname.endsWith('/credits')) body = { tracks: [2, 3], people: [] }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }),
   )
@@ -108,6 +112,7 @@ function fakePlayback(playing: number | null = null): Playback {
     queueBusy: false,
     status: { currentRecordingNodeId: playing },
     playNode: vi.fn(async () => undefined),
+    playAlbum: vi.fn(async () => undefined),
     playTracks: vi.fn(async () => undefined),
     queueTracks: vi.fn(async () => undefined),
   } as unknown as Playback
@@ -249,6 +254,68 @@ describe('History', () => {
       expect.stringMatching(/^1.*Like a Rolling Stone.*58$/),
       expect.stringMatching(/^2.*Wildflowers.*44$/),
     ])
+  })
+
+  // #672: Insights' Most played and On repeat, moved here.
+  it('leads with what is on repeat, then ranks artists, albums and tracks, each playing what it is', async () => {
+    const track = (recordingNodeId: number, title: string, playCount: number): TopTrack => ({
+      recordingNodeId,
+      title,
+      artistTitle: 'Bob Dylan',
+      releaseNodeId: 50,
+      coverHash: null,
+      playCount,
+      lastPlayedAt: null,
+    })
+    top = { '30d': [track(2, 'Like a Rolling Stone', 9)] }
+    topMore = {
+      onRepeat: [track(3, 'Idiot Wind', 4)],
+      artists: [{ nodeId: 7, title: 'Bob Dylan', playCount: 12, lastPlayedAt: null }],
+      albums: [{ nodeId: 50, title: 'Highway 61 Revisited', artistTitle: 'Bob Dylan', playCount: 11, lastPlayedAt: null }],
+    }
+    const { container, playback, onOpenNode } = await render()
+    await act(async () => byText(container, 'most played')!.click())
+    await settle()
+    const sections = [...container.querySelectorAll('section')]
+    expect(sections.map((section) => section.getAttribute('aria-label'))).toEqual(['On repeat', 'Artists', 'Albums', 'Tracks'])
+    expect(sections.map((section) => section.querySelector('div')!.textContent)).toEqual([
+      'on repeatlast 30 days',
+      'artists',
+      'albums',
+      'tracks',
+    ])
+    // On repeat comes before the range it doesn't follow.
+    expect(sections[0]!.compareDocumentPosition(byText(container, '30 days')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(sections.map((section) => [...section.querySelectorAll('li')].map((li) => li.textContent!.trim()))).toEqual([
+      [expect.stringMatching(/^Idiot Wind.*4$/)],
+      [expect.stringMatching(/^1Bob Dylan12$/)],
+      [expect.stringMatching(/^1Highway 61 Revisited.*Bob Dylan.*11$/)],
+      [expect.stringMatching(/^1.*Like a Rolling Stone.*9$/)],
+    ])
+
+    await act(async () => byLabel(sections[2]!, 'Play Highway 61 Revisited')!.click())
+    expect(playback.playAlbum).toHaveBeenCalledWith(50)
+    await act(async () => byLabel(sections[1]!, 'Play Bob Dylan')!.click())
+    await settle()
+    expect(playback.playTracks).toHaveBeenCalledWith(
+      [
+        { id: 2, title: '' },
+        { id: 3, title: '' },
+      ],
+      0,
+      { kind: 'artist', nodeId: 7, name: 'Bob Dylan' },
+    )
+    await act(async () => byText(sections[1]!, 'Bob Dylan')!.click())
+    expect(onOpenNode).toHaveBeenCalledWith(7)
+  })
+
+  it('leaves on repeat out while nothing has three plays in the last 30 days', async () => {
+    top = { '30d': [] }
+    topMore = { onRepeat: [], artists: [], albums: [] }
+    const { container } = await render()
+    await act(async () => byText(container, 'most played')!.click())
+    await settle()
+    expect(container.querySelector('section[aria-label="On repeat"]')).toBeNull()
   })
 
   it('says a range had nothing played, and nothing at all as the empty state', async () => {
