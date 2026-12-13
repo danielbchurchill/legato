@@ -114,13 +114,13 @@ async function render(node: NodeDetail) {
   })
 }
 
-function releaseDateRow(): HTMLElement | null {
-  const label = [...host.querySelectorAll('dt')].find((dt) => dt.textContent === 'release date')
-  return (label?.nextElementSibling as HTMLElement | null) ?? null
+/** The details rows, as label and value. */
+function rows(): [string, string][] {
+  return [...host.querySelectorAll('dt')].map((dt) => [dt.textContent ?? '', dt.nextElementSibling?.textContent ?? ''])
 }
 
-describe('the release date row (#672)', () => {
-  it('says when a reissue first came out, beside its own date', async () => {
+describe('first released (#672)', () => {
+  it('says when a reissue first came out, in a row of its own under its release date', async () => {
     metadata = {
       releaseDate: { value: '2011-03-14', source: 'tags' },
       releaseType: null,
@@ -129,23 +129,28 @@ describe('the release date row (#672)', () => {
       firstReleased: 1971,
     }
     await render(TRACK)
-    expect(releaseDateRow()?.textContent).toBe('2011-03-14 · first released 1971')
-    expect(releaseDateRow()?.title).toBe('2011-03-14 · first released 1971')
+    const labels = rows().map(([label]) => label)
+    expect(labels.indexOf('first released')).toBe(labels.indexOf('release date') + 1)
+    expect(rows().filter(([label]) => label === 'release date' || label === 'first released')).toEqual([
+      ['release date', '2011-03-14'],
+      ['first released', '1971'],
+    ])
   })
 
   it('says it on an album too', async () => {
     metadata = { releaseDate: { value: '2011', source: 'tags' }, releaseType: null, label: null, mbid: null, firstReleased: 1969 }
     await render(ALBUM)
-    expect(releaseDateRow()?.textContent).toBe('2011 · first released 1969')
+    expect(rows()).toContainEqual(['first released', '1969'])
   })
 
-  it('shows the date alone when the record first came out then, and from a server from before #672', async () => {
+  it('leaves the row out when the record first came out then, and for a server from before #672', async () => {
     metadata = { releaseDate: { value: '1971-11-08', source: 'tags' }, releaseType: null, label: null, mbid: null, firstReleased: null }
     await render(TRACK)
-    expect(releaseDateRow()?.textContent).toBe('1971-11-08')
+    expect(rows().map(([label]) => label)).not.toContain('first released')
     act(() => root?.unmount())
     metadata = { releaseDate: { value: '2011-03-14', source: 'tags' }, releaseType: null, label: null, mbid: null }
     await render(TRACK)
-    expect(releaseDateRow()?.textContent).toBe('2011-03-14')
+    expect(rows()).toContainEqual(['release date', '2011-03-14'])
+    expect(rows().map(([label]) => label)).not.toContain('first released')
   })
 })
