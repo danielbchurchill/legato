@@ -440,6 +440,7 @@ function Workspace({
   // its top result. The map's modes (#639) are there on both, so their
   // commands show in the phone's search tab too.
   const setMapMode = mapModes.setMode
+  const stopPlayback = playback.stop
   const commandContext = useMemo(
     (): Omit<CommandContext, 'topResult'> => ({
       viewMode,
@@ -457,6 +458,8 @@ function Workspace({
         setTheme: onSetThemePreference,
         setLayoutLocked: (locked) => void updateSettings({ nodePositionsLocked: String(locked) }),
         ...(mapMode ? { setMapMode } : {}),
+        // "Stop" (#670) shows while the player has something loaded.
+        ...(playerVisible ? { stop: () => void stopPlayback() } : {}),
       },
     }),
     [
@@ -471,6 +474,8 @@ function Workspace({
       updateSettings,
       shuffleLibrary,
       onSetThemePreference,
+      playerVisible,
+      stopPlayback,
     ],
   )
 

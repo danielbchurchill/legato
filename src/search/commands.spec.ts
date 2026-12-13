@@ -255,6 +255,21 @@ describe('running a command', () => {
     else expect(ctx.actions[action]).toHaveBeenCalledWith(argument)
   })
 
+  // #670: the player's stop button from the palette, only while it has
+  // something loaded (App.tsx hands the action over only then).
+  it('stops playback, while something is loaded', () => {
+    expect(titles(matchCommands('stop', context(), { commands: CORE_COMMANDS }))).toEqual([])
+    const stop = vi.fn()
+    const ctx = context()
+    ctx.actions.stop = stop
+    const [row] = matchCommands('stop', ctx, { commands: CORE_COMMANDS })
+    expect(row?.title).toBe('Stop')
+    expect(row?.command.icon).toBe('square')
+    expect(titles(matchCommands('clear queue', ctx, { commands: CORE_COMMANDS }))).toEqual(['Stop'])
+    expect(runCommand(row!.command, ctx)).toBe('closes')
+    expect(stop).toHaveBeenCalledWith()
+  })
+
   it('switches back to ink from paper', () => {
     const ctx = context({ theme: 'light' })
     const [ink] = matchCommands('ink', ctx, { commands: CORE_COMMANDS })

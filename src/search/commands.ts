@@ -28,6 +28,9 @@ export type CommandActions = {
   /** Opens one of the rail's panels, or leaves it open if it is. */
   openLeft: (item: RailItem) => void
   shuffleLibrary: () => void
+  /** Stops playback and empties the queue (#670). Present only while the
+   * player has something loaded, so "Stop" shows only then. */
+  stop?: () => void
   /** The map toolbar's "fit the map". Only while the map is showing. */
   fitMap: () => void
   /** Opens the map toolbar's options. Only while the map is showing. */
@@ -326,6 +329,15 @@ export const CORE_COMMANDS: Command[] = [
     keywords: ['random', 'play'],
     icon: 'arrow-swap',
     run: (ctx) => ctx.actions.shuffleLibrary(),
+  },
+  {
+    // #670: the player's stop button, from the keyboard.
+    id: 'playback.stop',
+    title: 'Stop',
+    keywords: ['playback', 'music', 'clear', 'queue'],
+    icon: 'square',
+    when: (ctx) => ctx.actions.stop != null,
+    run: (ctx) => ctx.actions.stop?.(),
   },
   {
     id: 'map.fit',
