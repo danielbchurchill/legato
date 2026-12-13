@@ -1,6 +1,6 @@
 import { plural } from '../../ui/format'
 import type { TrackToPlay } from '../../playback/usePlayback'
-import { useJsonState } from '../nodeDetailsData'
+import { creditKindLine, useJsonState } from '../nodeDetailsData'
 
 /* A person's works, from GET /nodes/:id/works (server/src/nodeWorks.ts,
  * #637): every track they're credited on, by album, with what they did on
@@ -67,9 +67,12 @@ export function creditedElsewhere(works: PersonWorksData | null): boolean {
   return works != null && works.elsewhere > 0
 }
 
-/** "person · producer · player": their roles, most tracks first. */
-export function personKindLine(works: PersonWorksData | null): string {
-  return ['person', ...(works?.roles.map((r) => r.role) ?? [])].join(' · ')
+/** "producer · player": their roles, most tracks first (#668). Where
+ * /works names none (a server from before it, or nothing of theirs with a
+ * file), the kind line their own lines give, `fallback`, else "credit". */
+export function personKindLine(works: PersonWorksData | null, fallback?: string): string {
+  const roles = works?.roles.map((r) => r.role) ?? []
+  return roles.length > 0 ? creditKindLine(roles) : (fallback ?? creditKindLine([]))
 }
 
 /** "22 tracks · 2 albums · 2 artists", leaving out a count of none after

@@ -239,6 +239,17 @@ describe('credits in the search palette', () => {
     expect(document.getElementById('search-n6')!.textContent).toContain('Dylan Deskproducer · engineer')
   })
 
+  // #668: one the graph holds no role for is a credit, not a person.
+  it('says "credit" for someone whose role the graph does not hold', async () => {
+    searchHits = [
+      { id: 1, type: 'artist', title: 'Dylan Moss' },
+      { id: 99, type: 'credit', title: 'Dylan Unsung' },
+    ]
+    await search('dyl', fakePlayback())
+    expect(document.getElementById('search-n99')!.textContent).toContain('Dylan Unsungcredit')
+    expect(document.getElementById('search-n99')!.textContent).not.toContain('person')
+  })
+
   // Legato v4 (#641): who they mostly worked with, and their tracks.
   it('says who each person mostly worked with, and their tracks', async () => {
     searchHits = [

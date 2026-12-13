@@ -547,7 +547,7 @@ function NodeHeader({
     return (
       <>
         <div ref={words} className="mt-[4px] flex flex-col gap-[2px]">
-          <span className="text-secondary text-[var(--color-ink-2)]">{personKindLine(works)}</span>
+          <span className="text-secondary text-[var(--color-ink-2)]">{personKindLine(works, data.kindLine)}</span>
           <h1 className="text-display [overflow-wrap:anywhere] text-[var(--color-ink)]">{node.title}</h1>
           {works && <span className="mono mt-[4px] text-mono text-[var(--color-ink-2)]">{totalsLine(works.totals)}</span>}
         </div>
@@ -571,7 +571,7 @@ function NodeHeader({
         />
         <div ref={words} className="flex min-w-0 flex-1 flex-col gap-[2px]">
           <span className="flex min-h-[18px] items-center gap-[4px] text-secondary text-[var(--color-ink-2)]">
-            <span className="min-w-0 truncate">{person ? personKindLine(works) : kindLine(data, albumTracks)}</span>
+            <span className="min-w-0 truncate">{person ? personKindLine(works, data.kindLine) : kindLine(data, albumTracks)}</span>
             {track && albumTracks && albumTracks.length > 1 && (
               <span className="ml-auto flex shrink-0">
                 <IconButton

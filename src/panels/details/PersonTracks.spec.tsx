@@ -273,8 +273,12 @@ describe('the details tab', () => {
 
 describe('the words', () => {
   it('says their kind, totals and parts as the boards do', () => {
-    expect(personKindLine(WORKS)).toBe('person · producer · player')
-    expect(personKindLine(null)).toBe('person')
+    // #668: their roles, or "credit" with none known, else what their own
+    // lines say on a server from before /works.
+    expect(personKindLine(WORKS)).toBe('producer · player')
+    expect(personKindLine(null)).toBe('credit')
+    expect(personKindLine(null, 'mixer')).toBe('mixer')
+    expect(personKindLine({ ...WORKS, roles: [] }, 'engineer')).toBe('engineer')
     expect(totalsLine(WORKS.totals)).toBe('9 tracks · 2 albums · 2 artists')
     expect(totalsLine({ tracks: 1, albums: 0, artists: 1 })).toBe('1 track · 1 artist')
     expect(trackRoleLine(FMF[0])).toBe('producer · guitar, bass, keys')

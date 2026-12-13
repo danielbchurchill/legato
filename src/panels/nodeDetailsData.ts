@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useGraph } from '../canvas/graphContext'
 import { useReconnectEpoch } from '../connect/reconnect'
+import { CREDIT_ROLE_NOUNS } from '../library/types'
 import type { QueueSource, usePlayback } from '../playback/usePlayback'
 import { API, release, useNodeDetail, type NodeDetail } from './useNodeDetail'
 
@@ -34,7 +35,34 @@ export type Summary =
     }
   | { kind: 'other' }
 
-export const TYPE_WORD: Record<string, string> = { artist: 'artist', release: 'album', recording: 'track', credit: 'producer' }
+/** What a node is, in a word. A credit is anyone credited with a role
+ * (#668): its kind line names the roles where they're known
+ * (creditKindLine), and this is the word for when they aren't. */
+export const TYPE_WORD: Record<string, string> = { artist: 'artist', release: 'album', recording: 'track', credit: 'credit' }
+
+const ROLE_ORDER: readonly string[] = Object.values(CREDIT_ROLE_NOUNS)
+
+/** What a credited node did, in the Words table's nouns, most tracks first
+ * and then in the Words table's order (#668): from its lines, each the
+ * line's type and the node at its other end. A line that credits no role
+ * says nothing. */
+export function creditRoles(lines: Iterable<{ type: string; other: number }>): string[] {
+  const tracks = new Map<string, Set<number>>()
+  for (const { type, other } of lines) {
+    if (!Object.hasOwn(CREDIT_ROLE_NOUNS, type)) continue
+    const role = CREDIT_ROLE_NOUNS[type]
+    let on = tracks.get(role)
+    if (!on) tracks.set(role, (on = new Set()))
+    on.add(other)
+  }
+  return [...tracks.keys()].sort((a, b) => tracks.get(b)!.size - tracks.get(a)!.size || ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b))
+}
+
+/** A credited node's kind line (#668): its roles, "producer · player", or
+ * "credit" where none is known. */
+export function creditKindLine(roles: readonly string[]): string {
+  return roles.length > 0 ? roles.join(' · ') : TYPE_WORD.credit
+}
 
 // `version` refetches the same path when it changes: the Metadata tab passes
 // the node, which is a new object after every reload, and the rest of the
@@ -98,7 +126,8 @@ export type NodeDetailsData = {
   summary: Summary | null
   tracklist: TracklistEntry[] | null
   credits: NodeCredits
-  /** "album · 1965": the kind of thing it is, and its year. */
+  /** "album · 1965": the kind of thing it is, and its year. A credit's is
+   * its roles, "producer · player", or "credit" (#668). */
   kindLine: string
   /** Who it's by, and their node, for anything but an artist. */
   artistName: string | null
@@ -173,9 +202,11 @@ export function useNodeDetails(nodeId: number | null, playback: Playback): NodeD
   const albumEdge = node.type === 'recording' ? release(node) : null
   const year = summary && (summary.kind === 'release' || summary.kind === 'recording') ? summary.releaseDate?.slice(0, 4) : null
   const releaseType = node.files[0]?.release_type?.toLowerCase()
-  const kindLine = [node.type === 'release' ? (releaseType ?? 'album') : (TYPE_WORD[node.type] ?? node.type), year]
-    .filter(Boolean)
-    .join(' · ')
+  // A credit's roles come from the lines that credit it (#668).
+  const kindLine =
+    node.type === 'credit'
+      ? creditKindLine(creditRoles(node.edges.filter((e) => e.direction === 'in').map((e) => ({ type: e.type, other: e.other_id }))))
+      : [node.type === 'release' ? (releaseType ?? 'album') : (TYPE_WORD[node.type] ?? node.type), year].filter(Boolean).join(' · ')
 
   return {
     node,

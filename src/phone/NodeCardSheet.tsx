@@ -67,11 +67,6 @@ export function CardFrame({ label, bottom, onHeight, children, className = 'p-[1
   )
 }
 
-/** "album · 1975"; a person is a person. */
-function cardKindLine(data: NodeDetailsData): string {
-  return data.node.type === 'credit' ? 'person' : data.kindLine
-}
-
 type NodeCardSheetProps = {
   nodeId: number
   bottom: string
@@ -102,7 +97,7 @@ export function NodeCardSheet({ nodeId, bottom, playback, onHeight, onClose, onD
               />
             )}
             <div className="flex min-h-[64px] min-w-0 flex-1 flex-col justify-center">
-              <span className="truncate text-small text-[var(--color-ink-2)]">{cardKindLine(data)}</span>
+              <span className="truncate text-small text-[var(--color-ink-2)]">{data.kindLine}</span>
               <span title={node!.title} className="truncate text-[17px] leading-[22px] font-medium text-[var(--color-ink)]">
                 {node!.title}
               </span>

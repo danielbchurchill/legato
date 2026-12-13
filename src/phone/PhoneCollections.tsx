@@ -212,7 +212,7 @@ function PlaylistTile({ playlist }: { playlist: PlaylistSummary }) {
 /* ---- Favourites --------------------------------------------------------- */
 
 /* What each favourite is, in the words the library uses. */
-const KIND: Record<string, string> = { artist: 'artist', release: 'album', recording: 'track', credit: 'producer' }
+const KIND: Record<string, string> = { artist: 'artist', release: 'album', recording: 'track', credit: 'credit' }
 
 /** Favourites' page, under its back row (PhonePages.tsx). */
 export function FavouritesView({ onOpenNode }: { onOpenNode: (id: number) => void }) {
