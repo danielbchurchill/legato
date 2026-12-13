@@ -59,6 +59,10 @@ export function recomputeSimilarityFeatures(db: Database): SimilarityRecompute {
     if (!labelByRecording.has(row.nodeId)) labelByRecording.set(row.nodeId, row.labelId);
   }
 
+  // #672: the decade the music first came out (recordings.original_year,
+  // which recomputeEntities keeps and runs before this), so a 2011 reissue
+  // of a 1971 record sits with the 1970s. A track it has no year for keeps
+  // the decade of its own year.
   const decadeByRecording = new Map<number, number>();
   for (const row of db
     .prepare(
@@ -68,6 +72,11 @@ export function recomputeSimilarityFeatures(db: Database): SimilarityRecompute {
     )
     .all() as { nodeId: number; year: number | null }[]) {
     if (row.year != null && !Number.isNaN(row.year)) decadeByRecording.set(row.nodeId, Math.floor(row.year / 10) * 10);
+  }
+  for (const row of db
+    .prepare("SELECT node_id AS nodeId, original_year AS year FROM recordings WHERE original_year IS NOT NULL")
+    .all() as { nodeId: number; year: number }[]) {
+    decadeByRecording.set(row.nodeId, Math.floor(row.year / 10) * 10);
   }
 
   const collaboratedWith = db

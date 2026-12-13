@@ -18,7 +18,7 @@ const wilburys = ref(2, 'Traveling Wilburys')
 const harrison = ref(3, 'George Harrison')
 const petty = ref(5, 'Tom Petty')
 
-/** A library with Bridges, a path and a most-played track to say, and
+/** A library with Bridges, a path and an artist to rediscover to say, and
  * nothing for every other card. */
 function ready(overrides: Partial<ReadyInsights> = {}): ReadyInsights {
   return {
@@ -35,13 +35,7 @@ function ready(overrides: Partial<ReadyInsights> = {}): ReadyInsights {
     recordedTogether: [],
     soundsAlike: [],
     pathSuggestion: null,
-    mostPlayed: {
-      artists: [],
-      albums: [],
-      tracks: [{ node: ref(10, 'Handle with Care', 'recording'), plays: 7, by: wilburys, focus: [10] }],
-    },
-    onRepeat: [],
-    rediscover: [],
+    rediscover: [{ artist: wilburys, plays: 7, lastPlayed: '2026-01-10T20:00:00Z', focus: [2] }],
     waiting: { albums: [], total: 0 },
     shape: { decades: [], undated: 0, labels: [] },
     careers: [],
@@ -147,16 +141,8 @@ describe('InsightsPanel', () => {
     answer = ready()
     const { container } = await render()
     expect(section(container, 'Bridges')).not.toBeNull()
-    expect(section(container, 'Most played')).not.toBeNull()
-    for (const empty of [
-      'Shared labels',
-      'Band families',
-      'Islands',
-      'Sounds alike',
-      'Waiting for you',
-      'Rediscover',
-      'How are these connected?',
-    ]) {
+    expect(section(container, 'Rediscover')).not.toBeNull()
+    for (const empty of ['Shared labels', 'Band families', 'Islands', 'Sounds alike', 'Waiting for you', 'How are these connected?']) {
       expect(section(container, empty)).toBeNull()
     }
   })
@@ -199,7 +185,18 @@ describe('InsightsPanel', () => {
     answer = ready({ state: 'pending', bridges: [] })
     const { container } = await render()
     expect(container.textContent).toContain('Working out how your library connects')
-    expect(section(container, 'Most played')).not.toBeNull()
+    expect(section(container, 'Rediscover')).not.toBeNull()
+  })
+
+  // #672: they're History's now, where they follow plays as they land.
+  it('has no Most played or On repeat, even from a server that still sends them', async () => {
+    answer = ready({
+      mostPlayed: { artists: [], albums: [], tracks: [{ node: ref(10, 'Handle with Care', 'recording'), plays: 7, by: wilburys, focus: [10] }] },
+      onRepeat: [{ node: ref(10, 'Handle with Care', 'recording'), plays: 4, by: wilburys, focus: [10] }],
+    } as Partial<ReadyInsights>)
+    const { container } = await render()
+    expect(section(container, 'Most played')).toBeNull()
+    expect(section(container, 'On repeat')).toBeNull()
   })
 
   it('walks the suggested path, each step named, and lights it on the phone’s map', async () => {

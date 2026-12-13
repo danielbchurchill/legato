@@ -61,6 +61,8 @@ describe("normalizeTags", () => {
       channels: 2,
       releaseDate: "1969-09-26",
       pressingDate: null,
+      originalDate: null,
+      originalYear: null,
       bpm: 82,
       label: "Apple Records",
       releaseType: "album",
@@ -82,6 +84,8 @@ describe("normalizeTags", () => {
     expect(result.durationMs).toBeNull();
     expect(result.releaseDate).toBeNull();
     expect(result.pressingDate).toBeNull();
+    expect(result.originalDate).toBeNull();
+    expect(result.originalYear).toBeNull();
     expect(result.totalTracks).toBeNull();
     expect(result.bpm).toBeNull();
     expect(result.label).toBeNull();
@@ -140,6 +144,22 @@ describe("normalizeTags", () => {
     );
     expect(result.releaseDate).toBe("1969-09-26");
     expect(result.pressingDate).toBe("1983");
+    expect(result.originalDate).toBe("1969-09-26");
+  });
+
+  // #672: ID3v2.3's TORY and TXXX:originalyear, and Vorbis's ORIGINALYEAR,
+  // reach common.originalYear, a bare year beside the reissue's own date.
+  it("keeps an original year a tagger wrote apart from the date, and leaves the date as the release's own", () => {
+    const result = normalizeTags(common({ originalYear: 1971, date: "2011-03-14", year: 2011 }), format());
+    expect(result.originalYear).toBe(1971);
+    expect(result.originalDate).toBeNull();
+    expect(result.releaseDate).toBe("2011-03-14");
+  });
+
+  it("drops an original year that isn't four digits", () => {
+    expect(normalizeTags(common({ originalYear: Number.NaN }), format()).originalYear).toBeNull();
+    expect(normalizeTags(common({ originalYear: 0 }), format()).originalYear).toBeNull();
+    expect(normalizeTags(common({ originalYear: 71 }), format()).originalYear).toBeNull();
   });
 
   it("rounds duration to milliseconds and bitrate to whole numbers", () => {

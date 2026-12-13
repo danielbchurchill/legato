@@ -14,6 +14,7 @@ import { search } from "./routes/search.js";
 import { statsRoutes } from "./routes/stats.js";
 import { getGapAlbums, getGapTracks } from "./routes/tag-manager.js";
 import { nodeSummary } from "./summary.js";
+import { topPlays } from "./plays/history.js";
 
 // #133: a plays row is a single play, or one track's total imported from
 // Apple Music (playCounts.ts). These check every surface that reads plays
@@ -168,16 +169,19 @@ describe("an imported total of 5 on every surface", () => {
     expect(dbInspectorSnapshot(db, "/nonexistent.db", "/nonexistent-covers").schema.plays).toBe(14);
   });
 
-  it("Insights: totals count in full, but not towards plays in the last 30 days", () => {
-    const cards = listening(db);
-    expect(cards.mostPlayed.tracks.slice(0, 2).map((t) => [t.node.id, t.plays])).toEqual([
+  // #672: Most played and On repeat moved from Insights to History.
+  it("History's most played: totals count in full over all time, but not towards plays in the last 30 days", () => {
+    const top = topPlays(db, "all");
+    expect(top.tracks.slice(0, 2).map((t) => [t.recordingNodeId, t.playCount])).toEqual([
       [imported.tracks[0], 5],
       [undated.tracks[0], 4],
     ]);
-    expect(cards.mostPlayed.artists[0]).toMatchObject({ node: { title: "Harbour Lights" }, plays: 8 });
+    expect(top.artists[0]).toMatchObject({ title: "Harbour Lights", playCount: 8 });
+    expect(top.albums[0]).toMatchObject({ nodeId: imported.id, playCount: 5 });
     // The total's last play was 10 days ago, but its other four could have
     // been years ago: on repeat counts only the two single plays today.
-    expect(cards.onRepeat).toEqual([]);
+    expect(top.onRepeat).toEqual([]);
+    expect(topPlays(db, "30d").tracks.map((t) => [t.recordingNodeId, t.playCount])).toEqual([[played.tracks[0], 2]]);
   });
 
   it("Insights' rediscover: an imported date is a last play, and no date is never gone quiet", () => {
@@ -192,8 +196,11 @@ describe("an imported total of 5 on every surface", () => {
   });
 
   it("a re-import's new totals reach Insights without waiting out the cache", () => {
-    expect(listening(db).mostPlayed.tracks[0]!.plays).toBe(5);
-    db.prepare("UPDATE plays SET play_count = 7 WHERE source = 'apple-music' AND play_count = 5").run();
-    expect(listening(db).mostPlayed.tracks[0]!.plays).toBe(7);
+    const quiet = lib.album("Old Favourite", "Long Ago", { tracks: 1 });
+    lib.aggregate();
+    importTotal(quiet.tracks[0]!, 12, 200);
+    expect(listening(db).rediscover.find((r) => r.artist.title === "Old Favourite")?.plays).toBe(12);
+    db.prepare("UPDATE plays SET play_count = 15 WHERE source = 'apple-music' AND play_count = 12").run();
+    expect(listening(db).rediscover.find((r) => r.artist.title === "Old Favourite")?.plays).toBe(15);
   });
 });

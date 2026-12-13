@@ -41,6 +41,13 @@ export type TopRange = (typeof TOP_RANGES)[number];
 const TOP_RANGE_DAYS: Record<Exclude<TopRange, "all">, number> = { "30d": 30, year: 365 };
 export const DEFAULT_TOP_TRACKS = 50;
 export const MAX_TOP_TRACKS = 500;
+/** #672: the most played artists and albums, as many as Insights' card had. */
+export const TOP_GROUPS = 5;
+/** #672: "on repeat": this many plays or more in the last ON_REPEAT_DAYS,
+ *  whatever the range, at most ON_REPEAT_ROWS tracks. */
+export const ON_REPEAT_DAYS = 30;
+export const ON_REPEAT_MIN_PLAYS = 3;
+export const ON_REPEAT_ROWS = 5;
 
 /** One play, as ORCHESTRATOR.md's contract between W09, W06 and W11 has it. */
 export type HistoryPlay = {
@@ -80,6 +87,15 @@ export type TopTrack = {
   /** The newest play counted, or null for an imported total with no date. */
   lastPlayedAt: string | null;
 };
+
+/** #672: an artist or an album by plays in the range. An artist counts every
+ *  track it's credited as performing (performed_by), as Insights' card did,
+ *  so a track two artists share counts for both. */
+export type TopArtist = { nodeId: number; title: string; playCount: number; lastPlayedAt: string | null };
+export type TopAlbum = TopArtist & { artistTitle: string | null };
+
+/** GET /plays/top's answer. */
+export type TopPlays = { tracks: TopTrack[]; artists: TopArtist[]; albums: TopAlbum[]; onRepeat: TopTrack[] };
 
 export type NodePlayStats = {
   count: number;
@@ -281,47 +297,116 @@ export function playHistory(db: Database, query: HistoryQuery): { sessions: Hist
   }
 }
 
-/** GET /plays/top: tracks by plays in the range, most first, and their last
- *  play. 30 days and a year count Legato's own plays in them; all time
- *  counts every play, imported totals included. */
-export function topTracks(
-  db: Database,
-  range: TopRange,
-  limit = DEFAULT_TOP_TRACKS,
-  now = new Date(),
-): { tracks: TopTrack[] } {
+/** GET /plays/top: tracks, artists and albums by plays in the range, most
+ *  first, each with its last play, and the tracks on repeat. 30 days and a
+ *  year count Legato's own plays in them; all time counts every play,
+ *  imported totals included. On repeat is always the last 30 days of
+ *  Legato's own plays: a total whose last play fell inside them can't say
+ *  how many others did (playCounts.ts). */
+export function topPlays(db: Database, range: TopRange, limit = DEFAULT_TOP_TRACKS, now = new Date()): TopPlays {
   const take = Math.min(Math.max(1, Math.floor(limit)), MAX_TOP_TRACKS);
   const windowed = range !== "all";
   const since = windowed ? new Date(now.getTime() - TOP_RANGE_DAYS[range] * 86_400_000).toISOString() : null;
+  const window = windowed ? `WHERE ${singlePlay("p")} AND p.started_at >= ?` : "";
+  const params = since != null ? [since] : [];
   const rows = db
     .prepare(
       `SELECT p.recording_node_id, ${playTotal("p")} AS play_total, MAX(${playedAt("p")}) AS last_played
        FROM plays p
        JOIN nodes n ON n.id = p.recording_node_id
-       ${windowed ? `WHERE ${singlePlay("p")} AND p.started_at >= ?` : ""}
+       ${window}
        GROUP BY p.recording_node_id
        ORDER BY play_total DESC, (last_played IS NULL) ASC, last_played DESC, p.recording_node_id ASC
        LIMIT ?`,
     )
-    .values(...(since != null ? [since, take] : [take])) as [number, number, string | null][];
+    .values(...params, take) as [number, number, string | null][];
+
+  // Each played track's plays in the range first, then the artists and
+  // albums they're on, so the edges read are only those of played tracks.
+  const grouped = (edgeType: string, nodeType: string) =>
+    db
+      .prepare(
+        `WITH played AS (
+           SELECT p.recording_node_id AS rec, ${playTotal("p")} AS plays, MAX(${playedAt("p")}) AS last
+             FROM plays p ${window} GROUP BY p.recording_node_id
+         )
+         SELECT n.id, n.title, SUM(played.plays) AS play_total, MAX(played.last) AS last_played
+           FROM played
+           JOIN edges e ON e.from_node = played.rec AND e.type = ?
+           JOIN nodes n ON n.id = e.to_node AND n.type = ?
+          GROUP BY n.id
+          ORDER BY play_total DESC, (last_played IS NULL) ASC, last_played DESC, n.id ASC
+          LIMIT ?`,
+      )
+      .values(...params, edgeType, nodeType, TOP_GROUPS) as [number, string, number, string | null][];
+
+  const albums = grouped("appears_on", "release");
+  const albumArtists = new Map(
+    (
+      db
+        .prepare(
+          `SELECT al.node_id, a.title FROM albums al JOIN nodes a ON a.id = al.primary_artist_node_id
+            WHERE al.node_id IN (${albums.map(() => "?").join(",") || "NULL"})`,
+        )
+        .values(...albums.map(([id]) => id)) as [number, string][]
+    ).map(([id, title]) => [id, title]),
+  );
+
+  return {
+    tracks: describeTopTracks(db, rows),
+    artists: grouped("performed_by", "artist").map(([nodeId, title, playCount, lastPlayedAt]) => ({
+      nodeId,
+      title,
+      playCount,
+      lastPlayedAt,
+    })),
+    albums: albums.map(([nodeId, title, playCount, lastPlayedAt]) => ({
+      nodeId,
+      title,
+      artistTitle: albumArtists.get(nodeId) ?? null,
+      playCount,
+      lastPlayedAt,
+    })),
+    onRepeat: onRepeat(db, now),
+  };
+}
+
+/** The tracks played ON_REPEAT_MIN_PLAYS times or more in the last
+ *  ON_REPEAT_DAYS, most first. */
+function onRepeat(db: Database, now: Date): TopTrack[] {
+  const since = new Date(now.getTime() - ON_REPEAT_DAYS * 86_400_000).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT p.recording_node_id, ${playTotal("p")} AS play_total, MAX(${playedAt("p")}) AS last_played
+       FROM plays p
+       JOIN nodes n ON n.id = p.recording_node_id
+       WHERE ${singlePlay("p")} AND p.started_at >= ?
+       GROUP BY p.recording_node_id
+       HAVING play_total >= ?
+       ORDER BY play_total DESC, last_played DESC, p.recording_node_id ASC
+       LIMIT ?`,
+    )
+    .values(since, ON_REPEAT_MIN_PLAYS, ON_REPEAT_ROWS) as [number, number, string | null][];
+  return describeTopTracks(db, rows);
+}
+
+function describeTopTracks(db: Database, rows: [number, number, string | null][]): TopTrack[] {
   const tracks = describeTracks(
     db,
     rows.map(([id]) => id),
   );
-  return {
-    tracks: rows.map(([id, plays, last]) => {
-      const track = tracks.get(id);
-      return {
-        recordingNodeId: id,
-        title: track?.title ?? "",
-        artistTitle: track?.artistTitle ?? null,
-        releaseNodeId: track?.releaseNodeId ?? null,
-        coverHash: track?.coverHash ?? null,
-        playCount: plays,
-        lastPlayedAt: last,
-      };
-    }),
-  };
+  return rows.map(([id, plays, last]) => {
+    const track = tracks.get(id);
+    return {
+      recordingNodeId: id,
+      title: track?.title ?? "",
+      artistTitle: track?.artistTitle ?? null,
+      releaseNodeId: track?.releaseNodeId ?? null,
+      coverHash: track?.coverHash ?? null,
+      playCount: plays,
+      lastPlayedAt: last,
+    };
+  });
 }
 
 /** The tracks whose plays a node's plays are: a track's own, an album's

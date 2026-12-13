@@ -23,7 +23,9 @@ import {
 /* #468: Insights, the rail item under Library health. A set of cards about
  * how this library connects, each from its own data (GET /insights): who
  * links its artists, who they share, what sounds alike with nothing between,
- * what's played and what's waiting. Each says it in a sentence. Every name
+ * who's gone quiet and what's waiting. Each says it in a sentence. Most
+ * played and On repeat are History's since #672 (HistoryPanel.tsx), where
+ * they follow plays as they land. Every name
  * opens its details, and each row's map button lights what it's about on the
  * map. A card with nothing to say isn't drawn.
  *
@@ -52,7 +54,8 @@ export function InsightsPanel({ onOpenNode, onShowOnMap, drawsNode, phone = fals
           <Loading phone={phone} />
         ) : insights.state === 'empty' ? (
           <p className="mt-[40px] px-[12px] text-center text-[length:var(--text-secondary)] leading-[18px] text-[var(--color-ink-2)]">
-            Insights appear here once your library is scanned: who links your artists, what you play most and what's waiting for you.
+            Insights appear here once your library is scanned: who links your artists, who you haven't played in a while and what's waiting
+            for you.
           </p>
         ) : (
           <Cards insights={insights} phone={phone} />
@@ -235,48 +238,6 @@ const CARD: Record<CardId, (insights: ReadyInsights) => ReactNode> = {
             meta={row.shared.length > 0 ? `both ${row.shared.join(', ')}` : undefined}
           >
             <Name node={row.artists[0]} /> and <Name node={row.artists[1]} />
-          </Row>
-        ))}
-      </Rows>
-    </Card>
-  ),
-
-  mostPlayed: ({ mostPlayed }) => (
-    <Card title="Most played">
-      {(
-        [
-          ['artists', mostPlayed.artists],
-          ['albums', mostPlayed.albums],
-          ['tracks', mostPlayed.tracks],
-        ] as const
-      )
-        .filter(([, rows]) => rows.length > 0)
-        .map(([label, rows], i) => (
-          <div key={label} className={i > 0 ? 'mt-[14px]' : ''}>
-            <SectionLabel className="mb-[6px]">{label}</SectionLabel>
-            <Rows>
-              {rows.map((row) => (
-                <Row key={row.node.id} focus={row.focus} by={row.by} cover={label === 'albums' ? row.node.id : undefined}>
-                  <span className="flex items-baseline justify-between gap-[8px]">
-                    <span className="min-w-0">
-                      <Name node={row.node} />
-                    </span>
-                    <Count>{plural(row.plays, 'play')}</Count>
-                  </span>
-                </Row>
-              ))}
-            </Rows>
-          </div>
-        ))}
-    </Card>
-  ),
-
-  onRepeat: ({ onRepeat }) => (
-    <Card title="On repeat" about="Played three times or more in the last 30 days.">
-      <Rows>
-        {onRepeat.map((row) => (
-          <Row key={row.node.id} focus={row.focus} by={row.by} meta={`${plural(row.plays, 'play')} in the last 30 days`}>
-            <Name node={row.node} />
           </Row>
         ))}
       </Rows>

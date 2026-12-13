@@ -6,7 +6,7 @@ import {
   HISTORY_SCOPES,
   playHistory,
   TOP_RANGES,
-  topTracks,
+  topPlays,
   type HistoryScope,
   type TopRange,
 } from "../plays/history.js";
@@ -65,8 +65,9 @@ export function playsRoutes(db: Database) {
       },
     );
 
-    // History's "most played": tracks by plays over 30 days, a year or all
-    // time, each with its last play.
+    // History's "most played": tracks, and since #672 artists and albums,
+    // by plays over 30 days, a year or all time, each with its last play,
+    // and the tracks on repeat over the last 30 days.
     app.get<{ Querystring: { range?: string; limit?: string } }>("/plays/top", async (request, reply) => {
       const { range = "30d", limit } = request.query;
       if (!(TOP_RANGES as readonly string[]).includes(range)) {
@@ -78,7 +79,7 @@ export function playsRoutes(db: Database) {
         reply.code(400);
         return { error: "limit is a number above 0" };
       }
-      return topTracks(db, range as TopRange, count);
+      return topPlays(db, range as TopRange, count);
     });
   };
 }

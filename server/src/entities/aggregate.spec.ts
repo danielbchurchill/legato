@@ -55,7 +55,31 @@ describe("computeAlbumAggregates", () => {
       totalDurationMs: 380000,
       yearMin: 1969,
       yearMax: 1970,
+      // #672: with nothing earlier said, a track first came out in its own year.
+      originalYearMin: 1969,
+      originalYearMax: 1970,
     });
+  });
+
+  it("spans the years its tracks first came out, from the files' tags and the album's MusicBrainz first release (#672)", () => {
+    const appearsOn: EdgeRef[] = [
+      { fromNode: 1, toNode: 100 },
+      { fromNode: 2, toNode: 100 },
+      { fromNode: 3, toNode: 101 },
+    ];
+    const year = new Map([
+      [1, 2011],
+      [2, 2011],
+      [3, 2011],
+    ]);
+    // Track 1's file says 1971; album 101's MusicBrainz release group first
+    // came out in 1969.
+    const originals = { recording: new Map([[1, 1971]]), firstRelease: new Map([[101, 1969]]) };
+    const albums = computeAlbumAggregates(appearsOn, [], new Map(), year, new Map(), originals);
+    expect(albums.map((a) => [a.nodeId, a.yearMin, a.yearMax, a.originalYearMin, a.originalYearMax])).toEqual([
+      [100, 2011, 2011, 1971, 2011],
+      [101, 2011, 2011, 1969, 1969],
+    ]);
   });
 
   it("picks the artist credited on the most tracks, ties broken by lowest node id", () => {

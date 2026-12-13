@@ -40,9 +40,12 @@ const YESTERDAY: HistorySession = {
 }
 
 const roots: Root[] = []
+// #672: what /plays/top adds to its tracks: artists, albums and on repeat.
+let topMore: Record<string, unknown> = {}
 
 beforeEach(() => {
   localStorage.clear()
+  topMore = {}
   resetMapModesForTest()
   vi.useFakeTimers({ now: new Date(2026, 11, 8, 22, 0), toFake: ['Date'] })
   vi.stubGlobal(
@@ -61,7 +64,10 @@ beforeEach(() => {
     vi.fn(async (url: string) => {
       const u = new URL(url, 'http://test')
       const body = u.pathname.endsWith('/plays/top')
-        ? { tracks: [{ recordingNodeId: 4, title: 'Tangled Rope', artistTitle: 'Harbour Lights', releaseNodeId: 2, coverHash: null, playCount: 58, lastPlayedAt: null }] }
+        ? {
+            tracks: [{ recordingNodeId: 4, title: 'Tangled Rope', artistTitle: 'Harbour Lights', releaseNodeId: 2, coverHash: null, playCount: 58, lastPlayedAt: null }],
+            ...topMore,
+          }
         : { sessions: u.searchParams.get('before') ? [] : [TONIGHT, YESTERDAY] }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }),
@@ -80,6 +86,7 @@ function fakePlayback(playingId: number | null = null): Playback {
     queueBusy: false,
     status: { currentRecordingNodeId: playingId },
     playNode: vi.fn(async () => undefined),
+    playAlbum: vi.fn(async () => undefined),
     playTracks: vi.fn(async () => undefined),
     queueTracks: vi.fn(async () => ({ placed: 'next', count: 1 })),
   } as unknown as Playback
@@ -152,6 +159,35 @@ describe('History on the phone (PhoneHistory)', () => {
     await vi.waitFor(() => expect(button('Play Tangled Rope')).toBeDefined())
     expect(button('Play Tangled Rope')!.textContent).toBe('1Tangled RopeHarbour Lights58')
     expect([...container.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toContain('30 days')
+  })
+
+  // #672: Insights' Most played and On repeat, moved here.
+  it('leads with what is on repeat, then ranks artists, albums and tracks; an album plays and an artist opens', async () => {
+    topMore = {
+      onRepeat: [{ recordingNodeId: 5, title: 'Low Tide', artistTitle: 'Harbour Lights', releaseNodeId: 2, coverHash: null, playCount: 4, lastPlayedAt: null }],
+      artists: [{ nodeId: 7, title: 'Harbour Lights', playCount: 70, lastPlayedAt: null }],
+      albums: [{ nodeId: 2, title: 'Ferry Night', artistTitle: 'Harbour Lights', playCount: 60, lastPlayedAt: null }],
+    }
+    const playback = fakePlayback()
+    const onOpenNode = vi.fn()
+    const { container, button } = await render(playback, onOpenNode)
+    act(() => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((t) => t.textContent === 'most played')!.click())
+    await vi.waitFor(() => expect(button('Play Ferry Night')).toBeDefined())
+    const sections = [...container.querySelectorAll('section')]
+    expect(sections.map((section) => section.getAttribute('aria-label'))).toEqual(['On repeat', 'Artists', 'Albums', 'Tracks'])
+    expect(sections[0]!.querySelector('div')!.textContent).toBe('on repeatlast 30 days')
+    expect(button('Play Low Tide')!.textContent).toBe('Low TideHarbour Lights4')
+    expect(button('Open Harbour Lights')!.textContent).toBe('1Harbour Lights70')
+    expect(button('Play Ferry Night')!.textContent).toBe('1Ferry NightHarbour Lights60')
+    // An album's row holds for its menu, as the library's albums do; an
+    // artist's has none.
+    expect(button('Play Ferry Night')!.closest('li')!.getAttribute('data-hold-release')).toBe('2')
+    expect(button('Open Harbour Lights')!.closest('li')!.hasAttribute('data-hold-track')).toBe(false)
+
+    act(() => button('Play Ferry Night')!.click())
+    expect(playback.playAlbum).toHaveBeenCalledWith(2)
+    act(() => button('Open Harbour Lights')!.click())
+    expect(onOpenNode).toHaveBeenCalledWith(7)
   })
 
   it("shows this session's trail on the map from the card, and switches to the map tab (#639)", async () => {

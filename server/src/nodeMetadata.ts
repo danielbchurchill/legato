@@ -1,5 +1,6 @@
 import type { Database } from "./sqlite.js";
 import { matchedByHand, releaseByHand } from "./match/byHand.js";
+import { copyOriginalYear, earliest, yearOf, type CopyDates } from "./entities/originalYears.js";
 
 /* The details panel's Metadata tab (src/panels/NodeDetails.tsx): release
  * date, release type, label and MBID, each with where it came from.
@@ -22,9 +23,18 @@ export type NodeMetadata = {
   releaseType: MetadataValue | null;
   label: MetadataValue | null;
   mbid: MetadataValue | null;
+  /** #672: the year the record first came out, when that's earlier than
+   *  the release date above: a reissue's details say "first released
+   *  1971". Null when they agree, or either is unknown. */
+  firstReleased: number | null;
 };
 
-type FileTags = { release_date: string | null; release_type: string | null; label: string | null };
+type FileTags = {
+  release_date: string | null;
+  release_type: string | null;
+  label: string | null;
+  tags_raw: string | null;
+};
 
 // The file a record's or a track's tags are read from, the same one the
 // tab's edit flow starts from (src/panels/useTagEdit.ts): a track's first
@@ -33,7 +43,9 @@ function representativeFile(db: Database, nodeId: number, type: string): FileTag
   if (type === "recording") {
     return (
       (db
-        .prepare("SELECT release_date, release_type, label FROM files WHERE recording_node_id = ? ORDER BY id LIMIT 1")
+        .prepare(
+          "SELECT release_date, release_type, label, tags_raw FROM files WHERE recording_node_id = ? ORDER BY id LIMIT 1",
+        )
         .get(nodeId) as FileTags | undefined) ?? null
     );
   }
@@ -41,7 +53,7 @@ function representativeFile(db: Database, nodeId: number, type: string): FileTag
     return (
       (db
         .prepare(
-          `SELECT f.release_date, f.release_type, f.label
+          `SELECT f.release_date, f.release_type, f.label, f.tags_raw
            FROM edges e JOIN files f ON f.recording_node_id = e.from_node
            WHERE e.to_node = ? AND e.type = 'appears_on'
            ORDER BY f.disc_no, f.track_no, f.id
@@ -122,6 +134,40 @@ function mbidOf(db: Database, nodeId: number, type: string, mbid: string | null)
   return own ? { value: own, source: "musicbrainz" } : null;
 }
 
+// #672: when the record first came out (entities/originalYears.ts): an
+// album's earliest track, as the last recompute worked it out, a track's own
+// by the same rule, and the file shown's own tags either way, then the
+// album's MusicBrainz first release as it stands now, since one can land
+// after the recompute. Said only where it's earlier than the date shown.
+function firstReleased(
+  db: Database,
+  nodeId: number,
+  type: string,
+  release: number | null,
+  file: FileTags | null,
+  shown: MetadataValue | null,
+): number | null {
+  if (shown?.source !== "tags") return null;
+  const own = yearOf(shown.value);
+  if (own == null) return null;
+  let tags: CopyDates = {};
+  try {
+    tags = (JSON.parse(file?.tags_raw ?? "null") as CopyDates | null) ?? {};
+  } catch {}
+  const stored =
+    type === "release"
+      ? (db.prepare("SELECT original_year_min AS year FROM albums WHERE node_id = ?").get(nodeId) as
+          { year: number | null } | undefined)
+      : (db.prepare("SELECT original_year AS year FROM recordings WHERE node_id = ?").get(nodeId) as
+          { year: number | null } | undefined);
+  const original = [
+    stored?.year,
+    copyOriginalYear(tags),
+    yearOf(musicbrainz(db, release, "first_release_date")),
+  ].reduce<number | null>((min, year) => earliest(min, year), null);
+  return original != null && original < own ? original : null;
+}
+
 function pick(tag: string | null | undefined, fallback: string | null): MetadataValue | null {
   if (tag != null && tag.trim() !== "") return { value: tag, source: "tags" };
   if (fallback != null) return { value: fallback, source: "musicbrainz" };
@@ -136,11 +182,16 @@ export function nodeMetadata(db: Database, nodeId: number): NodeMetadata | null 
   const file = representativeFile(db, nodeId, node.type);
   const release = node.type === "release" ? nodeId : node.type === "recording" ? releaseOf(db, nodeId) : null;
 
+  const releaseDate = pick(file?.release_date, musicbrainz(db, release, "first_release_date"));
   return {
-    releaseDate: pick(file?.release_date, musicbrainz(db, release, "first_release_date")),
+    releaseDate,
     // MusicBrainz's lookups don't store a release type, so this is tags only.
     releaseType: pick(file?.release_type, null),
     label: pick(file?.label, musicbrainz(db, release, "label_name")),
     mbid: mbidOf(db, nodeId, node.type, node.mbid),
+    firstReleased:
+      node.type === "release" || node.type === "recording"
+        ? firstReleased(db, nodeId, node.type, release, file, releaseDate)
+        : null,
   };
 }

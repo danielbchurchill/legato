@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
 import { Icon } from '../ui/Icon'
@@ -7,6 +7,7 @@ import { MoreButton, WithMenu } from '../ui/Menu'
 import { Switch } from '../ui/Switch'
 import { Tabs } from '../ui/Tabs'
 import { useMapModes } from '../canvas/mapModes'
+import { GraphDataContext } from '../canvas/graphContext'
 import { formatCount, NO_VALUE } from '../ui/format'
 import { PanelHeader } from '../shell/SidePanel'
 import type { usePlayback } from '../playback/usePlayback'
@@ -14,12 +15,13 @@ import { MusicMenu } from './MusicMenu'
 import {
   formatPlayTime,
   lowerName,
+  playArtist,
   replayOrder,
   sessionName,
   sessionSummary,
   TOP_RANGES,
   useHistory,
-  useTopTracks,
+  useTopPlays,
   type HistorySession,
   type TopRange,
 } from './historyData'
@@ -27,10 +29,12 @@ import {
 /* History (#642): what you've listened to, in the left panel. "recent" is
  * your sessions, newest first: the newest as a card with its name, its
  * length and replay, then its plays; older ones under a label each, paged
- * in as the list scrolls. "most played" ranks tracks over 30 days, a year
- * or all time. A row plays its track, its title opens the track's details,
- * and its menu is a track row's own (MusicMenu). DESIGN.md, "Legato v4" ›
- * History and play counts. */
+ * in as the list scrolls. "most played" leads with what's on repeat (three
+ * plays or more in the last 30 days), then ranks artists, albums and tracks
+ * over 30 days, a year or all time (#672: Insights' Most played and On
+ * repeat, moved here). A row plays what it is, its title opens its details,
+ * and a track's or an album's menu is its row menu (MusicMenu). DESIGN.md,
+ * "Legato v4" › History and play counts. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -212,14 +216,51 @@ function MoreSentinel({ onVisible, busy }: { onVisible: () => void; busy: boolea
   )
 }
 
+/** A list's lowercase label, with what it covers at the right. */
+function ListHead({ label, aside }: { label: string; aside?: string }) {
+  return (
+    <div className="flex items-center justify-between gap-[8px] pt-[14px] pb-[6px]">
+      <h3 className="min-w-0 truncate text-label text-[var(--color-ink-2)]">{label}</h3>
+      {aside && <span className="mono shrink-0 text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{aside}</span>}
+    </div>
+  )
+}
+
+function Rank({ n }: { n: number }) {
+  return <span className="mono w-[22px] shrink-0 text-right text-[length:var(--text-mono)] text-[var(--color-ink-3)]">{n}</span>
+}
+
 function MostPlayed({ playback, onOpenNode }: { playback: Playback; onOpenNode: (id: number) => void }) {
   const [range, setRange] = useState<TopRange>('30d')
-  const tracks = useTopTracks(range)
+  const top = useTopPlays(range)
+  // An artist's tracks are named by id; the map knows their titles.
+  const graph = useContext(GraphDataContext)
+  const titleOf = (id: number) => graph?.byId.get(id)?.title ?? ''
   return (
     <>
+      {/* On repeat has a window of its own, whatever the range below. */}
+      {top != null && top.onRepeat.length > 0 && (
+        <section aria-label="On repeat">
+          <ListHead label="on repeat" aside="last 30 days" />
+          <ul className="-mx-[8px] flex flex-col">
+            {top.onRepeat.map((track) => (
+              <TrackRow
+                key={track.recordingNodeId}
+                id={track.recordingNodeId}
+                title={track.title}
+                artist={track.artistTitle}
+                count={track.playCount}
+                countTone="ink-2"
+                playback={playback}
+                onOpenNode={onOpenNode}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
       <Tabs label="Most played over" options={TOP_RANGES} value={range} onChange={setRange} size="xs" className="mt-[14px] self-start" />
-      {tracks != null &&
-        (tracks.length === 0 ? (
+      {top != null &&
+        (top.tracks.length === 0 ? (
           range === 'all' ? (
             <EmptyHistory />
           ) : (
@@ -228,25 +269,65 @@ function MostPlayed({ playback, onOpenNode }: { playback: Playback; onOpenNode: 
             </p>
           )
         ) : (
-          <ol className="-mx-[8px] mt-[8px] flex flex-col">
-            {tracks.map((track, i) => (
-              <TrackRow
-                key={track.recordingNodeId}
-                id={track.recordingNodeId}
-                title={track.title}
-                artist={track.artistTitle}
-                lead={
-                  <span className="mono w-[22px] shrink-0 text-right text-[length:var(--text-mono)] text-[var(--color-ink-3)]">
-                    {i + 1}
-                  </span>
-                }
-                count={track.playCount}
-                countTone="ink-2"
-                playback={playback}
-                onOpenNode={onOpenNode}
-              />
-            ))}
-          </ol>
+          <>
+            {top.artists.length > 0 && (
+              <section aria-label="Artists">
+                <ListHead label="artists" />
+                <ol className="-mx-[8px] flex flex-col">
+                  {top.artists.map((artist, i) => (
+                    <PlayedRow
+                      key={artist.nodeId}
+                      target={{ kind: 'artist', id: artist.nodeId, title: artist.title }}
+                      lead={<Rank n={i + 1} />}
+                      count={artist.playCount}
+                      countTone="ink-2"
+                      onPlay={() => void playArtist(playback, { id: artist.nodeId, title: artist.title }, titleOf)}
+                      playback={playback}
+                      onOpenNode={onOpenNode}
+                    />
+                  ))}
+                </ol>
+              </section>
+            )}
+            {top.albums.length > 0 && (
+              <section aria-label="Albums">
+                <ListHead label="albums" />
+                <ol className="-mx-[8px] flex flex-col">
+                  {top.albums.map((album, i) => (
+                    <PlayedRow
+                      key={album.nodeId}
+                      target={{ kind: 'album', id: album.nodeId, title: album.title }}
+                      subtitle={album.artistTitle ?? NO_VALUE}
+                      lead={<Rank n={i + 1} />}
+                      count={album.playCount}
+                      countTone="ink-2"
+                      onPlay={() => void playback.playAlbum(album.nodeId)}
+                      playback={playback}
+                      onOpenNode={onOpenNode}
+                    />
+                  ))}
+                </ol>
+              </section>
+            )}
+            <section aria-label="Tracks">
+              <ListHead label="tracks" />
+              <ol className="-mx-[8px] flex flex-col">
+                {top.tracks.map((track, i) => (
+                  <TrackRow
+                    key={track.recordingNodeId}
+                    id={track.recordingNodeId}
+                    title={track.title}
+                    artist={track.artistTitle}
+                    lead={<Rank n={i + 1} />}
+                    count={track.playCount}
+                    countTone="ink-2"
+                    playback={playback}
+                    onOpenNode={onOpenNode}
+                  />
+                ))}
+              </ol>
+            </section>
+          </>
         ))}
     </>
   )
@@ -293,12 +374,52 @@ export function TrackRow({
   playback: Playback
   onOpenNode: (id: number) => void
 }) {
-  const playing = playback.status.currentRecordingNodeId === id
+  return (
+    <PlayedRow
+      target={{ kind: 'track', id, title }}
+      subtitle={artist ?? NO_VALUE}
+      lead={lead}
+      count={count}
+      countTone={countTone}
+      onPlay={() => void playback.playNode(id, title)}
+      playback={playback}
+      onOpenNode={onOpenNode}
+    />
+  )
+}
+
+/* Any of most played's rows (#672): a track, an album, its cover and its
+ * artist under its title, or an artist, round, with their name alone. Each
+ * plays what it is and its title opens its details. A track's and an
+ * album's more is their row menu; an artist has none, so their count
+ * stays. */
+function PlayedRow({
+  target,
+  subtitle,
+  lead,
+  count,
+  countTone = 'ink-3',
+  onPlay,
+  playback,
+  onOpenNode,
+}: {
+  target: { kind: 'track' | 'album' | 'artist'; id: number; title: string }
+  subtitle?: string
+  lead?: ReactNode
+  count: number
+  countTone?: keyof typeof COUNT_TONE
+  onPlay: () => void
+  playback: Playback
+  onOpenNode: (id: number) => void
+}) {
+  const { kind, id, title } = target
+  const playing = kind === 'track' && playback.status.currentRecordingNodeId === id
+  const menuTarget = kind === 'artist' ? null : { kind, id, title }
   return (
     <WithMenu>
       {(menu) => (
         <li
-          {...menu.rowProps}
+          {...(menuTarget ? menu.rowProps : {})}
           className={`group relative flex min-h-[44px] items-center gap-[10px] rounded-[var(--radius-control)] px-[8px] transition-colors duration-[var(--motion-fast)] ${
             playing ? 'bg-[var(--color-wash-2)]' : 'hover:bg-[var(--color-wash)]'
           }`}
@@ -306,12 +427,17 @@ export function TrackRow({
           <button
             type="button"
             aria-label={`Play ${title}`}
-            onClick={() => void playback.playNode(id, title)}
+            onClick={onPlay}
             disabled={playback.queueBusy}
             className="absolute inset-0 rounded-[inherit]"
           />
           {lead}
-          <CoverArt nodeId={id} size="thumb" radius="sm" className="pointer-events-none relative size-[32px]" />
+          <CoverArt
+            nodeId={id}
+            size="thumb"
+            radius={kind === 'artist' ? 'round' : 'sm'}
+            className="pointer-events-none relative size-[32px]"
+          />
           <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
             <button
               type="button"
@@ -323,19 +449,23 @@ export function TrackRow({
             >
               {title}
             </button>
-            <span className="truncate text-small text-[var(--color-ink-2)]">{artist ?? NO_VALUE}</span>
+            {subtitle != null && <span className="truncate text-small text-[var(--color-ink-2)]">{subtitle}</span>}
           </span>
           <span
             className={`mono relative shrink-0 text-[length:var(--text-mono)] ${COUNT_TONE[countTone]} ${
-              menu.open ? 'hidden' : 'group-focus-within:hidden group-hover:hidden'
+              !menuTarget ? '' : menu.open ? 'hidden' : 'group-focus-within:hidden group-hover:hidden'
             }`}
           >
             {count > 0 ? formatCount(count) : ''}
           </span>
-          <span className={`relative items-center ${menu.open ? 'flex' : 'hidden group-focus-within:flex group-hover:flex'}`}>
-            <MoreButton menu={menu} />
-          </span>
-          <MusicMenu menu={menu} target={{ kind: 'track', id, title }} queueTracks={playback.queueTracks} />
+          {menuTarget && (
+            <>
+              <span className={`relative items-center ${menu.open ? 'flex' : 'hidden group-focus-within:flex group-hover:flex'}`}>
+                <MoreButton menu={menu} />
+              </span>
+              <MusicMenu menu={menu} target={menuTarget} queueTracks={playback.queueTracks} />
+            </>
+          )}
         </li>
       )}
     </WithMenu>

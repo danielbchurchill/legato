@@ -14,6 +14,7 @@ const NOT_RULES: Record<string, string> = {
   "entities/aggregate.ts": "refreshTrackKeys keeps the Tracks table's keys for a file derived on its own; no edges",
   "entities/bridges.ts": "reached through aggregate.ts",
   "entities/mode.ts": "reached through aggregate.ts",
+  "entities/originalYears.ts": "reached through aggregate.ts; the years Insights reads (#672), never an edge",
   "writeInChunks.ts": "reached through aggregate.ts; how writes are committed, not what",
 };
 

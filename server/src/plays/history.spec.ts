@@ -6,7 +6,7 @@ import { TestLibrary } from "../insights/testLibrary.js";
 import { nodesRoutes } from "../routes/nodes.js";
 import { playsRoutes } from "../routes/plays.js";
 import { subscribe } from "../ws.js";
-import { localDayStart, nodePlayStats, playHistory, SESSION_GAP_MS, topTracks } from "./history.js";
+import { localDayStart, nodePlayStats, playHistory, SESSION_GAP_MS, topPlays } from "./history.js";
 
 const MINUTE = 60_000;
 const TRACK_MS = 4 * MINUTE;
@@ -155,12 +155,12 @@ describe("imported totals", () => {
     play(other.tracks[0]!, after(now, -86_400_000));
     play(album.tracks[0]!, after(now, -3_600_000));
 
-    expect(topTracks(db, "all", 10, now).tracks.map((t) => [t.recordingNodeId, t.playCount, t.lastPlayedAt])).toEqual([
+    expect(topPlays(db, "all", 10, now).tracks.map((t) => [t.recordingNodeId, t.playCount, t.lastPlayedAt])).toEqual([
       [album.tracks[1]!, 9, null],
       [album.tracks[0]!, 6, after(now, -3_600_000).toISOString()],
       [other.tracks[0]!, 2, after(now, -86_400_000).toISOString()],
     ]);
-    expect(topTracks(db, "30d", 10, now).tracks.map((t) => [t.recordingNodeId, t.playCount])).toEqual([
+    expect(topPlays(db, "30d", 10, now).tracks.map((t) => [t.recordingNodeId, t.playCount])).toEqual([
       [other.tracks[0]!, 2],
       [album.tracks[0]!, 1],
     ]);
@@ -172,7 +172,7 @@ describe("most played", () => {
     const now = NIGHT;
     for (let i = 0; i < 3; i++) play(album.tracks[2]!, after(now, -40 * 86_400_000 - i * MINUTE * 10));
     play(album.tracks[1]!, after(now, -10 * 86_400_000));
-    expect(topTracks(db, "30d", 10, now).tracks).toEqual([
+    expect(topPlays(db, "30d", 10, now).tracks).toEqual([
       {
         recordingNodeId: album.tracks[1]!,
         title: "Highway 61 Revisited 2",
@@ -183,11 +183,61 @@ describe("most played", () => {
         lastPlayedAt: after(now, -10 * 86_400_000).toISOString(),
       },
     ]);
-    expect(topTracks(db, "year", 10, now).tracks.map((t) => [t.recordingNodeId, t.playCount])).toEqual([
+    expect(topPlays(db, "year", 10, now).tracks.map((t) => [t.recordingNodeId, t.playCount])).toEqual([
       [album.tracks[2]!, 3],
       [album.tracks[1]!, 1],
     ]);
-    expect(topTracks(db, "year", 1, now).tracks).toHaveLength(1);
+    expect(topPlays(db, "year", 1, now).tracks).toHaveLength(1);
+  });
+
+  // #672: Insights' "Most played" and "On repeat" cards, moved here.
+  it("ranks artists and albums by the range's plays, each album with its artist", () => {
+    const now = NIGHT;
+    const duet = lib.album("Fiona Apple", "Duets", { tracks: 1, with: ["Bob Dylan"] });
+    lib.aggregate();
+    for (let i = 0; i < 3; i++) play(other.tracks[0]!, after(now, -(i + 1) * 86_400_000));
+    play(album.tracks[0]!, after(now, -3_600_000));
+    play(duet.tracks[0]!, after(now, -2 * 3_600_000));
+    play(album.tracks[1]!, after(now, -100 * 86_400_000));
+    importTotal(album.tracks[2]!, 20, null);
+
+    const month = topPlays(db, "30d", 10, now);
+    // A track two artists share counts for both.
+    expect(month.artists.map((a) => [a.title, a.playCount])).toEqual([
+      ["Fiona Apple", 4],
+      ["Bob Dylan", 2],
+    ]);
+    expect(month.albums.map((a) => [a.title, a.artistTitle, a.playCount, a.lastPlayedAt])).toEqual([
+      ["Fetch the Bolt Cutters", "Fiona Apple", 3, after(now, -86_400_000).toISOString()],
+      ["Highway 61 Revisited", "Bob Dylan", 1, after(now, -3_600_000).toISOString()],
+      ["Duets", "Fiona Apple", 1, after(now, -2 * 3_600_000).toISOString()],
+    ]);
+    // All time counts the older play and the imported total.
+    expect(topPlays(db, "all", 10, now).albums.map((a) => [a.title, a.playCount])).toEqual([
+      ["Highway 61 Revisited", 22],
+      ["Fetch the Bolt Cutters", 3],
+      ["Duets", 1],
+    ]);
+  });
+
+  it("lists the tracks on repeat, three plays or more in the last 30 days, whatever the range", () => {
+    const now = NIGHT;
+    for (let i = 0; i < 4; i++) play(other.tracks[0]!, after(now, -(i + 1) * 86_400_000));
+    for (let i = 0; i < 3; i++) play(album.tracks[0]!, after(now, -(i + 1) * 3_600_000));
+    for (let i = 0; i < 2; i++) play(album.tracks[1]!, after(now, -(i + 1) * 3_600_000));
+    for (let i = 0; i < 5; i++) play(album.tracks[2]!, after(now, -(40 + i) * 86_400_000));
+    importTotal(other.tracks[1]!, 50, after(now, -86_400_000));
+
+    for (const range of ["30d", "year", "all"] as const) {
+      expect(topPlays(db, range, 10, now).onRepeat.map((t) => [t.title, t.playCount])).toEqual([
+        ["Fetch the Bolt Cutters 1", 4],
+        ["Highway 61 Revisited 1", 3],
+      ]);
+    }
+  });
+
+  it("is empty with nothing played", () => {
+    expect(topPlays(db, "all", 10, NIGHT)).toEqual({ tracks: [], artists: [], albums: [], onRepeat: [] });
   });
 });
 

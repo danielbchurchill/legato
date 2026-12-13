@@ -87,7 +87,8 @@ export type LibraryEdges = {
   albumOf: Map<number, number>;
   /** Every released_on edge, in order. */
   labels: [rec: number, label: number][];
-  /** Each recording's year, from its first released_in. */
+  /** Each recording's year: when it first came out (#672,
+   *  recordings.original_year), else its first released_in. */
   yearOf: Map<number, number>;
 };
 
@@ -157,6 +158,16 @@ export function readLibraryEdges(db: Database): LibraryEdges {
         credits.push({ rec: from, via: to, type });
     }
   }
+  // #672: Sounds alike's "both 1970s" is when the music first came out, so
+  // a 2011 reissue of a 1971 record is still from the 1970s. Recompute's
+  // entities phase, which runs before this, keeps it; a track it has no
+  // year for keeps its own.
+  for (const [rec, year] of db
+    .prepare("SELECT node_id, original_year FROM recordings WHERE original_year BETWEEN 1 AND 9999")
+    .values() as [number, number][]) {
+    yearOf.set(rec, year);
+  }
+
   // Guests after the credited artists, so an artist who is both counts as
   // credited.
   for (const [rec, artist] of featured) {

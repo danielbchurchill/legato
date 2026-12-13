@@ -32,7 +32,10 @@ describe("GET /insights", () => {
     lib.play(albums.pinkMoon.tracks[0]!, 2);
     const { body } = await get("/insights");
     expect(body.state).toBe("pending");
-    expect(body.mostPlayed.tracks[0]).toMatchObject({ node: { title: "Pink Moon 1" }, plays: 2 });
+    expect(body.waiting.albums.map((r: { album: { title: string } }) => r.album.title)).not.toContain("Pink Moon");
+    // #672: Most played and On repeat are History's now.
+    expect(body.mostPlayed).toBeUndefined();
+    expect(body.onRepeat).toBeUndefined();
     // Band membership is read live, so band families can already show.
     expect(body.bandFamilies.length).toBe(1);
     expect(body.sharedLabels).toEqual([]);

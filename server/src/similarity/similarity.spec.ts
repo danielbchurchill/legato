@@ -170,6 +170,23 @@ describe("recomputeSimilarityFeatures + findMostSimilar/findMostDissimilar", () 
     expect(similar.map((r) => r.nodeId)).toContain(blonde);
   });
 
+  // #672: the decade a track first came out, which recomputeEntities keeps
+  // in recordings.original_year, so a remaster sits with its original.
+  it("places a reissue by the decade it first came out", async () => {
+    const db = openDb(":memory:");
+    const beatles = makeNode(db, "artist", "The Beatles");
+    const original = makeRecording(db, "Come Together", { artist: beatles, year: 1969, genre: ["rock"] });
+    const remaster = makeRecording(db, "Come Together (2009 Remaster)", { artist: beatles, year: 2009, genre: ["rock"] });
+    const later = makeRecording(db, "Free as a Bird", { artist: beatles, year: 2008, genre: ["rock"] });
+
+    recomputeSimilarityFeatures(db);
+    expect((await findMostSimilar(db, remaster, 1))[0]!.nodeId).toBe(later);
+
+    db.prepare("UPDATE recordings SET original_year = 1969 WHERE node_id = ?").run(remaster);
+    recomputeSimilarityFeatures(db);
+    expect((await findMostSimilar(db, remaster, 1))[0]!.nodeId).toBe(original);
+  });
+
   // P-3: three tracks off one record used to be nearly indistinguishable
   // (genre/artist/label/type/decade identical), so "more like this" on a
   // track could only ever answer "the rest of this album". Same-release
