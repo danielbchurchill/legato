@@ -1,10 +1,10 @@
 // The queue as a route (#639): stops in order from the playing node, hidden
-// tracks skipped with their numbers kept, nine badges then dots, a badge
-// under the pointer, and a stop played from the map.
+// tracks skipped with their numbers kept, nine numbered stops and nothing
+// after (#669), a badge under the pointer, and a stop played from the map.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   BADGE_RADIUS,
-  ROUTE_BADGES,
+  ROUTE_STOPS,
   badgeAt,
   clipSegment,
   drawRouteLine,
@@ -42,16 +42,30 @@ describe('the route through a queue', () => {
     expect(routeStops('p', ['a', 'b'], (key) => key !== 'p').line).toEqual(['a', 'b'])
   })
 
-  it('numbers the first nine and draws dots after', () => {
+  it('numbers the next nine and stops there, line and all (#669)', () => {
+    // Shuffle library queues 500.
+    const queue = Array.from({ length: 500 }, (_, i) => `t${i}`)
+    const { line, stops } = routeStops('p', queue, all)
+    expect(stops.map((s) => s.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
+    expect(stops.every((s) => s.badge)).toBe(true)
+    expect(line).toEqual(['p', 't0', 't1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'])
+    expect(ROUTE_STOPS).toBe(9)
+  })
+
+  it('stops at the ninth place even when a hidden track leaves fewer than nine stops', () => {
     const queue = Array.from({ length: 12 }, (_, i) => `t${i}`)
-    const { stops } = routeStops('p', queue, all)
-    expect(stops.filter((s) => s.badge).map((s) => s.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8])
-    expect(stops.filter((s) => !s.badge).map((s) => s.index)).toEqual([9, 10, 11])
-    expect(ROUTE_BADGES).toBe(9)
+    const { line, stops } = routeStops('p', queue, (key) => key !== 't4')
+    expect(stops.map((s) => s.index)).toEqual([0, 1, 2, 3, 5, 6, 7, 8])
+    expect(line).not.toContain('t9')
+  })
+
+  it('draws a shorter queue whole', () => {
+    expect(routeStops('p', ['a', 'b'], all).stops.map((s) => s.index)).toEqual([0, 1])
+    expect(routeStops('p', [], all)).toEqual({ line: ['p'], stops: [] })
   })
 })
 
-const stop = (index: number, x: number, y: number): DrawnStop => ({ index, key: `k${index}`, badge: index < ROUTE_BADGES, x, y, radius: 1.5 })
+const stop = (index: number, x: number, y: number, badge = true): DrawnStop => ({ index, key: `k${index}`, badge, x, y, radius: 1.5 })
 
 describe('a badge under the pointer', () => {
   it('finds the badge within its 16px disc', () => {
@@ -64,8 +78,8 @@ describe('a badge under the pointer', () => {
     expect(badgeAt({ x: 100, y: 100 }, [stop(4, 101, 100), stop(2, 99, 100)])?.index).toBe(2)
   })
 
-  it('isn’t a later stop’s dot', () => {
-    expect(badgeAt({ x: 100, y: 100 }, [stop(12, 100, 100)])).toBeNull()
+  it('isn’t a stop drawn as a dot', () => {
+    expect(badgeAt({ x: 100, y: 100 }, [stop(2, 100, 100, false)])).toBeNull()
   })
 })
 
@@ -79,9 +93,9 @@ describe('drawing the marks', () => {
         set: () => true,
       },
     ) as unknown as CanvasRenderingContext2D
-    drawRouteMarks(ctx, [stop(0, 10, 10), stop(1, 20, 10), stop(10, 30, 10)], { accent: '#a0f', onAccent: '#111' }, 1)
+    drawRouteMarks(ctx, [stop(0, 10, 10), stop(1, 20, 10), stop(8, 30, 10)], { accent: '#a0f', onAccent: '#111' }, 1)
     const texts = calls.filter((c) => c.startsWith('fillText'))
-    expect(texts).toEqual(['fillText(2,20,10.5)', 'fillText(1,10,10.5)'])
+    expect(texts).toEqual(['fillText(9,30,10.5)', 'fillText(2,20,10.5)', 'fillText(1,10,10.5)'])
     // The ring: 8px badge + 3px out, round stop 1.
     expect(calls).toContain(`arc(20,10,${BADGE_RADIUS + 3},0,${Math.PI * 2})`)
   })
@@ -135,7 +149,7 @@ describe('up next’s badges', () => {
     const shown = new Set([0, 2, 11])
     expect(rowLit(0, shown)).toBe(true)
     expect(rowLit(1, shown)).toBe(false)
-    // Past the ninth, the map draws a dot, not a number.
+    // Past the ninth, the route has ended.
     expect(rowLit(11, shown)).toBe(false)
   })
 })

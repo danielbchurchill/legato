@@ -5,21 +5,23 @@ import type Sigma from 'sigma'
  * DESIGN.md, "Legato v4" › The queue as a route.
  *
  * A dashed accent line, 1.5px, 5 on and 5 off at 95%, from the playing node
- * through each queued track in order, above the map's lines and under its
- * dots. The first nine stops are 16px accent badges carrying their place in
- * the queue in mono 10/500, drawn over their dots; later stops are 3px
- * accent dots. A queued track the map isn't drawing (its kind switched off
- * in the show chips) is skipped by the line and has no mark, and the stops
- * keep their places in the queue, so a badge says the same number as its
- * row in up next. Hovering a row there rings its stop (1.5px accent, 3px
- * out); hovering a badge washes its row. A click on a badge plays that
- * entry. The route redraws when the queue changes, and never animates in.
+ * through the next nine queued tracks in order, above the map's lines and
+ * under its dots, and no further (#669): Shuffle library queues 500, and a
+ * line through all of them crossed the whole map and couldn't be read. Each
+ * stop is a 16px accent badge carrying its place in the queue in mono
+ * 10/500, drawn over its dot. A queued track the map isn't drawing (its
+ * kind switched off in the show chips) is skipped by the line and has no
+ * mark, and the stops keep their places in the queue, so a badge says the
+ * same number as its row in up next. Hovering a row there rings its stop
+ * (1.5px accent, 3px out); hovering a badge washes its row. A click on a
+ * badge plays that entry. The route redraws when the queue changes, and
+ * never animates in.
  *
  * Drawn on the map's overlay layers (Canvas.tsx), from the positions sigma
  * already holds, on every frame sigma draws. */
 
-/** How many stops carry a number. */
-export const ROUTE_BADGES = 9
+/** How many of up next's places the route runs through, each numbered. */
+export const ROUTE_STOPS = 9
 export const BADGE_RADIUS = 8
 export const STOP_DOT_RADIUS = 3
 export const RING_OUT = 3
@@ -31,7 +33,8 @@ const LINE_ALPHA = 0.95
 export type RouteStop = { index: number; key: string; badge: boolean }
 
 /** The route through a queue: the line's nodes in order, from the playing
- * node, and the stops it marks. `drawn` says whether the map draws a node. */
+ * node, and the stops it marks, up to the queue's ninth place. `drawn` says
+ * whether the map draws a node. */
 export function routeStops(
   playingKey: string | null,
   queue: readonly string[],
@@ -40,18 +43,20 @@ export function routeStops(
   const line: string[] = []
   if (playingKey != null && drawn(playingKey)) line.push(playingKey)
   const stops: RouteStop[] = []
-  queue.forEach((key, index) => {
-    if (!drawn(key)) return
+  const end = Math.min(queue.length, ROUTE_STOPS)
+  for (let index = 0; index < end; index++) {
+    const key = queue[index]!
+    if (!drawn(key)) continue
     line.push(key)
-    stops.push({ index, key, badge: index < ROUTE_BADGES })
-  })
+    stops.push({ index, key, badge: true })
+  }
   return { line, stops }
 }
 
 /** Whether up next's row at `index` shows its number in an accent badge:
  * a row whose stop the map is numbering (`shown`, from useRouteShown). */
 export function rowLit(index: number, shown: ReadonlySet<number>): boolean {
-  return index < ROUTE_BADGES && shown.has(index)
+  return index < ROUTE_STOPS && shown.has(index)
 }
 
 export type ScreenPoint = { x: number; y: number }
@@ -227,7 +232,8 @@ export function useRouteHover(): RouteHover {
 
 /* Which of up next's places the map is drawing a stop for, so the list
  * lights exactly the numbers the map shows: none while the route is off,
- * the map isn't on screen, or a stop's kind is switched off. */
+ * the map isn't on screen, or a stop's kind is switched off, and none past
+ * the ninth, where the route ends. */
 
 let shown: ReadonlySet<number> = new Set()
 const shownListeners = new Set<() => void>()
