@@ -45,6 +45,7 @@ import search from '../assets/icons/search.svg?raw'
 import settings from '../assets/icons/settings.svg?raw'
 import sliders from '../assets/icons/sliders.svg?raw'
 import spinner from '../assets/icons/spinner.svg?raw'
+import square from '../assets/icons/square.svg?raw'
 import squareDrag from '../assets/icons/square-drag.svg?raw'
 import subtract from '../assets/icons/subtract.svg?raw'
 import tag from '../assets/icons/tag.svg?raw'
@@ -145,7 +146,13 @@ import volumeMute from '../assets/icons/volume-mute.svg?raw'
  * Commands in search (#641) add three more from the same package: `lock`
  * (Lock: map options' "lock layout"), `moon` (Moon: switch to ink) and
  * `brightness` (Brightness, a sun: switch to paper). Lock's keyhole is a
- * filled dot, as the package draws it. */
+ * filled dot, as the package draws it.
+ *
+ * `square` (Square, from the same package) is stop (#670): the player's
+ * stop button and the palette's "Stop". proicons has no stop glyph of its
+ * own (its Pause is tagged "stop"; Record Stop is a square in a circle,
+ * which reads as recording), and a square is what every player draws. It's
+ * a closed shape, so it fills, as play and pause do. */
 const GLYPHS = {
   add,
   'arrow-left': arrowLeft,
@@ -194,6 +201,7 @@ const GLYPHS = {
   settings,
   sliders,
   spinner,
+  square,
   'square-drag': squareDrag,
   subtract,
   tag,
@@ -208,7 +216,7 @@ export type IconName = keyof typeof GLYPHS
  * of the same glyph. Filling an open path (arrow-swap's arrows, add's cross)
  * would flood the space between strokes instead, so `filled` is a no-op for
  * everything else and callers can pass it without checking. */
-const FILLABLE = new Set<IconName>(['play', 'pause', 'heart'])
+const FILLABLE = new Set<IconName>(['play', 'pause', 'heart', 'square'])
 
 type IconProps = {
   name: IconName
