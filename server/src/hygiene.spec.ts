@@ -69,6 +69,7 @@ describe("getWorklist", () => {
         nodeId,
         nodeTitle: "Vanished Track",
         missingSince: "2026-01-01 00:00:00",
+        copiesOnDisk: 0,
       },
     ]);
   });
@@ -265,6 +266,19 @@ describe("getWorklist and a track's copies (#666)", () => {
       note,
     );
   }
+
+  it("says how many of a missing file's track's copies are still on the disk", () => {
+    const merged = makeCopies("Merged", [{ path: "/copies/good.flac" }, { path: "/copies/gone.flac", missing: true }]);
+    const alone = makeCopies("Alone", [{ path: "/copies/alone.flac", missing: true }, { path: "/copies/alone-too.flac", missing: true }]);
+
+    const items = getWorklist(db, "missing_file");
+    expect(items.map((i) => (i.type === "missing_file" ? [i.filePath, i.copiesOnDisk] : null))).toEqual([
+      ["/copies/gone.flac", 1],
+      ["/copies/alone.flac", 0],
+      ["/copies/alone-too.flac", 0],
+    ]);
+    expect(items.map((i) => i.nodeId)).toEqual([merged.nodeId, alone.nodeId, alone.nodeId]);
+  });
 
   it("stops showing a won't-decode row against the good copy once the bad copy is missing", () => {
     const { nodeId } = makeCopies("Leopard-Skin Pill-Box Hat", [

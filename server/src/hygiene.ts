@@ -15,14 +15,25 @@ export type WorklistItem =
       candidateTitle: string;
     }
   | { type: "enrichment_flag"; nodeId: number; nodeTitle: string; note: string | null; updatedAt: string }
-  | { type: "missing_file"; fileId: number; filePath: string; nodeId: number; nodeTitle: string; missingSince: string }
+  | {
+      type: "missing_file";
+      fileId: number;
+      filePath: string;
+      nodeId: number;
+      nodeTitle: string;
+      missingSince: string;
+      /** How many of the track's other files are on the disk (#666): with
+       *  one or more, this file can be forgotten; with none, it's the
+       *  track's last copy, and the track's own delete is the way out. */
+      copiesOnDisk: number;
+    }
   | { type: "wont_decode"; fileId: number; filePath: string; nodeId: number; nodeTitle: string; error: string; updatedAt: string };
 
 // Aggregates every "needs a human" signal already produced elsewhere in
 // the pipeline: tier-3 fuzzy candidates (M2, never auto-merged),
 // enrichment ambiguity/no-match/malformed-tag flags (M7, recorded via
-// field_provenance), and files that vanished from disk (M1, never
-// deleted, just marked).
+// field_provenance), and files that vanished from disk (M1, marked
+// rather than deleted, until someone forgets them: scan/forgetMissing.ts).
 export function getWorklist(db: Database, typeFilter?: string): WorklistItem[] {
   const items: WorklistItem[] = [];
 
@@ -100,11 +111,20 @@ export function getWorklist(db: Database, typeFilter?: string): WorklistItem[] {
   if (!typeFilter || typeFilter === "missing_file") {
     const rows = db
       .prepare(
-        `SELECT f.id AS file_id, f.file_path, n.id AS node_id, n.title AS node_title, f.missing_since
+        `SELECT f.id AS file_id, f.file_path, n.id AS node_id, n.title AS node_title, f.missing_since,
+                (SELECT COUNT(*) FROM files o
+                  WHERE o.recording_node_id = f.recording_node_id AND o.missing_since IS NULL) AS copies_on_disk
          FROM files f JOIN nodes n ON n.id = f.recording_node_id
          WHERE f.missing_since IS NOT NULL`,
       )
-      .all() as { file_id: number; file_path: string; node_id: number; node_title: string; missing_since: string }[];
+      .all() as {
+      file_id: number;
+      file_path: string;
+      node_id: number;
+      node_title: string;
+      missing_since: string;
+      copies_on_disk: number;
+    }[];
     for (const r of rows) {
       items.push({
         type: "missing_file",
@@ -113,6 +133,7 @@ export function getWorklist(db: Database, typeFilter?: string): WorklistItem[] {
         nodeId: r.node_id,
         nodeTitle: r.node_title,
         missingSince: r.missing_since,
+        copiesOnDisk: r.copies_on_disk,
       });
     }
   }
