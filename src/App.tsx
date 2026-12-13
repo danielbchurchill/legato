@@ -561,10 +561,14 @@ function Workspace({
 
   // The details panel's wash: the shown node's cover colour at 22%, fading
   // out down its top 260px so the tab below the header sits on plain glass.
-  // A node without art takes none.
+  // A node without art takes none. The playing track's cover, open at full
+  // width (#674), takes it further down by as much as it adds to the header,
+  // which the panel sets as --details-hero-grow while the tab scrolls.
   const rightColor = useCoverColor(details.shownId)
   const rightWash =
-    rightColor == null ? undefined : `linear-gradient(180deg, ${withAlpha(rightColor, 0.22)}, ${withAlpha(rightColor, 0)} 260px)`
+    rightColor == null
+      ? undefined
+      : `linear-gradient(180deg, ${withAlpha(rightColor, 0.22)}, ${withAlpha(rightColor, 0)} calc(260px + var(--details-hero-grow, 0px)))`
 
   const owner = railOwner(leftView)
   const leftContent = (() => {

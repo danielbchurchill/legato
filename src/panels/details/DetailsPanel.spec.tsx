@@ -289,9 +289,9 @@ const settle = () =>
     for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0))
   })
 
-async function mount(playback: Playback, open: (state: DetailsPanelState) => void, wide = false) {
+async function mount(playback: Playback, open: (state: DetailsPanelState) => void, wide = false, parent: HTMLElement = document.body) {
   const container = document.createElement('div')
-  document.body.appendChild(container)
+  parent.appendChild(container)
   root = createRoot(container)
   act(() => root!.render(frame(createElement(Harness, { playback, wide }))))
   act(() => open(panel.current))
@@ -692,13 +692,215 @@ describe("a track's details tab with play counts (#642)", () => {
   })
 })
 
+// #674: the playing track's cover opens at the panel's full content width
+// and collapses into the header every other node keeps as the tab scrolls.
+describe("the playing track's full-width cover", () => {
+  const coverSlot = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-hero-cover]')!
+  const header = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-hero]')!.parentElement!
+  const words = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-hero-words]')!
+  const scroller = (container: HTMLElement) => container.querySelector<HTMLElement>('.scrollbar-none')!
+  const room = (container: HTMLElement) => scroller(container).firstElementChild!.firstElementChild as HTMLElement
+  const scrollTo = (container: HTMLElement, top: number) =>
+    act(() => {
+      scroller(container).scrollTop = top
+      scroller(container).dispatchEvent(new Event('scroll'))
+    })
+
+  // jsdom lays nothing out: the default panel's 336px inside, a 600px tab
+  // and 72px of words (a one-line title).
+  function layOut() {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(336)
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(72)
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  // The panel's frame, which takes the cover colour's wash (App.tsx).
+  function surface() {
+    const el = document.createElement('div')
+    el.setAttribute('role', 'complementary')
+    document.body.appendChild(el)
+    return el
+  }
+
+  it('lays the full-size image over the small one, and leaving for the album keeps the small one', async () => {
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    const [small, full] = [...coverSlot(container).querySelectorAll('img')]
+    expect(small.getAttribute('src')).toContain('/nodes/2/cover?size=thumb')
+    expect(full.getAttribute('src')).toContain('/nodes/2/cover?size=full')
+    expect(full.getAttribute('alt')).toBe('')
+
+    await click(button(container, 'Dylan Moss Live'))
+    expect(title(container)).toBe('Dylan Moss Live')
+    expect(coverSlot(container).querySelectorAll('img')).toHaveLength(1)
+    expect(coverSlot(container).querySelector('img')).toBe(small)
+  })
+
+  it('opens at the full width and collapses into the 96px header, tied to the scroll', async () => {
+    layOut()
+    const frame = surface()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying(), false, frame)
+    // 336 + 12 + 72 tall, collapsing to 96: 324px of scrolling.
+    expect(coverSlot(container).style.width).toBe('336px')
+    expect(words(container).style.transform).toBe('translate(0px, 348px)')
+    expect(header(container).style.marginBottom).toBe('-324px')
+    expect(room(container).style.height).toBe('324px')
+    expect(frame.style.getPropertyValue('--details-hero-grow')).toBe('324px')
+
+    scrollTo(container, 100)
+    expect(coverSlot(container).style.width).toBe('236px')
+    expect(coverSlot(container).style.height).toBe('236px')
+    expect(header(container).style.marginBottom).toBe('-224px')
+    expect(frame.style.getPropertyValue('--details-hero-grow')).toBe('224px')
+
+    scrollTo(container, 400)
+    expect(coverSlot(container).style.width).toBe('96px')
+    expect(words(container).style.transform).toBe('translate(108px, 12px)')
+    expect(header(container).style.marginBottom).toBe('0px')
+    expect(frame.style.getPropertyValue('--details-hero-grow')).toBe('0px')
+
+    scrollTo(container, 0)
+    expect(coverSlot(container).style.width).toBe('336px')
+  })
+
+  it('opens another tab as collapsed as the last one was', async () => {
+    layOut()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    scrollTo(container, 500)
+    await click([...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === 'credits'))
+    expect(selectedTab(container)).toBe('credits')
+    expect(scroller(container).scrollTop).toBe(324)
+    // The lyrics scroll in an element of their own.
+    await click([...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === 'lyrics'))
+    expect(scroller(container).scrollTop).toBe(324)
+  })
+
+  it('scrolls the tab from a wheel over the cover', async () => {
+    layOut()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    act(() => {
+      coverSlot(container).dispatchEvent(new WheelEvent('wheel', { deltaY: 60, bubbles: true }))
+    })
+    expect(scroller(container).scrollTop).toBe(60)
+  })
+
+  // A touch-screen laptop: the open cover fills most of the panel.
+  const finger = (target: Element, type: string, x: number, y: number, pointerType = 'touch') =>
+    act(() => {
+      target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType, isPrimary: true, clientX: x, clientY: y }),
+      )
+    })
+
+  it('scrolls the tab from a finger dragged up or down the cover, following it', async () => {
+    layOut()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    expect(header(container).style.touchAction).toBe('pan-x')
+    const cover = coverSlot(container)
+    finger(cover, 'pointerdown', 100, 300)
+    // Within the slop it could still be a tap.
+    finger(cover, 'pointermove', 102, 295)
+    expect(scroller(container).scrollTop).toBe(0)
+    // A drag from here, without jumping by the slop.
+    finger(cover, 'pointermove', 102, 280)
+    expect(scroller(container).scrollTop).toBe(0)
+    finger(cover, 'pointermove', 104, 180)
+    expect(scroller(container).scrollTop).toBe(100)
+    finger(cover, 'pointermove', 104, 230)
+    expect(scroller(container).scrollTop).toBe(50)
+    finger(cover, 'pointerup', 104, 230)
+    finger(cover, 'pointermove', 104, 100)
+    expect(scroller(container).scrollTop).toBe(50)
+  })
+
+  it('leaves a sideways drag to the browser', async () => {
+    layOut()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    const cover = coverSlot(container)
+    finger(cover, 'pointerdown', 100, 300)
+    finger(cover, 'pointermove', 130, 296)
+    finger(cover, 'pointermove', 130, 200)
+    finger(cover, 'pointerup', 130, 200)
+    expect(scroller(container).scrollTop).toBe(0)
+  })
+
+  it("lets a tap press a button, and doesn't press the one a drag ends on", async () => {
+    layOut()
+    const playback = fakePlayback(4, 'Highway Blues')
+    const { container } = await mount(playback, (s) => s.togglePlaying())
+    const pause = button(container, 'Pause')!
+    finger(pause, 'pointerdown', 40, 500)
+    finger(pause, 'pointerup', 40, 500)
+    act(() => pause.click())
+    expect(playback.pause).toHaveBeenCalledTimes(1)
+
+    finger(pause, 'pointerdown', 40, 500)
+    finger(pause, 'pointermove', 40, 470)
+    finger(pause, 'pointermove', 40, 440)
+    finger(pause, 'pointerup', 40, 440)
+    expect(scroller(container).scrollTop).toBe(30)
+    act(() => pause.click())
+    expect(playback.pause).toHaveBeenCalledTimes(1)
+    // Only the drag's own click.
+    act(() => pause.click())
+    expect(playback.pause).toHaveBeenCalledTimes(2)
+  })
+
+  it("scrolls nothing from a mouse drag, or from a finger on another node's header", async () => {
+    layOut()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying())
+    finger(coverSlot(container), 'pointerdown', 100, 300, 'mouse')
+    finger(coverSlot(container), 'pointermove', 100, 200, 'mouse')
+    finger(coverSlot(container), 'pointerup', 100, 200, 'mouse')
+    expect(scroller(container).scrollTop).toBe(0)
+
+    await click(button(container, 'Dylan Moss Live'))
+    expect(title(container)).toBe('Dylan Moss Live')
+    finger(coverSlot(container), 'pointerdown', 100, 300)
+    finger(coverSlot(container), 'pointermove', 100, 200)
+    finger(coverSlot(container), 'pointerup', 100, 200)
+    expect(scroller(container).scrollTop).toBe(0)
+  })
+
+  it("leaves any other node's header as it was, with nothing written on it", async () => {
+    layOut()
+    const frame = surface()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.openNode(2), false, frame)
+    expect(title(container)).toBe('Dylan Moss Live')
+    for (const el of [coverSlot(container), header(container), words(container), room(container)])
+      expect(el.getAttribute('style')).toBeNull()
+    expect(header(container).className).not.toContain('z-[1]')
+    expect(coverSlot(container).querySelectorAll('img')).toHaveLength(1)
+    expect(frame.getAttribute('style')).toBeNull()
+
+    // A track that isn't the one playing.
+    await click(button(container, "Dylan's Dream"))
+    expect(title(container)).toBe("Dylan's Dream")
+    expect(coverSlot(container).getAttribute('style')).toBeNull()
+    expect(coverSlot(container).querySelectorAll('img')).toHaveLength(1)
+  })
+
+  it('takes everything it wrote back off when the panel leaves the playing track', async () => {
+    layOut()
+    const frame = surface()
+    const { container } = await mount(fakePlayback(4, 'Highway Blues'), (s) => s.togglePlaying(), false, frame)
+    scrollTo(container, 50)
+    await click(button(container, 'Dylan Moss Live'))
+    expect(title(container)).toBe('Dylan Moss Live')
+    for (const el of [coverSlot(container), header(container), words(container), room(container)])
+      expect(el.getAttribute('style') || null).toBeNull()
+    expect(scroller(container).parentElement!.getAttribute('style') || null).toBeNull()
+    expect(frame.getAttribute('style') || null).toBeNull()
+  })
+})
+
 describe('the wide panel', () => {
   it('draws a 120px cover, where the narrow one has 96', async () => {
     const narrow = await mount(fakePlayback(null), (s) => s.openNode(2))
-    expect(narrow.container.querySelector('img')!.parentElement!.className).toContain('size-[96px]')
+    expect(narrow.container.querySelector('[data-hero-cover]')!.className).toContain('size-[96px]')
     act(() => root!.unmount())
     const wide = await mount(fakePlayback(null), (s) => s.openNode(2), true)
-    expect(wide.container.querySelector('img')!.parentElement!.className).toContain('size-[120px]')
+    expect(wide.container.querySelector('[data-hero-cover]')!.className).toContain('size-[120px]')
   })
 
   it('lists plays before the length once the server counts them, leaving a track never played blank', async () => {

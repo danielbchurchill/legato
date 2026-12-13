@@ -20,6 +20,7 @@ import { PersonWorks } from './PersonWorks'
 import { creditedElsewhere, usePersonWorks, type PersonWorksData } from './personWorksData'
 import { TracksTab } from './TracksTab'
 import { UpNextTab } from './UpNextTab'
+import { heroCoverSize, useHeroCollapse } from './heroCollapse'
 import { useFadeIn } from './useFadeIn'
 import type { DetailsPanelState } from './useDetailsPanel'
 import type { Visit } from './useDetailsHistory'
@@ -42,7 +43,10 @@ import type { Visit } from './useDetailsHistory'
  *     catches up quietly.
  *
  * The header holds still and the tab's body scrolls under it, so a long
- * tracklist never takes the cover off screen. */
+ * tracklist never takes the cover off screen. The playing track's is the
+ * exception (#674): its cover opens at the panel's full width and collapses
+ * into the same header as the tab scrolls (heroCollapse.ts), and then holds
+ * still like any other. */
 
 type Playback = ReturnType<typeof usePlayback>
 
@@ -80,10 +84,11 @@ function useShown(visit: Visit | null, shownId: number | null, playback: Playbac
 
 /** The body's scroll position, saved into each visit as it's left and put
  * back on the way in. Content that's still arriving (a tracklist) is waited
- * for, for a moment, unless someone scrolls first. */
+ * for, for a moment, unless someone scrolls first. Another tab opens at its
+ * top, under the playing track's cover as collapsed as it was (`held`). */
 function useScrollPlace(
   scrollerRef: { current: HTMLDivElement | null },
-  place: { key: number; id: number; tab: TabName; scroll: number },
+  place: { key: number; id: number; tab: TabName; scroll: number; held: number },
   /** Changes when the scroller is another element (the lyrics have their own). */
   scrollerKey: string,
 ) {
@@ -103,7 +108,8 @@ function useScrollPlace(
     previous.current = place
     let top: number
     if (before == null || before.key !== place.key) top = place.scroll
-    else if (before.id !== place.id || before.tab !== place.tab) top = 0
+    else if (before.id !== place.id) top = 0
+    else if (before.tab !== place.tab) top = place.held
     else return
     pending.current = { top, until: performance.now() + 1500 }
     apply()
@@ -207,9 +213,23 @@ function Panel({
   // the editor.
   const [editAsked, setEditAsked] = useState(false)
 
-  useScrollPlace(scrollerRef, { key: visit.key, id: node.id, tab, scroll: visit.scroll }, tab === 'lyrics' ? 'lyrics' : 'body')
+  const scrollerKey = tab === 'lyrics' ? 'lyrics' : 'body'
   const bodyKey = `${visit.key}:${node.id}:${tab}`
   const body = useFadeIn<HTMLDivElement>(bodyKey)
+  // The playing track's cover at full width (#674); and, while the panel
+  // follows playback, the track before it until the next one has come, so
+  // the cover doesn't close and open again between them.
+  const hero = node.type === 'recording' && (playing || visit.focus.kind === 'playing')
+  const headerRef = useRef<HTMLDivElement>(null)
+  const roomRef = useRef<HTMLDivElement>(null)
+  const collapsed = useHeroCollapse(
+    { header: headerRef, scroller: scrollerRef, room: roomRef, body },
+    hero,
+    heroCoverSize(wide),
+    scrollerKey,
+    node.id,
+  )
+  useScrollPlace(scrollerRef, { key: visit.key, id: node.id, tab, scroll: visit.scroll, held: hero ? collapsed.current : 0 }, scrollerKey)
 
   const open = (id: number) => history.visit({ kind: 'node', id })
   const crumbs: Crumb[] =
@@ -307,6 +327,8 @@ function Panel({
         albumTracks={albumTracks}
         works={works}
         playing={playing}
+        hero={hero}
+        headerRef={headerRef}
         playback={playback}
         wide={wide}
         tabs={tabs}
@@ -322,13 +344,15 @@ function Panel({
         onChangeCover={() => setCoverOpen(true)}
       />
       <ScrollArea
-        key={tab === 'lyrics' ? 'lyrics' : 'body'}
+        key={scrollerKey}
         reveal={tab === 'lyrics' ? 'hover' : 'scroll'}
         viewportRef={scrollerRef}
         className="-mx-[12px] -mb-[12px] min-h-0 flex-1"
         viewportClassName={tab === 'lyrics' ? LYRICS_FADE : ''}
         contentClassName="px-[12px] pb-[12px]"
       >
+        {/* Under the open hero: as tall as its collapse, and empty. */}
+        <div ref={roomRef} aria-hidden="true" />
         <div ref={body}>
           <ErrorBoundary key={bodyKey} fallback={tabError}>
             {content}
