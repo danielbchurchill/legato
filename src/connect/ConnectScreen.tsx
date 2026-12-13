@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import whiteWordmarkSrc from '../assets/brand/white-wordmark.svg'
-import blackWordmarkSrc from '../assets/brand/black-wordmark.svg'
+import whiteLogoSrc from '../assets/brand/white-logo.png'
+import blackLogoSrc from '../assets/brand/black-logo.png'
 import { storeRelayTicket, type StoredRelayTicket } from '../auth/relayTicket'
 import { storeSession, type StoredSession } from '../auth/session'
 import {
@@ -280,10 +280,12 @@ export function ConnectScreenView(props: ConnectScreenViewProps) {
     <div className="fixed inset-0 overflow-y-auto bg-[var(--color-canvas)] text-[var(--color-ink)]">
       <div className="mx-auto flex min-h-full max-w-[480px] flex-col gap-[28px] px-[24px] py-[56px]">
         <div className="flex flex-col items-center gap-[14px] text-center">
+          {/* #668: the L mark, as the rail has it, where the wordmark was. */}
           <img
-            src={props.theme === 'light' ? blackWordmarkSrc : whiteWordmarkSrc}
+            src={props.theme === 'light' ? blackLogoSrc : whiteLogoSrc}
             alt="legato"
-            className="h-[var(--text-wordmark)] w-auto select-none"
+            draggable={false}
+            className="size-[64px] select-none"
           />
           <h1 className="text-title text-[var(--color-ink)]">{heading}</h1>
           <p className="text-[15px] leading-[22px] [text-wrap:pretty] text-[var(--color-ink-2)]">

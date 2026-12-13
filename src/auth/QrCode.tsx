@@ -5,7 +5,7 @@ import { qrPath } from './qrPath'
 /* Always dark modules on a light plate, whichever theme is active: plenty
  * of phone scanners still can't read an inverted code. Neither color token
  * is the same in both themes, so this picks the pair by theme, the same
- * whole-asset exception as the wordmark (DESIGN.md "Type"). */
+ * whole-asset exception as the L mark (DESIGN.md "Type"). */
 export function QrCode({ value, theme, label }: { value: string; theme: ResolvedTheme; label: string }) {
   const { path, size } = useMemo(() => qrPath(value), [value])
   const plate = theme === 'light' ? 'var(--color-canvas)' : 'var(--color-ink)'

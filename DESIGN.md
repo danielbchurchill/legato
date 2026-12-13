@@ -840,17 +840,25 @@ Measured in the render, that 0.25px white line peaks at `rgb(90–101)` against 
 
 ## Type
 
-Two families, and the division of labor is strict. The wordmark itself isn't
-type at all — it's a real vendored mark (`src/assets/brand/white-wordmark.svg`,
-sized off `--text-wordmark`/`--text-wordmark-header` the same way the old
-Luxurious Script rendering was), not a font-rendered string. This is the one
-place a component genuinely has to know which theme is active rather than
-just reading a token — an SVG source path isn't something a CSS custom
-property can reach — so `LibrarySetup.tsx` and `LeftPanelHeader.tsx` each take
-a `theme` prop and pick `white-wordmark.svg`/`white-logo.png` for ink,
-`black-wordmark.svg`/`black-logo.png` for paper. Every other component still
-must not branch on theme; this is a structural exception for swapping a whole
-asset, not a precedent for styling logic.
+Two families, and the division of labor is strict. The brand mark isn't
+type at all — it's the L mark, a real vendored image
+(`src/assets/brand/white-logo.png`, `black-logo.png`), not a font-rendered
+string. The rail draws it at 32px. The screens that come before the shell
+(sign-in and create-owner, which is also the server's `/setup`; "can't reach
+the server" over the bare canvas; and the connect screen) draw it 64px
+square, where its ink stands about 40px tall, as the wordmark's did. The
+wordmark retired with #668, those screens being the last to use it, and its
+SVGs and `--text-wordmark` went with it. This is the one place a component
+genuinely has to know which theme is active rather than just reading a
+token — an image source path isn't something a CSS custom property can
+reach — so `Rail.tsx`, `OwnerGate.tsx`, `ServerUnreachable.tsx` and
+`ConnectScreen.tsx` each take a `theme` and pick `white-logo.png` for ink,
+`black-logo.png` for paper. legato.fm's claim and link pages, built and
+served apart from the app, draw the same mark at the same size as a CSS mask
+in the page's ink, so one image follows the system theme (`relay/src/assets/`,
+the only image their policy allows). Every other component still must not
+branch on theme; this is a structural exception for swapping a whole asset,
+not a precedent for styling logic.
 
 | Token | Family | Use |
 |---|---|---|
@@ -876,7 +884,7 @@ A grey mono value or an ink-colored label still breaks the pattern and is a defe
 
 ### Size (v2)
 
-Two sizes now, not one. `--text-base` (16px) is still every label and value in the panels — that part of the original rule holds. `--text-sm` (12px) is new, and scoped tightly: control chrome only — settings labels, sub-labels, and the live readouts next to a slider or toggle. The 40px wordmark is unchanged and remains its own case.
+Two sizes now, not one. `--text-base` (16px) is still every label and value in the panels — that part of the original rule holds. `--text-sm` (12px) is new, and scoped tightly: control chrome only — settings labels, sub-labels, and the live readouts next to a slider or toggle. The brand mark (64px before the shell, 32px on the rail) remains its own case.
 
 Don't reach for `--text-sm` outside control chrome. The hierarchy in every panel still comes from the family/color split and from spacing, not from size — 12px exists because the Music Map settings panel is a genuinely denser register than a data list, not because panels earned a type ramp.
 
@@ -1273,7 +1281,7 @@ The catalogue to build against:
 
 **Server not reachable (#119).** H9's shape: what happened as the title ("Can't reach musicbox"), the likely why under it, and one action, `try again`, with "connect to a different server" as a link beside it. The why is a guess from the path the client was using (this computer, the home network, anywhere else), how the health check failed (turned away, no answer, something else answering) and when the server last answered, so it says "probably": asleep, offline since …, stopped or restarting, this device's network changed, this device is offline. A hint follows where there's more to do than try again, such as keep-awake on a server that sleeps. There's no spinner. The client keeps checking in the background, the line under the action says so, and a `try again` that finds nothing says when it ran. The reasons and their words are in `src/connect/unreachable.ts`.
 
-Once the app has run, the state goes over the shell rather than replacing it, the way a dialog does: a `--color-canvas` 60% wash over the stage and panels, and the words on a glass card. The shell stays mounted underneath, with the queue in it, and the player stays above the wash, so whatever is already buffered keeps playing and can still be paused. When there's no shell to keep (a launch with the server already gone, or the sign-in check still waiting), the state takes the whole window, on the bare canvas with the wordmark, like the connect screen.
+Once the app has run, the state goes over the shell rather than replacing it, the way a dialog does: a `--color-canvas` 60% wash over the stage and panels, and the words on a glass card. The shell stays mounted underneath, with the queue in it, and the player stays above the wash, so whatever is already buffered keeps playing and can still be paused. When there's no shell to keep (a launch with the server already gone, or the sign-in check still waiting), the state takes the whole window, on the bare canvas with the L mark, like the connect screen (the wordmark until #668).
 
 Issues #50/#57 revised "Nothing playing" specifically: the row above described a static message left sitting in an otherwise-normal panel and transport, and in practice that read as broken chrome rather than a designed empty state. Both surfaces now remove themselves instead of narrating their own emptiness — `TransportDock.tsx` unmounts outright rather than showing every control disabled, and the now-playing panel auto-collapses to `NowPlayingCollapsed`'s narrow column (same collapsed treatment "Panel collapsed (v2)" above already uses for a manual collapse) instead of rendering the old "nothing playing" paragraph.
 
