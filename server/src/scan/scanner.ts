@@ -13,6 +13,7 @@ import { AlbumFolders } from "../match/releases.js";
 import { RateEstimator } from "./rate.js";
 import { createProgressGate } from "./throttle.js";
 import { parseTags, type NormalizedTags } from "./tags.js";
+import { withPathTags } from "./pathTags.js";
 import { checkLibraryRoot, type CheckOptions } from "./reachability.js";
 import { walkLibraryRoot } from "./walk.js";
 import { createDecodeWindow, scanDecodeShare } from "./decode-window.js";
@@ -88,7 +89,10 @@ export async function readDiskTags(filePath: string): Promise<DiskTags> {
 }
 
 // The upsert half of readFileTags: the file's row, its recording and its
-// recording node's title, from tags already read.
+// recording node's title, from tags already read. Issue #682: a title,
+// artist, album or track number the file hasn't got comes from its path
+// under the library's folder (pathTags.ts), into the row's columns and
+// tags_raw alike, as the recompute pass gives a row stored before this.
 function storeFileTags(
   db: Database,
   libraryRootId: number,
@@ -96,7 +100,9 @@ function storeFileTags(
   existing: FileRow | undefined,
   read: DiskTags,
 ): { outcome: ScanOutcome; fileId: number } {
-  const { tags, mtime, fileHash } = read;
+  const { mtime, fileHash } = read;
+  const root = db.prepare("SELECT path FROM library_roots WHERE id = ?").get(libraryRootId) as { path: string } | undefined;
+  const tags = withPathTags(read.tags, filePath, root?.path ?? null);
   const title = tags.title ?? path.basename(filePath, path.extname(filePath));
 
   const upsert = db.transaction((): { outcome: ScanOutcome; fileId: number } => {

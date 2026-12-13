@@ -1,5 +1,6 @@
 import type { Database } from "../sqlite.js";
 import { parseTags } from "./tags.js";
+import { withPathTags } from "./pathTags.js";
 
 export type TagBackfillProgress = {
   filesConsidered: number;
@@ -26,10 +27,12 @@ export async function backfillTagColumns(
   db: Database,
   onProgress?: (progress: TagBackfillProgress) => void,
 ): Promise<TagBackfillProgress> {
-  const files = db.prepare("SELECT id, file_path FROM files WHERE missing_since IS NULL ORDER BY id").all() as {
-    id: number;
-    file_path: string;
-  }[];
+  const files = db
+    .prepare(
+      `SELECT f.id, f.file_path, r.path AS root FROM files f LEFT JOIN library_roots r ON r.id = f.library_root_id
+        WHERE f.missing_since IS NULL ORDER BY f.id`,
+    )
+    .all() as { id: number; file_path: string; root: string | null }[];
 
   const progress: TagBackfillProgress = { filesConsidered: 0, filesUpdated: 0, failures: 0 };
 
@@ -55,7 +58,8 @@ export async function backfillTagColumns(
     progress.filesConsidered++;
 
     try {
-      const { tags } = await parseTags(file.file_path);
+      // Issue #682: with the path's fields, as the scan stores them.
+      const tags = withPathTags((await parseTags(file.file_path)).tags, file.file_path, file.root);
       update.run(
         tags.trackNo,
         tags.discNo,
