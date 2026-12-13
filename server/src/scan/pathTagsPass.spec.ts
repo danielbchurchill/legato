@@ -7,6 +7,7 @@ import { openDb } from "../db.js";
 import { mocked } from "../testing.js";
 import { runFfmpeg } from "../test-ffmpeg.js";
 import * as mbClient from "../enrich/mbClient.js";
+import { parseFile } from "music-metadata";
 import { withoutPathTags, type StoredTags } from "./pathTags.js";
 
 // Issue #682, end to end: untagged WAVs scanned from their folders, looked
@@ -34,6 +35,8 @@ const { runDueJobs } = await import("../enrich/worker.js");
 const { recompute } = await import("../recompute.js");
 const { applyPathTagsIfOwed, PATH_RULES_SETTING } = await import("./pathTagsPass.js");
 const { applyTagWrite } = await import("../tagwrite/writer.js");
+const { tagWritesRoutes } = await import("../routes/tag-writes.js");
+const Fastify = (await import("fastify")).default;
 
 let templates: { wav: string; flac: string };
 let templateDir: string | undefined;
@@ -267,5 +270,41 @@ describe("the recompute's pass over rows stored before", () => {
 
     await runDueJobs(db);
     expect(mocked(mbClient.searchRecording)).toHaveBeenCalledWith(expect.objectContaining({ title: "Play God", artist: "Some Artist" }));
+  });
+});
+
+describe("editing what the path gave", () => {
+  it("writes an artist the folder named, renamed, as the artist tag the file hadn't got", async () => {
+    const row = await add("Some Artist/Bounces/09 Play God - MASTER.wav");
+    recompute(db);
+    const artist = db.prepare("SELECT id FROM nodes WHERE type = 'artist' AND title = 'Some Artist'").get() as { id: number };
+    const app = Fastify();
+    await app.register(tagWritesRoutes(db), { prefix: "/api/v1" });
+    try {
+      const reviewed = (
+        await app.inject({
+          method: "POST",
+          url: "/api/v1/tag-writes",
+          payload: { nodeId: artist.id, changes: { name: "Some Artist Proper" } },
+        })
+      ).json();
+      expect(reviewed).toMatchObject({ fileCount: 1, skipped: [] });
+      const approved = (await app.inject({ method: "POST", url: `/api/v1/tag-writes/edits/${reviewed.editId}/approve` })).json();
+      expect(approved).toMatchObject({ written: 1, failed: [] });
+    } finally {
+      await app.close();
+    }
+
+    const file = path.join(dir, "Some Artist/Bounces/09 Play God - MASTER.wav");
+    expect((await parseFile(file)).common.artist).toBe("Some Artist Proper");
+    // The tag wins over the folder from now on, and the album is still the
+    // folder's.
+    expect(tagsOf(rowOf(row.id))).toMatchObject({
+      artist: "Some Artist Proper",
+      album: "Bounces",
+      fromPath: ["title", "album", "trackNo"],
+    });
+    recompute(db);
+    expect(linked(row.recording_node_id, "performed_by")).toEqual(["Some Artist Proper"]);
   });
 });

@@ -137,6 +137,8 @@ type RawTags = {
   featuredArtists?: string[] | null;
   producer?: string[] | null;
   engineer?: string[] | null;
+  /** The fields the file's path gave rather than its tags (#682). */
+  fromPath?: string[] | null;
 };
 
 function rawTags(file: FileRow): RawTags {
@@ -148,13 +150,18 @@ function rawTags(file: FileRow): RawTags {
 }
 
 // What a file credits, from its tags on disk, or from what the last scan
-// read when the writer can't open it.
-function creditsOnDisk(filePath: string): CreditFields {
-  const format = detectFormat(filePath);
-  const file = TagLibFile.createFromPath(filePath);
+// read when the writer can't open it. Issue #682: a file with no artist tag
+// whose folder named its artist credits that, so renaming the artist writes
+// the new name as the artist tag the file hadn't got, rather than nothing,
+// which the next scan of its folder would undo.
+function creditsOnDisk(row: FileRow): CreditFields {
+  const format = detectFormat(row.file_path);
+  const file = TagLibFile.createFromPath(row.file_path);
   try {
     const { performers, artists, albumArtist, producer, engineer } = readFields(file.tag, format);
-    return { performers, artists, albumArtist, producer, engineer };
+    const scanned = rawTags(row);
+    const fromPath = performers.length === 0 && scanned.artist && scanned.fromPath?.includes("artist") ? [scanned.artist] : null;
+    return { performers: fromPath ?? performers, artists, albumArtist, producer, engineer };
   } finally {
     file.dispose();
   }
@@ -208,7 +215,7 @@ export function planNodeEdit(db: Database, node: NodeRow, changes: NodeEditChang
     try {
       const wanted =
         node.type === "artist" && name != null
-          ? renameFor(db, file, creditsOnDisk(file.file_path), node.title, name)
+          ? renameFor(db, file, creditsOnDisk(file), node.title, name)
           : node.type === "release" && fields.album != null
             ? { ...fields, album: withDiscSuffix(fields.album, rawTags(file).album) }
             : fields;
