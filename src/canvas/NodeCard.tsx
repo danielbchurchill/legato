@@ -30,7 +30,9 @@ import { ToastContext } from '../ui/toastContext'
  * cluster the selection is meant to show.
  *
  * Header: a 96px cover, then what it is and when ("album · 1965"), the
- * title, the artist, and a mono summary at the foot. Actions: play, add,
+ * title, the artist, and a mono summary at the foot. A credit has no cover
+ * unless they have a picture of their own, and their roles for a kind line
+ * (#668). Actions: play, add,
  * favourite, play outward and path between two (Legato v4, #640: `pulse`
  * starts play outward from here; `branch` waits for a second node, and the
  * summary line says so, "pick another dot"), then, for a node
@@ -179,6 +181,12 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
       if (!ok) toast?.show({ title: "couldn't release it", description: "couldn't reach Legato's server." })
     })
 
+  // #668: a credit has a picture only when they have one of their own, and
+  // the graph's cover_hash is null exactly when they don't (a credit borrows
+  // no art), so nothing is asked for. CoverArt would fill a 404 with a wash.
+  // A photo is round, as a person's is everywhere.
+  const picture = node.type !== 'credit' || node.cover_hash != null
+
   // An artist has no single thing to play; its card opens details instead.
   const playable = node.type === 'release' || node.type === 'recording'
   const play = () => {
@@ -195,7 +203,15 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
         style={{ opacity: shown ? 1 : 0, transform: shown ? 'none' : 'translateY(4px)' }}
       >
         <div className="flex gap-[12px]">
-          <CoverArt nodeId={node.id} size="thumb" radius={node.type === 'artist' ? 'round' : 'art'} alt="" className="size-[96px]" />
+          {picture && (
+            <CoverArt
+              nodeId={node.id}
+              size="thumb"
+              radius={node.type === 'artist' || node.type === 'credit' ? 'round' : 'art'}
+              alt=""
+              className="size-[96px]"
+            />
+          )}
           <div className="flex min-w-0 flex-1 flex-col pt-[2px]">
             <span className="text-small text-[var(--color-ink-2)]">{kindLine(node, summary, facts, roles)}</span>
             <span title={node.title} className="mt-[4px] truncate text-[16px] leading-[21px] font-medium text-[var(--color-ink)]">
