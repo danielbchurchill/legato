@@ -652,7 +652,7 @@ function Done({ step }: { step: Extract<Step, { kind: 'done' }> }) {
 }
 
 /* #587: copies of a renamed album whose tags couldn't take the new names (an
- * Ogg, Opus, WAV or APE file, or tags that couldn't be read) are still
+ * Ogg, Opus or APE file, or tags that couldn't be read) are still
  * copied, under the new folders, and read in the library as they were
  * tagged. Grouped by why, since an album's files mostly share one reason. */
 function KeptOldNames({ files }: { files: Untagged[] }) {

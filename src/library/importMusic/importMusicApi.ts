@@ -170,7 +170,7 @@ export function overrideKey(folder: number, source: string): string {
 // unwritableReason), by the name a person knows them by. Opus arrives in an
 // .ogg; an .opus file isn't a track at all yet.
 const TRACK_EXTENSIONS = new Set(['flac', 'mp3', 'm4a', 'ogg', 'wav', 'ape'])
-const NO_TAG_WRITES: Record<string, string> = { ogg: 'Ogg', wav: 'WAV', ape: 'APE' }
+const NO_TAG_WRITES: Record<string, string> = { ogg: 'Ogg', ape: 'APE' }
 
 function extension(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1)

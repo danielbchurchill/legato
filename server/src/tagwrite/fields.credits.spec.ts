@@ -90,13 +90,12 @@ describe("issue #464 artist values", () => {
 
 describe("unwritableReason", () => {
   it("is null for the formats the writer takes", () => {
-    for (const name of ["a.flac", "a.mp3", "a.m4a", "a.MP4"]) expect(unwritableReason(name)).toBeNull();
+    for (const name of ["a.flac", "a.mp3", "a.m4a", "a.MP4", "a.wav", "a.WAV"]) expect(unwritableReason(name)).toBeNull();
   });
 
   it("names the format it can't write", () => {
-    expect(unwritableReason("/music/a.ogg")).toBe("Legato can't write tags to Ogg files yet, only FLAC, MP3 and M4A");
+    expect(unwritableReason("/music/a.ogg")).toBe("Legato can't write tags to Ogg files yet, only FLAC, MP3, M4A and WAV");
     expect(unwritableReason("/music/a.opus")).toContain("Opus files");
-    expect(unwritableReason("/music/a.wav")).toContain("WAV files");
     expect(unwritableReason("/music/a.ape")).toContain("APE files");
   });
 });

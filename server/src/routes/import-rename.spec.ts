@@ -17,8 +17,8 @@ import { importRoutes } from "./import.js";
 
 // Issue #587: a rename in add music's review step reaches the copies' tags,
 // so the scan the copy starts files the album under the new names. Real
-// FLAC, MP3 and M4A files made by ffmpeg, the formats tag write-back covers,
-// and a WAV, which it leaves out. Planned, copied and finished through the
+// FLAC, MP3 and M4A files made by ffmpeg, formats tag write-back covers,
+// and an Opus file in an Ogg, which it leaves out. Planned, copied and finished through the
 // routes, then scanned for real.
 
 let db: Database;
@@ -98,7 +98,7 @@ function chosen(album: string, files: string[]) {
           path: `${album}/${file}`,
           size: statSync(path.join(here, album, file)).size,
           tags:
-            track || file.endsWith(".wav")
+            track || file.endsWith(".ogg")
               ? { artist: track?.artist ?? "Old Artist", albumArtist: "Old Artist", album: "Old Album" }
               : undefined,
         };
@@ -185,19 +185,21 @@ describe("a rename in add music's review step", () => {
     expect(files.map((f) => path.relative(root, f.file_path))).toEqual(TRACKS.map((t) => `New Artist/New Album/${t.file}`));
   });
 
-  it("copies a WAV file as it is, and names it as one that kept its old names", async () => {
+  it("copies an Ogg file as it is, and names it as one that kept its old names", async () => {
     makeTrack(path.join(here, "Old Album"), TRACKS[0]!, 0);
-    makeTrack(path.join(here, "Old Album"), { file: "02 Two.wav", artist: "Old Artist" }, 1);
-    const wav = readFileSync(path.join(here, "Old Album", "02 Two.wav"));
+    makeTrack(path.join(here, "Old Album"), { file: "02 Two.ogg", artist: "Old Artist", extra: ["-c:a", "libopus"] }, 1);
+    const ogg = readFileSync(path.join(here, "Old Album", "02 Two.ogg"));
 
-    const { finished } = await addMusic("Old Album", ["01 One.flac", "02 Two.wav"]);
+    const { finished } = await addMusic("Old Album", ["01 One.flac", "02 Two.ogg"]);
     expect(finished).toMatchObject({
       copied: 2,
-      untagged: [{ target: "New Artist/New Album/02 Two.wav", reason: "Legato can't write tags to WAV files yet, only FLAC, MP3 and M4A" }],
+      untagged: [
+        { target: "New Artist/New Album/02 Two.ogg", reason: "Legato can't write tags to Ogg files yet, only FLAC, MP3, M4A and WAV" },
+      ],
     });
-    expect(readFileSync(path.join(root, "New Artist/New Album/02 Two.wav")).equals(wav)).toBe(true);
+    expect(readFileSync(path.join(root, "New Artist/New Album/02 Two.ogg")).equals(ogg)).toBe(true);
     expect((await tagsOf("New Artist/New Album/01 One.flac")).album).toBe("New Album");
-    // The WAV reads as it was tagged, as the done step says it will.
+    // The Ogg reads as it was tagged, as the done step says it will.
     expect(titles("release")).toEqual(["New Album", "Old Album"]);
   });
 

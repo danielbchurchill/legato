@@ -31,7 +31,7 @@ import { detectFormat, readFields, unwritableReason, writeFields, type AudioForm
 export type Retag = { artist?: { from: string; to: string }; album?: string };
 
 // TagLib# picks a format by extension, or by this when there isn't one.
-const MIME_TYPE: Record<AudioFormat, string> = { flac: "taglib/flac", mp3: "taglib/mp3", mp4: "taglib/m4a" };
+const MIME_TYPE: Record<AudioFormat, string> = { flac: "taglib/flac", mp3: "taglib/mp3", mp4: "taglib/m4a", wav: "taglib/wav" };
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
