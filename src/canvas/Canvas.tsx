@@ -64,6 +64,7 @@ import { ErrorBoundary, RenderError } from '../ui/ErrorBoundary'
 import { useShellLayout, type ShellLayout, INSET, CAPSULE_HEIGHT, underPanel } from '../shell/layout'
 import { choosePhoneLabelPlaces, labelSpots, phoneLabelSize, placeLabels as placeLabelsInSpots, type LabelBox } from './labelDensity'
 import { createEdgeRouter, type EdgeRouter } from './edgeRouting'
+import { crossfadeColor, crossfadeWidth } from './focusFade'
 import { placeNodes, usePlacementEvents, usePlacements } from './placed'
 import { PlacedPin } from './PlacedPin'
 import { HoldGuard, TapGuard, isStylusTouch, isTouchEvent, pinchCameraState, type CameraState, type Point as ScreenPoint } from './touchGestures'
@@ -1884,21 +1885,22 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       // With the listening trail on, every line draws at 60% so it reads
       // (#639), and so does every line while a path shows (#640).
       const trail = modesDrawRef.current.dimLines ? LINES_UNDER_TRAIL : 1
+      const base = live.colourEdgesByType ? withAlphaFactor(edgeHue(relType, live.edgeColorOverrides, colors), 1, TYPED_EDGE_ALPHA) : colors.edge
+      const resting = trail !== 1 ? underTrail(base) : base
       const keys = currentFocus?.keys
       if (focusing && (currentFocus!.among ? keys!.has(source) && keys!.has(target) : keys!.has(source) || keys!.has(target))) {
+        // Crossfaded from the line at rest to the line lit, never through
+        // nothing, so no frame of a fade draws it fainter than either end
+        // (focusFade.ts, #671).
         const hue = edgeHue(relType, live.edgeColorOverrides, colors)
+        const lit = premultiplied(withAlphaFactor(hue, 1, FOCUSED_EDGE_ALPHA * trail))
         return edgeRouter.style(edge, {
           ...data,
-          size: width * FOCUSED_EDGE_WIDTH,
-          color: premultiplied(withAlphaFactor(hue, 1, FOCUSED_EDGE_ALPHA * focusProgress * trail)),
+          size: crossfadeWidth(width, width * FOCUSED_EDGE_WIDTH, focusProgress),
+          color: crossfadeColor(premultiplied(resting), lit, focusProgress),
         })
       }
-      const base = live.colourEdgesByType ? withAlphaFactor(edgeHue(relType, live.edgeColorOverrides, colors), 1, TYPED_EDGE_ALPHA) : colors.edge
-      const color = focusing
-        ? withAlphaFactor(base, (1 - (1 - UNFOCUSED_EDGE_ALPHA) * focusProgress) * trail)
-        : trail !== 1
-          ? underTrail(base)
-          : base
+      const color = focusing ? withAlphaFactor(base, (1 - (1 - UNFOCUSED_EDGE_ALPHA) * focusProgress) * trail) : resting
       return edgeRouter.style(edge, { ...data, size: width, color: premultiplied(color) })
     })
 
