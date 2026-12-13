@@ -257,10 +257,11 @@ describe('the phone search results', () => {
     expect(asked.some((url) => url.includes('/search?q=dyl&perKind=40'))).toBe(true)
     const labels = [...container.querySelectorAll('h3')].map((h) => h.textContent)
     // The artist is the top result, so its group has nothing left to show.
-    expect(labels).toEqual(['top result', 'albums', 'tracks', 'producers', 'playlists'])
+    // #668: credits, as the palette's group and the library's tab say.
+    expect(labels).toEqual(['top result', 'albums', 'tracks', 'credits', 'playlists'])
   })
 
-  it('shows producers in their own group after the tracks, not with the artists', async () => {
+  it('shows credits in their own group after the tracks, not with the artists', async () => {
     hits = [
       { id: 2, type: 'release', title: 'Dylan Moss Live' },
       { id: 1, type: 'artist', title: 'Dylan Moss' },
@@ -273,7 +274,7 @@ describe('the phone search results', () => {
       section.getAttribute('aria-label'),
       [...section.querySelectorAll('button')].map((b) => b.textContent),
     ])
-    expect(groups.map(([label]) => label)).toEqual(['artists', 'tracks', 'producers', 'playlists'])
+    expect(groups.map(([label]) => label)).toEqual(['artists', 'tracks', 'credits', 'playlists'])
     expect(groups[0][1]).toEqual([expect.stringContaining('Dylan Moss')])
     expect(groups[2][1]).toEqual([expect.stringContaining('Dylan Hart')])
   })
@@ -288,6 +289,20 @@ describe('the phone search results', () => {
     expect(text).toContain('2 tracks')
     expect(text).toContain('0:27')
     expect(text).toContain('playlist · 3 tracks')
+  })
+
+  // #668: a credit whose role the graph doesn't hold says "credit", not
+  // "producer".
+  it('calls a credit with no known role a credit', async () => {
+    hits = [
+      { id: 1, type: 'artist', title: 'Dylan Moss' },
+      { id: 9, type: 'credit', title: 'Dylan Unsung' },
+    ]
+    const container = render(<Search query="dyl" playback={fakePlayback()} />)
+    await answered()
+    const row = button(container, 'Dylan Unsung')!
+    expect(row.textContent).toContain('credit')
+    expect(row.textContent).not.toContain('producer')
   })
 
   it('opens a node or a playlist, and plays the top result', async () => {
@@ -327,7 +342,7 @@ describe('the phone search results', () => {
   it('says when nothing matches, and asks nothing with nothing typed', async () => {
     const empty = render(<Search playback={fakePlayback()} />)
     await answered()
-    expect(empty.textContent).toContain('Artists, albums, tracks and people')
+    expect(empty.textContent).toContain('Artists, albums, tracks and credits')
     expect(asked.some((url) => url.includes('/search'))).toBe(false)
 
     hits = []

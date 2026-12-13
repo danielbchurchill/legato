@@ -67,7 +67,7 @@ const GROUP_LABEL: Record<Item['kind'], string> = {
   artist: 'artists',
   release: 'albums',
   recording: 'tracks',
-  credit: 'people',
+  credit: 'credits',
   playlist: 'playlists',
 }
 

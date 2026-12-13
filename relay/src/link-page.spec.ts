@@ -213,8 +213,18 @@ describe("the link page", () => {
     expect(csp).toContain("default-src 'none'");
     const nonce = csp.match(/script-src 'nonce-([^']+)'/)?.[1];
     expect(nonce).toBeTruthy();
+    // #668: the whole policy, which lets in data: images for the L mark and
+    // no other image.
+    expect(csp).toBe(
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; ` +
+        "form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+    );
     expect(res.body).toContain(`<script nonce="${nonce}">`);
     expect(res.body).toContain(`<style nonce="${nonce}">`);
+    // The L mark, a CSS mask over the page's ink, where the wordmark was.
+    expect(res.body).toContain('<span class="mark" role="img" aria-label="legato"></span>');
+    expect(res.body).toContain('mask: url("data:image/png;base64,');
+    expect(res.body).not.toContain("<svg");
     // A fresh nonce every time.
     expect(String((await h.page(h.start(homeServer().serverId).url, cookie)).headers["content-security-policy"])).not.toContain(nonce!);
   });

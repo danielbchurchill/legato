@@ -37,7 +37,7 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-function render(panelOpen: boolean, onOpenDetails = vi.fn(), graph?: GraphData) {
+function render(panelOpen: boolean, onOpenDetails = vi.fn(), graph?: GraphData, node: GraphNode = ALBUM) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -46,8 +46,8 @@ function render(panelOpen: boolean, onOpenDetails = vi.fn(), graph?: GraphData) 
     { value: panelOpen },
     createElement(NodeCard, {
       renderer: null,
-      node: ALBUM,
-      nodeKey: 'n2',
+      node,
+      nodeKey: `n${node.id}`,
       layout: computeShellLayout(1440, 900, { leftOpen: false, rightOpen: panelOpen }),
       onOpenDetails,
       playback,
@@ -62,6 +62,60 @@ function graph(placed: boolean): GraphData {
   const nodes = [{ ...ALBUM, placed: placed ? 1 : 0 }]
   return { nodes, edges: [], loading: false, refetch: async () => {}, byId: new Map(nodes.map((n) => [n.id, n])) }
 }
+
+// #668: a credit, and the map's lines that credit them: two tracks
+// produced, one played on.
+const CREDIT = { id: 5, type: 'credit', title: 'Mara Quill', subtitle: null, cover_hash: null } as unknown as GraphNode
+const line = (id: number, from: number, type: string) => ({
+  id,
+  from_node: from,
+  to_node: 5,
+  type,
+  source: 'tags',
+  label: null,
+  note: null,
+})
+function creditGraph(): GraphData {
+  const nodes = [CREDIT]
+  const edges = [line(1, 3, 'produced_by'), line(2, 4, 'produced_by'), line(3, 3, 'performed_credit'), line(4, 3, 'performed_by')]
+  return { nodes, edges, loading: false, refetch: async () => {}, byId: new Map(nodes.map((n) => [n.id, n])) } as unknown as GraphData
+}
+const kindOf = (container: HTMLElement) => container.querySelector('[role="dialog"] .text-small')?.textContent
+
+describe("a credit's kind line (#668)", () => {
+  it('names their roles from the lines the map holds, most tracks first', () => {
+    const container = render(false, vi.fn(), creditGraph(), CREDIT)
+    expect(kindOf(container)).toBe('producer · player')
+  })
+
+  it('says "credit" where no line names a role, never "producer"', () => {
+    const container = render(false, vi.fn(), undefined, CREDIT)
+    expect(kindOf(container)).toBe('credit')
+  })
+})
+
+// #668: the card draws no picture for a credit without one of their own,
+// rather than a wash where a 404 was.
+describe("a credit's picture (#668)", () => {
+  const cover = (container: HTMLElement) => container.querySelector<HTMLElement>('[role="dialog"] .size-\\[96px\\]')
+
+  it('has none for a credit with no picture', () => {
+    const container = render(false, vi.fn(), creditGraph(), CREDIT)
+    expect(cover(container)).toBeNull()
+    expect(container.querySelector('[role="dialog"] img')).toBeNull()
+    expect(container.textContent).toContain('Mara Quill')
+  })
+
+  it('draws a round one for a credit with a picture of their own', () => {
+    const container = render(false, vi.fn(), creditGraph(), { ...CREDIT, cover_hash: 'abc123' } as GraphNode)
+    expect(cover(container)!.className).toContain('rounded-full')
+  })
+
+  it("still draws an album's cover", () => {
+    const container = render(false, vi.fn(), undefined, { ...ALBUM, cover_hash: null } as GraphNode)
+    expect(cover(container)).not.toBeNull()
+  })
+})
 
 describe('the node card', () => {
   it('leads with play, add and favourite, then play outward and path between two', () => {

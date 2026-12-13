@@ -51,11 +51,21 @@ const TRACK = node({
   edges: [edge(1, 'Harbour Lights', 'artist', 'performed_by'), edge(2, 'Night Ferry', 'release', 'appears_on')],
 })
 
+// #668: a credit's lines come in to it, from the tracks it's credited on.
+const credited = (other_id: number, type: string): Edge => ({ ...edge(other_id, `Track ${other_id}`, 'recording', type), direction: 'in' })
+const CREDIT = node({
+  id: 5,
+  type: 'credit',
+  title: 'Mara Quill',
+  edges: [credited(3, 'produced_by'), credited(11, 'produced_by'), credited(3, 'performed_credit')],
+})
+const UNSUNG = node({ id: 6, type: 'credit', title: 'Ivo Dunn' })
+
 const graph: GraphData = { nodes: [], edges: [], loading: false, refetch: async () => undefined, byId: new Map() }
 const roots: Root[] = []
 
 beforeEach(() => {
-  details.byId = new Map([ALBUM, TRACK].map((n) => [n.id, n]))
+  details.byId = new Map([ALBUM, TRACK, CREDIT, UNSUNG].map((n) => [n.id, n]))
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -146,6 +156,34 @@ describe("the map's card (PhoneMapCard)", () => {
     act(() => button('details')!.click())
     expect(onClose).toHaveBeenCalledOnce()
     expect(onDetails).toHaveBeenCalledOnce()
+  })
+})
+
+// #668: a credit's kind line is what they did, most tracks first, or
+// "credit" where nothing says; the card has no picture for them.
+describe("a credit's card", () => {
+  it('names their roles, most tracks first, with no cover', async () => {
+    const { container } = await render(
+      createElement(NodeCardSheet, { nodeId: 5, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    expect(container.textContent).toContain('producer · player')
+    expect(container.textContent).not.toContain('person')
+    expect(container.querySelector('.size-\\[64px\\]')).toBeNull()
+  })
+
+  it('says "credit" where no role is known', async () => {
+    const { container } = await render(
+      createElement(NodeCardSheet, { nodeId: 6, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    expect(container.querySelector('[data-map-card] .text-small')!.textContent).toBe('credit')
+  })
+
+  it('heads their map actions with their roles', async () => {
+    const { container } = await render(
+      createElement(MapTools, { nodeId: 5, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    expect(container.textContent).toContain('producer · player')
+    expect(container.textContent).not.toContain('person')
   })
 })
 

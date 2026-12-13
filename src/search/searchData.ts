@@ -257,7 +257,7 @@ export function useSearchPeople(relations: SearchRelations): SearchPeople {
       artistTracks: (artistId) => artistTracks.get(artistId) ?? 0,
       person: (creditId) => {
         const entry = credits.get(creditId)
-        if (!entry) return { roles: 'person', mostlyWith: null, tracks: 0 }
+        if (!entry) return { roles: 'credit', mostlyWith: null, tracks: 0 }
         let best: number | null = null
         for (const [artist, tracks] of entry.artists) if (best == null || tracks.size > entry.artists.get(best)!.size) best = artist
         return {

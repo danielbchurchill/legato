@@ -172,7 +172,6 @@
    * 16px, and v2's body is 14. */
   --text-base: 14px;
   --text-sm: 12px;
-  --text-wordmark: max(40px, calc(100vw * 40 / 1440));
 
   /* ---- Geometry ------------------------------------------------------- */
 

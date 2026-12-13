@@ -221,21 +221,33 @@ describe('playing an artist from the search palette', () => {
   })
 })
 
-// #603: the group says people, as the Words table does, and each person
-// found says what they did, mixers included. Legato v4 (#641) has no filter
-// chips: a group is opened in place.
-describe('people in the search palette', () => {
-  it('labels the group people, and says what each person did', async () => {
+// #603: each person found says what they did, mixers included, and #668
+// names the group "credits", as the Words table does. Legato v4 (#641) has
+// no filter chips: a group is opened in place.
+describe('credits in the search palette', () => {
+  it('labels the group credits, and says what each person did', async () => {
     searchHits = [
       { id: 5, type: 'credit', title: 'Dylan Faders' },
       { id: 6, type: 'credit', title: 'Dylan Desk' },
     ]
     const { container } = await search('dyl', fakePlayback())
-    expect([...container.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['people', 'commands'])
+    expect([...container.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['credits', 'commands'])
     expect(container.textContent).not.toContain('producers')
-    // Dylan Faders tops it; Dylan Desk is under "people".
+    expect(container.textContent).not.toContain('people')
+    // Dylan Faders tops it; Dylan Desk is under "credits".
     expect(document.getElementById('search-n5')!.textContent).toContain('Dylan Fadersmixer')
     expect(document.getElementById('search-n6')!.textContent).toContain('Dylan Deskproducer · engineer')
+  })
+
+  // #668: one the graph holds no role for is a credit, not a person.
+  it('says "credit" for someone whose role the graph does not hold', async () => {
+    searchHits = [
+      { id: 1, type: 'artist', title: 'Dylan Moss' },
+      { id: 99, type: 'credit', title: 'Dylan Unsung' },
+    ]
+    await search('dyl', fakePlayback())
+    expect(document.getElementById('search-n99')!.textContent).toContain('Dylan Unsungcredit')
+    expect(document.getElementById('search-n99')!.textContent).not.toContain('person')
   })
 
   // Legato v4 (#641): who they mostly worked with, and their tracks.
@@ -391,7 +403,7 @@ describe('commands in the search palette', () => {
     ]
     playlistList = [{ id: 9, name: 'Dylan on Sundays', track_count: 4 }]
     const { container } = await search('dyl', fakePlayback())
-    expect(labels(container)).toEqual(['artists', 'albums', 'tracks', 'people', 'playlists', 'commands'])
+    expect(labels(container)).toEqual(['artists', 'albums', 'tracks', 'credits', 'playlists', 'commands'])
     // The top result is a row of its own, labelled in it rather than over it.
     expect(document.getElementById('search-n1')!.textContent).toBe('Dylan Mossartist · 1 album · 2 trackstop result')
     expect(commandRows(container).map((row) => row.textContent)).toEqual(['Play outward from Dylan Moss'])

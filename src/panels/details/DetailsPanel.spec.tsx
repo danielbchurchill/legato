@@ -389,7 +389,7 @@ describe("each node's tabs", () => {
   it.each([
     ['an album', 2, ['tracks', 'credits', 'details'], 'album · 1965'],
     ['an artist', 1, ['albums', 'tracks', 'credits', 'details'], 'artist'],
-    ['a person', 9, ['tracks', 'works with', 'details'], 'person · producer · player'],
+    ['a person', 9, ['tracks', 'works with', 'details'], 'producer · player'],
   ] as const)('gives %s its own, opening on the first', async (_what, id, expected, kind) => {
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(id))
     expect(tabs(container)).toEqual(expected)
@@ -415,7 +415,7 @@ describe('a person (#637)', () => {
     expect(photo).not.toBeNull()
     expect(photo!.parentElement!.className).toContain('rounded-full')
     expect(container.querySelector('h2')!.className).toContain('text-title')
-    expect(kindLine(container)).toBe('person · producer · player')
+    expect(kindLine(container)).toBe('producer · player')
     expect(container.querySelector('[data-hero-words] p.mono')?.textContent).toBe('3 tracks · 1 album · 1 artist')
   })
 
@@ -471,7 +471,8 @@ describe('a person (#637)', () => {
     works.missing = true
     const { container } = await mount(fakePlayback(null), (s) => s.openNode(9))
     expect(tabs(container)).toEqual(['tracks', 'details'])
-    expect(kindLine(container)).toBe('person')
+    // #668: what the node's own lines credit them with.
+    expect(kindLine(container)).toBe('producer')
     expect(container.textContent).toContain("Dylan's Dream")
   })
 

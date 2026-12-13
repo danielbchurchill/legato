@@ -1,5 +1,5 @@
-import whiteWordmarkSrc from '../assets/brand/white-wordmark.svg'
-import blackWordmarkSrc from '../assets/brand/black-wordmark.svg'
+import whiteLogoSrc from '../assets/brand/white-logo.png'
+import blackLogoSrc from '../assets/brand/black-logo.png'
 import type { ResolvedTheme } from '../hooks/useTheme'
 import { Button } from '../ui/Button'
 import type { OutageCopy } from './unreachable'
@@ -14,7 +14,7 @@ import type { OutageCopy } from './unreachable'
  *     underneath, so the queue and the web player survive, and the player
  *     stays above the wash: whatever's buffered keeps playing and can be
  *     paused. The map shows through, as it does behind a dialog.
- *   - the whole window, on the bare canvas with the wordmark, when there's
+ *   - the whole window, on the bare canvas with the L mark (#668), when there's
  *     no shell: a launch with the server already gone, or the sign-in check
  *     still waiting. */
 
@@ -49,11 +49,7 @@ export function ServerUnreachableWindow({ view, theme }: { view: UnreachableView
   return (
     <div className="fixed inset-0 z-40 overflow-y-auto bg-[var(--color-canvas)] text-[var(--color-ink)]">
       <div className="mx-auto flex min-h-full max-w-[440px] flex-col items-center justify-center gap-[14px] px-[24px] py-[56px] text-center">
-        <img
-          src={theme === 'light' ? blackWordmarkSrc : whiteWordmarkSrc}
-          alt="legato"
-          className="mb-[6px] h-[var(--text-wordmark)] w-auto select-none"
-        />
+        <img src={theme === 'light' ? blackLogoSrc : whiteLogoSrc} alt="legato" draggable={false} className="size-[64px] select-none" />
         <Content view={view} heading="h1" />
       </div>
     </div>

@@ -699,8 +699,18 @@ describe("the claim page", () => {
       expect(directives.get("style-src")).toEqual([hashOf("style")]);
       expect(directives.get("connect-src")).toEqual(["'self'"]);
       expect(policy).not.toContain("unsafe");
+      // #668: the whole policy, which lets in data: images for the L mark
+      // and no other image.
+      expect(policy).toBe(
+        `default-src 'none'; script-src ${hashOf("script")}; style-src ${hashOf("style")}; img-src data:; ` +
+          "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      );
       // Nothing inline the hashes don't cover.
       expect(res.body).not.toMatch(/\s(on[a-z]+|style)=/);
+      // The L mark, a CSS mask over the page's ink, where the wordmark was.
+      expect(res.body).toContain('<span class="mark" role="img" aria-label="legato"></span>');
+      expect(res.body).toContain('mask: url("data:image/png;base64,');
+      expect(res.body).not.toContain("<svg");
     }
     // The script reads the code and server off the page rather than having
     // them written in.

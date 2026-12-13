@@ -114,8 +114,9 @@ describe("the phone's map options sheet (#467)", () => {
 
   it('shows and hides the same kinds of node and roles as the chips over the map, each chip a 44px target', () => {
     const { container, button, updateSettings } = render({ showProducers: 'true' })
-    const people = [...container.querySelectorAll('section')].find((section) => section.firstElementChild?.textContent === 'people')!
-    expect([...people.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+    // #668: credits, as the desktop's popover calls them.
+    const credits = [...container.querySelectorAll('section')].find((section) => section.firstElementChild?.textContent === 'credits')!
+    expect([...credits.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
       'producers',
       'engineers',
       'mixers',
@@ -139,15 +140,15 @@ describe("the phone's map options sheet (#467)", () => {
     expect(key({ showPlayers: 'true' })).toEqual(['artist', 'player'])
   })
 
-  it("has the desktop's five switches at the phone's size, producer labels beside artist labels", () => {
+  it("has the desktop's five switches at the phone's size, credit names beside artist names", () => {
     const { container, switchFor, updateSettings } = render({ colourEdgesByType: 'true' })
     const labels = [...container.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label'))
     // Legato v4 (#633) adds Keep lines clear, after Colour lines by type.
-    expect(labels).toEqual(['Artist labels', 'People labels', 'Colour lines by type', 'Keep lines clear', 'Lock layout'])
+    expect(labels).toEqual(['Artist names', 'Credit names', 'Colour lines by type', 'Keep lines clear', 'Lock layout'])
     expect(switchFor('Colour lines by type').getAttribute('aria-checked')).toBe('true')
     expect(switchFor('Keep lines clear').getAttribute('aria-checked')).toBe('true')
     expect(switchFor('Lock layout').innerHTML).toContain('h-[31px]')
-    act(() => switchFor('People labels').click())
+    act(() => switchFor('Credit names').click())
     act(() => switchFor('Keep lines clear').click())
     act(() => switchFor('Lock layout').click())
     expect(updateSettings.mock.calls).toEqual([
@@ -155,6 +156,14 @@ describe("the phone's map options sheet (#467)", () => {
       [{ keepLinesClear: 'false' }],
       [{ nodePositionsLocked: 'true' }],
     ])
+  })
+
+  // #668: "labels" on the screen only ever means record labels (#679), so
+  // the group with the name switches is "names and lines".
+  it('heads its groups without "people" or "labels"', () => {
+    const { container } = render({})
+    const headings = [...container.querySelectorAll('section')].map((section) => section.firstElementChild?.textContent)
+    expect(headings).toEqual(['layout', 'show', 'credits', 'names and lines', "a track's lines lead to its", 'forces and sizes'])
   })
 
   it('has every slider, each taking a touch 44px tall', () => {

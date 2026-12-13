@@ -36,12 +36,12 @@ import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMe
 
 /* The phone's library tab (#389; Legato v4, #643), a full-height page: the
  * header, "Library" with the avatar opposite, then the xl segmented control
- * for albums, artists, tracks and people across the width, a 44px sort line
+ * for albums, artists, tracks and credits across the width, a 44px sort line
  * naming the order, and the layout under them.
  *
  * The same library the desktop's view pages through (useLibraryPage, the
  * GET /library/* routes) and the same virtualised cover grid (CoverGrid),
- * at the handoff's two columns. Tracks and people are 52px rows, as
+ * at the handoff's two columns. Tracks and credits are 52px rows, as
  * search's results draw a track and a person.
  *
  * The header, the control and the sort line stay put and the layout
@@ -54,13 +54,13 @@ import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMe
 
 export type PhoneLibraryEntity = 'albums' | 'artists' | 'tracks' | 'credits'
 
-// The fourth is asked of the server as "credits". It's drawn as "people",
-// the app's one name for them (panels/mapShow.ts).
+// The fourth is asked of the server as "credits", and drawn as that too
+// (#668): the app's one name for everyone credited with a role.
 const ENTITIES = [
   { value: 'albums', label: 'albums' },
   { value: 'artists', label: 'artists' },
   { value: 'tracks', label: 'tracks' },
-  { value: 'credits', label: 'people' },
+  { value: 'credits', label: 'credits' },
 ] as const satisfies readonly { value: PhoneLibraryEntity; label: string }[]
 
 /* Under a grid cover, from the handoff: 6px, then a 20px title line (15/500)
@@ -75,7 +75,7 @@ const PERSON_ROW = 52
  * desktop's --library-* gaps, set for this grid alone. */
 const GRID_GAPS = { '--library-row-gap': '16px', '--library-column-gap': '14px' } as CSSProperties
 
-/* Artists and people sort by name alone, as the desktop's artists do. */
+/* Artists and credits sort by name alone, as the desktop's artists do. */
 const BY_NAME = [{ id: 'name', label: 'name' }] as const
 
 type Playback = ReturnType<typeof usePlayback>
@@ -565,7 +565,7 @@ function Credits({ onOpen }: { onOpen: (id: number) => void }) {
   return (
     <>
       <SortLine
-        count={loading ? 'people' : plural(total, 'person', 'people')}
+        count={loading ? 'credits' : plural(total, 'credit')}
         options={BY_NAME}
         value="name"
         dir={dir}
@@ -575,18 +575,18 @@ function Credits({ onOpen }: { onOpen: (id: number) => void }) {
           setDir(next)
         }}
       />
-      <Scroller scrollRef={scrollRef} label="People">
+      <Scroller scrollRef={scrollRef} label="Credits">
         {loading ? (
-          waitVisible && <RowsLoading height={PERSON_ROW} label="Loading people" />
+          waitVisible && <RowsLoading height={PERSON_ROW} label="Loading credits" />
         ) : total === 0 ? (
           <LibraryEmpty
-            title="No people yet"
+            title="No credits yet"
             body="The producers, engineers, mixers and players credited on your records appear here, from your tags and from MusicBrainz when Look up metadata online is on."
           />
         ) : (
           <PagedRows
             scrollRef={scrollRef}
-            label="People"
+            label="Credits"
             rows={rows}
             total={total}
             ensureRange={ensureRange}

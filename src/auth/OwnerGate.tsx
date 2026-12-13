@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import whiteWordmarkSrc from '../assets/brand/white-wordmark.svg'
-import blackWordmarkSrc from '../assets/brand/black-wordmark.svg'
+import whiteLogoSrc from '../assets/brand/white-logo.png'
+import blackLogoSrc from '../assets/brand/black-logo.png'
 import { Centered } from '../shell/Centered'
 import { Button } from '../ui/Button'
 import { API_BASE } from '../config/serverHost'
@@ -14,8 +14,9 @@ import { formatCountdown, useSetupCode, type ClaimAccount, type ClaimView } from
 
 /* Issue #112: the two screens between "the server answered" and the app.
  * Both take over the whole window, like first-run library setup (DESIGN.md
- * "Empty and error states"): the wordmark, one sentence that says what's
- * true and what to do, and the fields to do it with. */
+ * "Empty and error states"): the L mark, as the rail has it (#668), one
+ * sentence that says what's true and what to do, and the fields to do it
+ * with. */
 
 type Mode = 'create-owner' | 'sign-in'
 
@@ -178,18 +179,14 @@ export function OwnerGate({
     }
   }
 
-  const wordmark = (
-    <img
-      src={theme === 'light' ? blackWordmarkSrc : whiteWordmarkSrc}
-      alt="legato"
-      className="h-[var(--text-wordmark)] w-auto select-none"
-    />
+  const mark = (
+    <img src={theme === 'light' ? blackLogoSrc : whiteLogoSrc} alt="legato" draggable={false} className="size-[64px] select-none" />
   )
 
   if (unlinked) {
     return (
       <Centered>
-        {wordmark}
+        {mark}
         <div className="flex w-full max-w-[360px] flex-col items-stretch gap-[12px]">
           <p className="text-[length:var(--text-base)] text-[var(--color-ink)]">The owner is created, but no account was linked.</p>
           <p className="text-[length:var(--text-base)] text-[var(--color-muted)]">{unlinked.message}</p>
@@ -206,7 +203,7 @@ export function OwnerGate({
   const caption = claimCaption(shownCode?.claim ?? null)
   return (
     <Centered>
-      {wordmark}
+      {mark}
 
       <form onSubmit={(e) => void submit(e)} className="flex w-full max-w-[360px] flex-col items-stretch gap-[12px]">
         {creating ? (

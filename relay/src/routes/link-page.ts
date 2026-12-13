@@ -27,7 +27,7 @@ import type { Database } from "../sqlite.js";
 //
 // One page, drawn from the session and the request, like the claim page
 // (claim-page.ts) and in the same whole-window form, DESIGN.md's owner-gate
-// message: the wordmark, one sentence that says what's true and what to do,
+// message: the L mark, one sentence that says what's true and what to do,
 // and the controls to do it. The colours are tokens.css's, copied, since
 // this page is built and served apart from the app;
 // src/styles/canvasCopies.spec.ts holds the copies to the tokens.
@@ -36,12 +36,21 @@ import type { Database } from "../sqlite.js";
 // it never goes there by itself. It can't be framed, sends no Referer, runs
 // only its own script, and isn't cached.
 
-// src/assets/brand/white-wordmark.svg with its fills set to currentColor,
-// so the one copy takes the ink of either theme.
-const WORDMARK = readFileSync(path.join(import.meta.dirname, "..", "assets", "wordmark.svg"), "utf8").replace(
-  "<svg ",
-  '<svg class="wordmark" role="img" aria-label="legato" ',
-);
+// The L mark (#668), as the app's screens before its shell show it, here
+// and on the claim page (claim-page.ts): src/assets/brand/white-logo.png at
+// 256px, drawn 64px square as a CSS mask in the page's ink, so the one copy
+// takes either theme, as legato.fm's own site draws it. It's a data: image,
+// the only image these pages' policies allow.
+const MARK_URL = `data:image/png;base64,${readFileSync(path.join(import.meta.dirname, "..", "assets", "logo.png")).toString("base64")}`;
+export const MARK = '<span class="mark" role="img" aria-label="legato"></span>';
+export const MARK_STYLE = `.mark {
+      display: block;
+      width: 64px;
+      height: 64px;
+      background: var(--ink);
+      -webkit-mask: url("${MARK_URL}") center / contain no-repeat;
+      mask: url("${MARK_URL}") center / contain no-repeat;
+    }`;
 
 export type Providers = { google: boolean; github: boolean };
 
@@ -134,7 +143,7 @@ export function linkPage(view: LinkView, nonce: string): string {
 }
 
 // The page /link and /connect (routes/connect-page.ts, issue #365) share: the
-// wordmark, a title, the body, and for a view that acts, a confirm button
+// L mark, a title, the body, and for a view that acts, a confirm button
 // that posts `request` to `post` and goes where the answer says, a cancel
 // that goes back with nothing, and a sign-out.
 export type ActionPage = {
@@ -191,7 +200,7 @@ export function actionPage(page: ActionPage, nonce: string): string {
       font: 400 14px/20px "Rubik Variable", Rubik, system-ui, sans-serif;
       text-align: center;
     }
-    .wordmark { height: 40px; width: auto; margin-bottom: 12px; }
+    ${MARK_STYLE}
     h1 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 500; letter-spacing: -0.01em; }
     p { margin: 0; max-width: 360px; }
     .quiet { color: var(--ink-2); }
@@ -225,7 +234,7 @@ export function actionPage(page: ActionPage, nonce: string): string {
   </style>
 </head>
 <body data-view="${view}">
-  ${WORDMARK}
+  ${MARK}
   <h1>${escapeHtml(title)}</h1>
   ${body}
   <script nonce="${nonce}">
@@ -284,7 +293,7 @@ export function pageHeaders(reply: FastifyReply, nonce: string): void {
     .header("X-Frame-Options", "DENY")
     .header(
       "Content-Security-Policy",
-      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; ` +
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; ` +
         "form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
     );
 }

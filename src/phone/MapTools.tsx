@@ -49,9 +49,11 @@ type MapToolsProps = {
   onDetails: () => void
 }
 
-/** "album · Bob Dylan · 1975": the kind, who it's by, and when. */
+/** "album · Bob Dylan · 1975": the kind, who it's by, and when. A
+ * credit's is its roles, "producer · player", or "credit" (#668). */
 function subtitle(data: NodeDetailsData): string {
-  const [kind, ...rest] = (data.node.type === 'credit' ? 'person' : data.kindLine).split(' · ')
+  if (data.node.type === 'credit') return data.kindLine
+  const [kind, ...rest] = data.kindLine.split(' · ')
   return [kind, data.artistName, ...rest].filter(Boolean).join(' · ')
 }
 

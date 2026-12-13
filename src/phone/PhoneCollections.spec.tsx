@@ -189,4 +189,13 @@ describe("Favourites' page", () => {
     await act(async () => button(list as HTMLElement, 'Highway 61 Revisited').click())
     expect(onOpenNode).toHaveBeenCalledWith(11)
   })
+
+  // #668: a favourited credit is a credit, not a producer.
+  it('calls a favourited credit a credit', async () => {
+    favourites = [{ id: 12, type: 'credit', title: 'Mara Quill' }]
+    const { container } = await render(createElement(FavouritesView, { onOpenNode: vi.fn() }))
+    const list = container.querySelector('ul[aria-label="Favourites"]')!
+    expect(list.textContent).toContain('Mara Quillcredit')
+    expect(list.textContent).not.toContain('producer')
+  })
 })

@@ -40,7 +40,7 @@ import { canPlayOutward, startOutward } from '../../canvas/outward'
  * it was (TrackAlbum). The words fade into place instead.
  *
  * A person (#637; DESIGN.md, "People") has no image slot: the 24px kind
- * line ("person · producer · player", their roles, most tracks first), the
+ * line ("producer · player", their roles, most tracks first, #668), the
  * name in text-display and a mono line of totals 4px under it. A person
  * with a picture of their own has this header, a round photo and the totals
  * where the byline goes. Their actions are play and shuffle (everything
@@ -129,7 +129,7 @@ export function DetailsHeader({
         <div ref={words} data-hero-words className={`flex min-w-0 flex-1 flex-col justify-center gap-[2px] ${photo ? '' : 'px-[4px]'}`}>
           <div className="flex min-h-[24px] items-center gap-[6px] text-small text-[var(--color-ink-2)]">
             {playing && <Equaliser playing={playback.status.playing} />}
-            <span className="min-w-0 truncate">{person ? personKindLine(works) : kindLine(data, albumTracks, playing)}</span>
+            <span className="min-w-0 truncate">{person ? personKindLine(works, data.kindLine) : kindLine(data, albumTracks, playing)}</span>
             {track && albumTracks && albumTracks.length > 1 && (
               <span className="ml-auto flex shrink-0">
                 <IconButton

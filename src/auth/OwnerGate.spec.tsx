@@ -45,7 +45,7 @@ function serve(claim: ClaimView, owner: (body: Record<string, unknown>) => Respo
   return posted
 }
 
-async function render(props: { mode?: 'create-owner' | 'sign-in'; status?: AuthStatus; ownApp?: boolean } = {}) {
+async function render(props: { mode?: 'create-owner' | 'sign-in'; status?: AuthStatus; ownApp?: boolean; theme?: 'dark' | 'light' } = {}) {
   const onSession = vi.fn()
   const container = document.createElement('div')
   document.body.appendChild(container)
@@ -231,5 +231,25 @@ describe("OwnerGate in the desktop app, on the app's own server", () => {
     expect(container.textContent).toContain('Create the owner for this server.')
     expect(button(container, 'create owner')).toBeTruthy()
     expect(gateCopy(false).signIn).toBe("Sign in with this server's owner password.")
+  })
+})
+
+// #668: sign-in and create-owner come before the shell, and show the L mark
+// the rail does, in the theme's colour, where the wordmark was.
+describe('OwnerGate, its mark', () => {
+  it.each([
+    ['dark', 'white-logo'],
+    ['light', 'black-logo'],
+  ] as const)('shows the L mark in %s, signing in and creating the owner', async (theme, file) => {
+    serve({ state: 'waiting', unreachable: false })
+    for (const mode of ['sign-in', 'create-owner'] as const) {
+      const { container } = await render({ mode, theme })
+      const mark = container.querySelector<HTMLImageElement>('img[alt="legato"]')!
+      expect(mark.getAttribute('src')).toContain(file)
+      expect(mark.className).toContain('size-[64px]')
+      expect(container.innerHTML).not.toContain('wordmark')
+      act(() => root?.unmount())
+      root = null
+    }
   })
 })

@@ -75,12 +75,14 @@ export function MapOptionsBody({ settings, updateSettings, mapPresets }: MapOpti
           <ShowChips items={SHOW} settings={settings} updateSettings={updateSettings} />
         </Group>
 
-        {/* #592: people by role, as the desktop's popover has them. */}
-        <Group label="people">
+        {/* #592: credits by role, as the desktop's popover has them. */}
+        <Group label="credits">
           <ShowChips items={PEOPLE} settings={settings} updateSettings={updateSettings} />
         </Group>
 
-        <Group label="labels and layout">
+        {/* #668: names and lines, since "labels" on the screen only ever
+         * means record labels (#679). */}
+        <Group label="names and lines">
           <div className="flex flex-col divide-y divide-[var(--color-line)] border-y border-[var(--color-line)]">
             {MAP_SWITCHES.map((item) => (
               <div key={item.key} className="flex min-h-[52px] items-center justify-between gap-[12px]">

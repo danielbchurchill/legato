@@ -316,7 +316,8 @@ describe('the details page on the phone', () => {
     const name = container.querySelector('h1')!
     expect(name.textContent).toBe('Dylan Hart')
     expect(name.className).toContain('text-display')
-    expect(container.textContent).toContain('person · producer · player')
+    expect(container.textContent).toContain('producer · player')
+    expect(container.textContent).not.toContain('person')
     expect(container.textContent).toContain('2 tracks · 1 album · 1 artist')
     expect(container.querySelector('.size-\\[88px\\]')).toBeNull()
     expect(tabs(container)).toEqual(['tracks', 'works with', 'details'])
