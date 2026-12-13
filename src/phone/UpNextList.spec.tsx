@@ -6,6 +6,7 @@ import { GraphDataContext, type GraphData } from '../canvas/graphContext'
 import type { GraphNode } from '../canvas/useGraphData'
 import type { QueueEntry, usePlayback } from '../playback/usePlayback'
 import { resetOutwardForTest, setOutwardForTest, type OutwardStation, type OutwardStep } from '../canvas/outward'
+import { NUMBER_COLUMN } from '../panels/details/UpNextTab'
 import { UpNextList } from './UpNextList'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -114,6 +115,16 @@ describe('UpNextList', () => {
     expect(row.textContent).toContain('3:40')
   })
 
+  it('keeps the covers in line at 9, 10 and 100: the desktop’s number column, three digits wide (#669)', () => {
+    const long = Array.from({ length: 100 }, (_, i) => ({ recordingNodeId: 1000 + i, title: `Track ${i + 1}`, durationMs: 200_000 }))
+    const { container } = render(fakePlayback({ upNext: long }))
+    const grids = [...container.querySelectorAll<HTMLElement>('ol > li [data-swipe] > div')]
+    expect(grids.every((g) => g.style.gridTemplateColumns.startsWith(`${NUMBER_COLUMN}px 40px `))).toBe(true)
+    const positions = [8, 9, 99].map((i) => grids[i]!.querySelector('[data-position]')!)
+    expect(positions.map((p) => p.textContent)).toEqual(['9', '10', '100'])
+    expect(positions.every((p) => p.className.includes('justify-self-end'))).toBe(true)
+  })
+
   it('plays a row by stepping forward to it, as the desktop does', async () => {
     const playback = fakePlayback()
     const { container } = render(playback)
@@ -199,6 +210,10 @@ describe('UpNextList', () => {
     expect([...reach.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['album', 'artist', 'their links', 'everything'])
     expect(reach.querySelector('[aria-selected="true"]')!.textContent).toBe('their links')
     expect(container.querySelector('button[aria-label="Stop playing outward"]')).not.toBeNull()
+    // Each step's badge sits in the rows' number column (#669).
+    const head = container.querySelector<HTMLElement>('li[aria-label^="Step"]')!
+    expect((head.firstElementChild as HTMLElement).style.width).toBe(`${NUMBER_COLUMN}px`)
+    expect(head.firstElementChild!.firstElementChild!.className).toContain('accent-fill')
     resetOutwardForTest()
   })
 

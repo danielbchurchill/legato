@@ -2,7 +2,8 @@
 //
 // Up next and the queue as a route (#639): a row's number is an accent badge
 // while the map numbers its stop, pointing at a row rings its stop on the
-// map, and pointing at a badge on the map washes its row.
+// map, and pointing at a badge on the map washes its row. The numbers sit in
+// one column three digits wide (#669).
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +12,7 @@ import { getRouteHover, setRouteHover, setRouteShown } from '../../canvas/MapRou
 import { setOutwardForTest, type OutwardStep } from '../../canvas/outward'
 import type { GraphNode } from '../../canvas/useGraphData'
 import type { usePlayback } from '../../playback/usePlayback'
-import { UpNextTab } from './UpNextTab'
+import { NUMBER_COLUMN, UpNextTab } from './UpNextTab'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -19,9 +20,9 @@ const graph: GraphData = { nodes: [] as GraphNode[], edges: [], loading: false, 
 
 const upNext = Array.from({ length: 11 }, (_, i) => ({ recordingNodeId: 100 + i, title: `Track ${i + 1}`, durationMs: 200_000 }))
 
-function fakePlayback() {
+function fakePlayback(entries = upNext) {
   return {
-    upNext,
+    upNext: entries,
     queueSource: null,
     queueBusy: false,
     next: vi.fn(async () => undefined),
@@ -85,6 +86,18 @@ describe('up next and the route', () => {
     expect(rows(container)[3]!.className).not.toMatch(/ bg-\[var\(--color-wash\)\]/)
   })
 
+  it('keeps the covers in line at 9, 10 and 100: one column three digits wide', () => {
+    const long = Array.from({ length: 100 }, (_, i) => ({ recordingNodeId: 100 + i, title: `Track ${i + 1}`, durationMs: 200_000 }))
+    const container = render(fakePlayback(long))
+    const columns = rows(container).map((row) => row.querySelector<HTMLElement>('[data-position]')!.parentElement!)
+    // Each position sits at the end of the same fixed column, before the cover.
+    expect(new Set(columns.map((c) => c.style.width))).toEqual(new Set([`${NUMBER_COLUMN}px`]))
+    expect(columns.every((c) => c.className.includes('justify-end') && c.className.includes('shrink-0'))).toBe(true)
+    expect([8, 9, 99].map((i) => columns[i]!.textContent)).toEqual(['9', '10', '100'])
+    // A three-digit badge, mono 11 with its 5px sides, is 29.1px wide.
+    expect(NUMBER_COLUMN).toBe(30)
+  })
+
   it('lets the ring go when the tab goes', () => {
     const container = render()
     act(() => rows(container)[1]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })))
@@ -134,6 +147,14 @@ describe('up next while playing outward (#640)', () => {
     const items = [...container.querySelector('ol')!.children]
     expect(items.indexOf(heads[0]!)).toBe(0)
     expect(items[items.indexOf(heads[1]!) + 1]!.textContent).toContain('Track 3')
+  })
+
+  it('puts each step’s badge in the rows’ number column (#669)', () => {
+    act(() => setOutwardForTest(station(7)))
+    const container = render(outward())
+    const head = container.querySelector('li[aria-label^="Step"]')!
+    expect((head.firstElementChild as HTMLElement).style.width).toBe(`${NUMBER_COLUMN}px`)
+    expect(head.querySelector('.bg-\\[image\\:var\\(--accent-fill\\)\\]')).not.toBeNull()
   })
 
   it('heads nothing once the queue comes from somewhere else', () => {
