@@ -1623,7 +1623,7 @@ export function usePlayback(replaygainMode: ReplayGainMode = 'track', repeatMode
     enabled: !IS_TAURI,
     status,
     title: currentTitle,
-    controls: { play: resume, pause, next, previous, seek },
+    controls: { play: resume, pause, next, previous, seek, stop },
     element: audioRef.current,
   })
 

@@ -47,6 +47,7 @@ function fakeControls() {
     next: vi.fn(),
     previous: vi.fn(),
     seek: vi.fn((positionMs: number) => positionMs),
+    stop: vi.fn(),
   } satisfies MediaSessionControls
 }
 
@@ -60,11 +61,14 @@ describe('bindMediaSessionActions', () => {
     session.press('pause')
     session.press('nexttrack')
     session.press('previoustrack')
+    session.press('stop')
 
     expect(controls.play).toHaveBeenCalledTimes(1)
     expect(controls.pause).toHaveBeenCalledTimes(1)
     expect(controls.next).toHaveBeenCalledTimes(1)
     expect(controls.previous).toHaveBeenCalledTimes(1)
+    // #670: a headset's or a desktop browser's stop empties the queue too.
+    expect(controls.stop).toHaveBeenCalledTimes(1)
   })
 
   it('turns a scrubber drag (seconds) into a seek (milliseconds) and reports it', () => {
@@ -107,7 +111,7 @@ describe('bindMediaSessionActions', () => {
   it('unhooks every button it set on cleanup', () => {
     const session = new FakeSession()
     const unbind = bindMediaSessionActions(session, () => fakeControls())
-    expect([...session.handlers.keys()].sort()).toEqual(['nexttrack', 'pause', 'play', 'previoustrack', 'seekto'])
+    expect([...session.handlers.keys()].sort()).toEqual(['nexttrack', 'pause', 'play', 'previoustrack', 'seekto', 'stop'])
     unbind()
     expect(session.handlers.size).toBe(0)
   })
