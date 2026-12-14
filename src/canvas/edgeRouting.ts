@@ -723,6 +723,11 @@ export type EdgeRouter = {
    * or, for one passing behind a placed node, hidden from sigma and drawn
    * by the gap layer instead. */
   style<T extends { color?: unknown; size?: unknown }>(edge: string, data: T): T
+  /** How a line is drawn bent just now (0 when straight), as
+   * @sigma/edge-curve takes it from its source to its target: what follow
+   * along's travel (#676) follows. Also for a line passing behind a placed
+   * node, which sigma doesn't draw and whose display data has no curvature. */
+  curvature(edge: string): number
   /** Whether labels step aside from lines just now. */
   stepsAside(): boolean
   /** Whether a line unrelated to the node `key` passes through `box`
@@ -1002,6 +1007,7 @@ export function createEdgeRouter({ renderer, graph, enabled, clusterOf, isPlaced
       }
       return r.curvature === 0 ? data : { ...data, type: 'curved', curvature: r.curvature }
     },
+    curvature: (edge) => (enabled() ? (routes.get(edge)?.curvature ?? 0) : 0),
     stepsAside: () => enabled() && index != null && !settling(),
     labelBlocked(key, box) {
       if (!index) return false

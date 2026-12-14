@@ -1,4 +1,5 @@
 import type Sigma from 'sigma'
+import { HALO_CLEARANCE_PX } from './followTravel'
 import { useNodeAnchor, type NodeAnchor } from './useNodeAnchor'
 
 /* Issue #85: the playing track, marked on the map whatever is selected or
@@ -7,12 +8,14 @@ import { useNodeAnchor, type NodeAnchor } from './useNodeAnchor'
  * thing this says.
  *
  * Opacity only (tokens.css's node-halo-pulse), never scale, so reduced
- * motion freezes it on its resting frame rather than hiding it. */
-
-const CLEARANCE_PX = 7
+ * motion freezes it on its resting frame rather than hiding it.
+ *
+ * While following, a track change between connected tracks sends a dot
+ * the halo's size along the lines between them (#676, followTravel.ts);
+ * Canvas.tsx leaves the halo out until it lands. */
 
 function place(element: HTMLDivElement, { x, y, radiusPx }: NodeAnchor): void {
-  const diameter = (radiusPx + CLEARANCE_PX) * 2
+  const diameter = (radiusPx + HALO_CLEARANCE_PX) * 2
   element.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`
   element.style.width = `${diameter}px`
   element.style.height = `${diameter}px`

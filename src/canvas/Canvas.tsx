@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Graph from 'graphology'
 import Sigma from 'sigma'
 import { createNormalizationFunction } from 'sigma/utils'
@@ -22,10 +22,11 @@ import { NodeHoverPlate } from './NodeHoverPlate'
 import { NodePlayingHalo } from './NodePlayingHalo'
 import { SelectionRing } from './SelectionRing'
 import { MapPills, MapToolbar } from './MapChrome'
-import { createFollowAlong, followAfter, type FollowTarget } from './followAlong'
+import { createFollowAlong, followAfter, type FollowTarget, type FollowTravel } from './followAlong'
+import { HALO_CLEARANCE_PX, drawTravelDot, linePoints, placeAt, pointAlong, routePath, travelOnward, travelRoute, type LineOf, type TravelLeg } from './followTravel'
 import { badgeAt, createOverlayCanvas, drawRouteLine, drawRouteMarks, getRouteHover, playUpNext, routeNumbered, routeStops, setRouteHover, setRouteShown, subscribeRouteHover, type DrawnStop } from './MapRoute'
 import { LINES_UNDER_TRAIL, drawTrailLine, drawTrailRings, trailNodes, trailSummary, useTrailSessions, type TrailPoint } from './MapTrail'
-import { drawOutwardLinks, drawOutwardMarks, indexGraph, outwardMarks, useOutward, type OutwardMarks } from './outward'
+import { drawOutwardLinks, drawOutwardMarks, indexGraph, outwardMarks, useOutward, type GraphIndex, type OutwardMarks } from './outward'
 import {
   cancelPathPick,
   chainSteps,
@@ -841,6 +842,14 @@ const OUTWARD_PILL_NARROW = 640
  * window resizes, before a following camera glides to its new middle. */
 const FOLLOW_LAYOUT_REST_MS = 200
 
+/* #676: a travel's route is in view when it's this far inside the free
+ * space all round; otherwise the camera frames it first, the route filling
+ * at most this much of the free space. The halo's glow, at 55% as
+ * NodePlayingHalo's, is the travelling dot's too. */
+const TRAVEL_FRAME_MARGIN_PX = 32
+const TRAVEL_FRAME_FILL = 0.8
+const TRAVEL_GLOW_ALPHA = 0.55
+
 export default forwardRef<CanvasHandle, Props>(function Canvas(
   {
     selectedNodeId,
@@ -1002,6 +1011,12 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   const playbackRef = useRef(playback)
   playbackRef.current = playback
   const followRef = useRef<ReturnType<typeof createFollowAlong> | null>(null)
+  // #676: the travel under way, which the modes overlay draws on every
+  // frame, and whether there is one: the halo waits for its dot to land.
+  const travelRef = useRef<FollowTravel | null>(null)
+  const [travelling, setTravelling] = useState(false)
+  // The graph's index, for the lines a travel takes.
+  const graphIndexRef = useRef<GraphIndex | null>(null)
   // #468: a set shown by focusNodes, under a selection and over a hover.
   const groupFocusRef = useRef<Focus | null>(null)
   // Set by the renderer effect: re-evaluates which focus applies after the
@@ -1683,6 +1698,51 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     // Routed once per settle, once it has come to rest (#638).
     sim.simulation.on('end.route', () => edgeRouter.schedule())
 
+    /* #676: a travel's lines as the map draws them now, in viewport px. A
+     * node the show chips hide isn't drawn, and nor are its lines. */
+    const drawsTravel = (id: number) => {
+      const key = nodeKey(id)
+      return graph.hasNode(key) && !hiddenByShow(graph.getNodeAttribute(key, 'nodeType') as string, liveRef.current)
+    }
+    const travelLine: LineOf = (a, b) => {
+      const from = nodeKey(a)
+      const to = nodeKey(b)
+      if (!graph.hasNode(from) || !graph.hasNode(to)) return null
+      const fromDisplay = renderer.getNodeDisplayData(from)
+      const toDisplay = renderer.getNodeDisplayData(to)
+      if (!fromDisplay || !toDisplay || fromDisplay.hidden || toDisplay.hidden) return null
+      const edge = graph.edges(from, to)[0]
+      if (edge == null) return null
+      // Bent as the router bent it, from the line's own source.
+      const p = renderer.framedGraphToViewport(fromDisplay)
+      const q = renderer.framedGraphToViewport(toDisplay)
+      return linePoints(p, q, edgeRouter.curvature(edge), graph.source(edge) === from)
+    }
+    // Where the camera goes to show a whole route, its middle at the middle
+    // of the free space; null when it's in view already.
+    const frameTravel = (route: TravelLeg[]): FollowTarget | null => {
+      const path = routePath(route, travelLine)
+      if (!path) return null
+      const area = visibleArea(renderer)
+      const xs = path.points.map((p) => p.x)
+      const ys = path.points.map((p) => p.y)
+      const box = { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) }
+      const m = TRAVEL_FRAME_MARGIN_PX
+      if (box.left - m >= area.left && box.right + m <= area.right && box.top - m >= area.top && box.bottom + m <= area.bottom) return null
+      const camera = renderer.getCamera()
+      const { angle } = camera.getState()
+      const fill = (span: number, room: number) => (span + 2 * m) / (TRAVEL_FRAME_FILL * Math.max(1, room))
+      const ratio = camera.ratio * Math.max(1, fill(box.right - box.left, area.right - area.left), fill(box.bottom - box.top, area.bottom - area.top))
+      const middle = { x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2 }
+      const landing = centreOf(area)
+      const at = renderer.viewportToFramedGraph(middle)
+      const atLanding = renderer.viewportToFramedGraph(landing, { cameraState: { x: at.x, y: at.y, ratio, angle } })
+      return {
+        state: { x: 2 * at.x - atLanding.x, y: 2 * at.y - atLanding.y, ratio, angle },
+        distancePx: Math.hypot(middle.x - landing.x, middle.y - landing.y),
+      }
+    }
+
     /* Follow along (#639, followAlong.ts): the playing node at the middle
      * of the map the shell leaves showing, at the zoom a selection lands
      * at. Any camera move it didn't make pauses it. A settle moves the
@@ -1698,6 +1758,26 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       reducedMotion: () => osPrefersReducedMotion() || reducedMotionForcedRef.current,
       flyDuration: flyToDurationForDistance,
       onUserMove: userMoved,
+      // #676: a track change between connected tracks travels their lines.
+      travel: {
+        route: (from, to, under) => {
+          const index = graphIndexRef.current
+          if (!index) return null
+          let route: TravelLeg[] | null
+          if (under) {
+            const path = routePath(under.route, travelLine)
+            route = path && travelOnward(index, under.route, placeAt(under.route, path.lengths, under.progress), to, drawsTravel)
+          } else route = travelRoute(index, from, to, drawsTravel)
+          // Only a route whose every line the map draws just now.
+          return route && routePath(route, travelLine) ? route : null
+        },
+        frame: (route) => frameTravel(route),
+        onChange: (travel) => {
+          travelRef.current = travel
+          setTravelling(travel != null)
+          renderer.scheduleRender()
+        },
+      },
     })
     followRef.current = follow
     let followSettleTimer: ReturnType<typeof setTimeout> | null = null
@@ -2028,7 +2108,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     const drawModes = () => {
       const modes = modesDrawRef.current
       routeDrawn = []
-      if (!modes.route && !modes.trail && !modes.outward && !modes.path && !modes.selection) {
+      const travel = travelRef.current
+      if (!modes.route && !modes.trail && !modes.outward && !modes.path && !modes.selection && !travel) {
         modesUnder.clear()
         modesOver.clear()
         setRouteShown([])
@@ -2084,6 +2165,15 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         drawPathRings(over, modes.path.stops.map(drawnAt).filter((p) => p != null), colors.accent)
       }
       if (modes.selection) drawSelectionRings(over, modes.selection.map(drawnAt).filter((p) => p != null), colors.accent)
+      // #676: the travelling dot, the halo's size, over everything here.
+      const path = travel ? routePath(travel.route, travelLine) : null
+      if (travel && path) {
+        const from = drawnAt(nodeKey(travel.from))
+        const to = drawnAt(nodeKey(travel.to))
+        const radius = to ? (from ? from.radius + (to.radius - from.radius) * travel.progress : to.radius) : (from?.radius ?? 0)
+        const glow = withAlphaFactor(colors.accent, TRAVEL_GLOW_ALPHA)
+        drawTravelDot(over, pointAlong(path.points, travel.progress), radius + HALO_CLEARANCE_PX, colors.accent, glow)
+      }
       setRouteShown(routeDrawn.map((stop) => stop.index))
     }
     renderer.on('afterRender', drawModes)
@@ -2744,6 +2834,11 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   useEffect(() => {
     followRef.current?.update(following, playingId)
   }, [following, playingId, nodes, loading])
+  // And before the track change is painted (#676): a travel that starts
+  // hides the halo, which would otherwise flash at the new track first.
+  useLayoutEffect(() => {
+    followRef.current?.update(following, playingId)
+  }, [following, playingId])
 
   // The free space moving (a panel opening or closing, a drag on its edge,
   // the window resizing) moves the middle it follows to: once it has held
@@ -2792,6 +2887,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   const path = usePath()
   const pathPick = usePathPick()
   const graphIndex = useMemo(() => indexGraph(nodes, edges), [nodes, edges])
+  graphIndexRef.current = graphIndex
   // The map draws a node: it's in the graph and the show chips show it.
   const drawsNode = useCallback((id: number) => {
     const graph = graphRef.current
@@ -2985,7 +3081,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       <div className="pointer-events-none absolute inset-0 z-[15] overflow-hidden">
         {/* #640: the lasso, its path written as the pointer moves. */}
         <LassoOutline pathRef={lassoPathRef} />
-        {playingNode && <NodePlayingHalo key={playingNode.id} renderer={activeRenderer} nodeKey={nodeKey(playingNode.id)} />}
+        {/* #676: hidden while a dot travels to it, shown as it lands. */}
+        {playingNode && !travelling && <NodePlayingHalo key={playingNode.id} renderer={activeRenderer} nodeKey={nodeKey(playingNode.id)} />}
         {selectedNode && <SelectionRing key={selectedNode.id} renderer={activeRenderer} nodeKey={nodeKey(selectedNode.id)} />}
         {hoveredNode && (
           <NodeHoverPlate
