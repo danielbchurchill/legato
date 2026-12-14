@@ -15,7 +15,12 @@ import { runFfmpeg } from "../test-ffmpeg.js";
 // responses below.
 const { parseArtistNameSearch } = mbClient;
 
-mock.module("./mbClient.js", () => ({ fetchRecordingArtistCredit: mock(), searchArtistByAnyName: mock() }));
+mock.module("./mbClient.js", () => ({
+  fetchRecordingArtistCredit: mock(),
+  searchArtistByAnyName: mock(),
+  // #678: never the real one, which would ask MusicBrainz.
+  fetchGenres: mock().mockResolvedValue(null),
+}));
 
 const { applyMatchedArtistCredit, enqueueArtistCreditLookups, processArtistCreditLookup, showSplitLines } = await import(
   "./artistCredit.js"

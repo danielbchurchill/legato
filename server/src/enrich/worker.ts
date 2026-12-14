@@ -27,6 +27,7 @@ import { fetchDescriptionFromRelations } from "./wikipedia.js";
 import { applyCredits, recordIsrc, recordReleaseFields } from "./credits.js";
 import { applyMatchedArtistCredit, processArtistCreditLookup } from "./artistCredit.js";
 import { releaseSettledLookups } from "./artistCreditQueue.js";
+import { processGenreLookup, storeGenres, storeReleaseGenres, takeGenresLanded } from "./genres.js";
 import { applyMemberRelations } from "./members.js";
 import {
   enqueueArtistImageLookupIfNeeded,
@@ -39,6 +40,7 @@ import {
 import { assignTracks, pickBestRelease, scoreReleaseCandidate, type LocalAlbumInput, type LocalTrack } from "./releaseMatch.js";
 import { looksSuspicious } from "./sanityCheck.js";
 import { pickBestMatch, scoreCandidate, type LocalMatchInput } from "./textSearch.js";
+import { recomputeOffThread } from "../recompute.js";
 
 const MAX_BACKOFF_SECONDS = 5 * 60;
 // AcoustID's own acoustic-match confidence (0-1), not textSearch.ts's
@@ -66,7 +68,8 @@ type EnrichJobType =
   | "artist_image_lookup"
   | "description_lookup"
   | "artist_member_lookup"
-  | "artist_credit_lookup";
+  | "artist_credit_lookup"
+  | "genre_lookup";
 
 type EnrichJob = { id: number; node_id: number; job_type: EnrichJobType; attempts: number };
 
@@ -335,6 +338,8 @@ async function tryAlbumMatch(db: Database, targetNodeId: number, input: SearchIn
   }
 
   if (releaseNodeId != null) recordReleaseFields(db, releaseNodeId, detail);
+  // #678: the release group's genres and its artists', from the same answer.
+  storeReleaseGenres(db, detail);
 
   return matchedTarget;
 }
@@ -644,10 +649,15 @@ async function processDescriptionLookup(db: Database, job: EnrichJob): Promise<v
       return;
     }
     const artistMbid = await resolveArtistMbid(db, job.node_id, node.title);
-    if (artistMbid) relations = await fetchUrlRelations("artist", artistMbid);
+    // #678: the artist's genres come in the same request.
+    if (artistMbid)
+      relations = await fetchUrlRelations("artist", artistMbid, (genres) => storeGenres(db, artistMbid, genres));
   } else if (node.type === "release") {
     const releaseGroupMbid = await resolveReleaseGroupMbid(db, job.node_id);
-    if (releaseGroupMbid) relations = await fetchUrlRelations("release-group", releaseGroupMbid);
+    if (releaseGroupMbid)
+      relations = await fetchUrlRelations("release-group", releaseGroupMbid, (genres) =>
+        storeGenres(db, releaseGroupMbid, genres),
+      );
   } else {
     // Recordings, labels, credits and years get no description: a per-track
     // encyclopedia article rarely exists, and where one does it repeats the
@@ -715,7 +725,7 @@ async function processArtistMemberLookup(db: Database, job: EnrichJob): Promise<
     return;
   }
 
-  const relations = await fetchArtistMemberRelations(artistMbid);
+  const relations = await fetchArtistMemberRelations(artistMbid, (genres) => storeGenres(db, artistMbid, genres));
   const newArtistNodeIds = applyMemberRelations(db, job.node_id, relations);
   // A member or group discovered just now (findOrCreateNode's node.title
   // collapse means this could also resolve to an *existing* node — one
@@ -766,6 +776,8 @@ async function processJob(db: Database, job: EnrichJob): Promise<void> {
       await processArtistMemberLookup(db, job);
     } else if (job.job_type === "artist_credit_lookup") {
       await processArtistCreditLookup(db, job);
+    } else if (job.job_type === "genre_lookup") {
+      await processGenreLookup(db, job);
     } else {
       await processRecordingLookup(db, job);
     }
@@ -832,5 +844,18 @@ export async function runDueJobs(db: Database): Promise<void> {
   } finally {
     running = false;
     sendFolds({ waitForMinute: false });
+    recomputeForGenres(db);
   }
+}
+
+// #678: Sounds alike is worked out by recompute (insights/similar.ts), and
+// enrichment doesn't start one, so genres a drain kept would wait for the
+// next scan. A drain that kept some runs one recompute when it ends, which
+// is when the queue has nothing due: once after a library's lookups or a
+// backfill's, not once per genre. Not beside a scan, whose own recompute
+// reads them.
+function recomputeForGenres(db: Database): void {
+  if (!takeGenresLanded(db)) return;
+  if (db.prepare("SELECT 1 FROM scan_jobs WHERE status = 'running' LIMIT 1").get()) return;
+  void recomputeOffThread(db).catch(() => {});
 }

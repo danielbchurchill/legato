@@ -12,6 +12,7 @@ import { writeTagWriteRow } from "../tagwrite/rows.js";
 import { broadcast } from "../ws.js";
 import { applyMatchedArtistCredit } from "./artistCredit.js";
 import { applyCredits, recordIsrc, recordReleaseFields } from "./credits.js";
+import { storeReleaseGenres } from "./genres.js";
 import { fetchReleaseDetail, lookupRecording, type MbReleaseDetail, type MbReleaseTrack } from "./mbClient.js";
 import { enqueueCoverArtLookupIfNeeded } from "./queue.js";
 import { pairAlbumWithRelease, type AlbumFile, type Pairing } from "./releasePairing.js";
@@ -455,6 +456,8 @@ export async function applyReleaseByHand(db: Database, albumId: number, token: s
         WHERE node_id = ? AND is_active = 1 AND field IN (${RELEASE_FIELDS.map(() => "?").join(",")})`,
     ).run(albumId, ...RELEASE_FIELDS);
     recordReleaseFields(db, albumId, detail);
+    // #678: the release group's genres and its artists', from the same answer.
+    storeReleaseGenres(db, detail);
   })();
 
   // What the release says about each recording, from the same response.

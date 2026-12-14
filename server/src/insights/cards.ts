@@ -420,7 +420,44 @@ export function recordedTogether(model: Model): TogetherRow[] {
 
 /* ---- Sounds alike ---- */
 
-export type AlikeRow = { artists: [Ref, Ref]; score: number; shared: string[]; focus: number[] };
+/** #678: `genres` and `years` say why the two match (similar.ts's
+ *  AlikeReason). `shared` says it in one list, "post-punk", "darkwave",
+ *  "1979–84", for an app from before them, which reads only that. */
+export type AlikeRow = {
+  artists: [Ref, Ref];
+  score: number;
+  genres: string[];
+  years: [number, number] | null;
+  shared: string[];
+  focus: number[];
+};
+
+/** A span of years as an app from before #678 says it in `shared`:
+ *  "1979", "1979–84", or "1980s" for a whole decade. */
+function yearsText([from, to]: [number, number]): string {
+  if (from === to) return String(from);
+  if (from % 10 === 0 && to === from + 9) return `${from}s`;
+  return Math.floor(from / 100) === Math.floor(to / 100) ? `${from}–${String(to).slice(-2)}` : `${from}–${to}`;
+}
+
+/** A stored pair's reason. A row from before #678 is a list of words, read
+ *  as words with nothing else known. Migration 0069 cleared those, so it's
+ *  only one an older server wrote after a rollback. */
+function parseReason(json: string): { genres: string[]; years: [number, number] | null; shared: string[] } {
+  try {
+    const value = JSON.parse(json) as unknown;
+    if (Array.isArray(value)) return { genres: [], years: null, shared: value.map(String) };
+    const reason = value as { genres?: unknown; years?: unknown };
+    const genres = Array.isArray(reason.genres) ? reason.genres.map(String) : [];
+    const years =
+      Array.isArray(reason.years) && reason.years.length === 2 && reason.years.every((y) => typeof y === "number")
+        ? (reason.years as [number, number])
+        : null;
+    return { genres, years, shared: years ? [...genres, yearsText(years)] : genres };
+  } catch {
+    return { genres: [], years: null, shared: [] };
+  }
+}
 
 export function soundsAlike(db: Database, model: Model): AlikeRow[] {
   return memo(model, "soundsAlike", () => {
@@ -450,16 +487,10 @@ export function soundsAlike(db: Database, model: Model): AlikeRow[] {
       if (used.has(row.a) || used.has(row.b)) continue;
       used.add(row.a);
       used.add(row.b);
-      let shared: string[] = [];
-      try {
-        shared = JSON.parse(row.shared) as string[];
-      } catch {
-        shared = [];
-      }
       rows.push({
         artists: [artistRef(model, row.a), artistRef(model, row.b)],
         score: row.score,
-        shared,
+        ...parseReason(row.shared),
         focus: [row.a, row.b],
       });
       if (rows.length === 5) break;

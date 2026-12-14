@@ -17,6 +17,8 @@ import * as mbClient from "../enrich/mbClient.js";
 mock.module("./fingerprint.js", () => ({ computeFingerprint: async () => null }));
 mock.module("../enrich/acoustid.js", () => ({ lookupFingerprint: async () => [] }));
 mock.module("../enrich/mbClient.js", () => ({
+  // #678: never the real one, which would ask MusicBrainz.
+  fetchGenres: mock().mockResolvedValue(null),
   fetchRecordingArtistCredit: mock().mockResolvedValue(null),
   searchArtistByAnyName: mock(),
   searchRecording: mock().mockResolvedValue([]),

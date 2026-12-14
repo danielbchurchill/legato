@@ -1,0 +1,129 @@
+{
+  "id": "8a49a6c0-f5ef-3647-bf78-fa360bd3d6fb",
+  "title": "Unknown Pleasures",
+  "date": "1979-06-15",
+  "status": "Official",
+  "artist-credit": [
+    {
+      "name": "Joy Division",
+      "joinphrase": "",
+      "artist": {
+        "id": "9a58fda3-f4ed-4080-a3a5-f457aac9fcdd",
+        "name": "Joy Division",
+        "genres": [
+          {
+            "id": "d9858aef-25bf-478b-b135-b900aa1f0fd1",
+            "count": 5,
+            "disambiguation": "",
+            "name": "gothic rock"
+          },
+          {
+            "name": "new wave",
+            "disambiguation": "",
+            "id": "56407f9d-3398-4bf3-bbbd-ea372fa5adeb",
+            "count": 7
+          },
+          {
+            "id": "f6d8cadd-6a5e-4ec9-9c2b-996b5332a639",
+            "count": 24,
+            "name": "post-punk",
+            "disambiguation": ""
+          },
+          {
+            "disambiguation": "",
+            "name": "rock",
+            "id": "0e3fc579-2d24-4f20-9dae-736e1ec78798",
+            "count": 1
+          }
+        ]
+      }
+    }
+  ],
+  "release-group": {
+    "id": "42352def-1aab-3000-b548-895ebd869cb6",
+    "first-release-date": "1979-06-15",
+    "genres": [
+      {
+        "id": "d9f42dc1-3a92-4217-8ae5-e9672f595b8e",
+        "count": 1,
+        "name": "gothic",
+        "disambiguation": ""
+      },
+      {
+        "name": "gothic rock",
+        "disambiguation": "",
+        "id": "d9858aef-25bf-478b-b135-b900aa1f0fd1",
+        "count": 5
+      },
+      {
+        "id": "56407f9d-3398-4bf3-bbbd-ea372fa5adeb",
+        "count": 3,
+        "name": "new wave",
+        "disambiguation": ""
+      },
+      {
+        "disambiguation": "",
+        "name": "post-punk",
+        "id": "f6d8cadd-6a5e-4ec9-9c2b-996b5332a639",
+        "count": 19
+      },
+      {
+        "id": "0e3fc579-2d24-4f20-9dae-736e1ec78798",
+        "count": 4,
+        "name": "rock",
+        "disambiguation": ""
+      }
+    ]
+  },
+  "genres": [],
+  "media": [
+    {
+      "position": 1,
+      "format": "12\" Vinyl",
+      "tracks": [
+        {
+          "position": 1,
+          "title": "Disorder",
+          "length": 212333,
+          "recording": {
+            "id": "00951422-0351-4b13-ad52-77233ac375eb",
+            "title": "Disorder",
+            "length": 211000,
+            "genres": [
+              {
+                "disambiguation": "",
+                "name": "alternative rock",
+                "count": 1,
+                "id": "ceeaa283-5d7b-4202-8d1d-e25d116b2a18"
+              },
+              {
+                "id": "d9858aef-25bf-478b-b135-b900aa1f0fd1",
+                "count": 1,
+                "disambiguation": "",
+                "name": "gothic rock"
+              },
+              {
+                "count": 2,
+                "id": "56407f9d-3398-4bf3-bbbd-ea372fa5adeb",
+                "disambiguation": "",
+                "name": "new wave"
+              },
+              {
+                "name": "post-punk",
+                "disambiguation": "",
+                "id": "f6d8cadd-6a5e-4ec9-9c2b-996b5332a639",
+                "count": 6
+              },
+              {
+                "count": 2,
+                "id": "0e3fc579-2d24-4f20-9dae-736e1ec78798",
+                "disambiguation": "",
+                "name": "rock"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -18,6 +18,8 @@ mock.module("../enrich/acoustid.js", () => ({ lookupFingerprint: async () => [] 
 mock.module("../enrich/coverArchive.js", () => ({ fetchCaaFrontImage: mock().mockResolvedValue(null) }));
 mock.module("../enrich/deezer.js", () => ({ fetchArtistImage: mock().mockResolvedValue(null) }));
 mock.module("../enrich/mbClient.js", () => ({
+  // #678: never the real one, which would ask MusicBrainz.
+  fetchGenres: mock().mockResolvedValue(null),
   fetchReleaseDetail: mock(),
   lookupRecording: mock(),
   searchRecording: mock().mockResolvedValue([]),

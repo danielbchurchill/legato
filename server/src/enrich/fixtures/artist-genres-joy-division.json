@@ -1,0 +1,38 @@
+{
+  "id": "9a58fda3-f4ed-4080-a3a5-f457aac9fcdd",
+  "name": "Joy Division",
+  "genres": [
+    {
+      "name": "gothic rock",
+      "disambiguation": "",
+      "id": "d9858aef-25bf-478b-b135-b900aa1f0fd1",
+      "count": 5
+    },
+    {
+      "id": "56407f9d-3398-4bf3-bbbd-ea372fa5adeb",
+      "count": 7,
+      "disambiguation": "",
+      "name": "new wave"
+    },
+    {
+      "name": "post-punk",
+      "disambiguation": "",
+      "count": 24,
+      "id": "f6d8cadd-6a5e-4ec9-9c2b-996b5332a639"
+    },
+    {
+      "disambiguation": "",
+      "name": "rock",
+      "count": 1,
+      "id": "0e3fc579-2d24-4f20-9dae-736e1ec78798"
+    }
+  ],
+  "relations": [
+    {
+      "type": "wikidata",
+      "url": {
+        "resource": "https://www.wikidata.org/wiki/Q172763"
+      }
+    }
+  ]
+}

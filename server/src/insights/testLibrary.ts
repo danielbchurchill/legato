@@ -114,6 +114,16 @@ export class TestLibrary {
       .run(album, date);
   }
 
+  /** #678: MusicBrainz's genres for an artist or an album, kept as a
+   *  lookup keeps them: by the id its provenance names (enrich/genres.ts). */
+  musicBrainzGenres(node: number, mbid: string, genres: [string, number][]): void {
+    const type = (this.db.prepare("SELECT type FROM nodes WHERE id = ?").get(node) as { type: string }).type;
+    this.db
+      .prepare("INSERT INTO field_provenance (node_id, field, value, source, confidence) VALUES (?, ?, ?, 'musicbrainz', 1)")
+      .run(node, type === "artist" ? "artist_mbid" : "release_group_mbid", mbid);
+    this.db.prepare("INSERT INTO musicbrainz_genres (mbid, genres) VALUES (?, ?)").run(mbid, JSON.stringify(genres));
+  }
+
   /** `member` is in `group`. Either may be one of your artists. */
   member(member: string, group: string): number {
     return this.edge(this.artist(member), this.artist(group), "member_of", "musicbrainz");

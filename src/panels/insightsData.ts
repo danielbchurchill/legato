@@ -46,7 +46,16 @@ export type LabelRow = { label: Ref; artists: Ref[]; total: number; albums: numb
 export type FamilyRow = { artists: Ref[]; total: number; through: Ref[]; focus: number[] }
 export type ConnectedRow = { artist: Ref; artists: number; people: number; focus: number[] }
 export type TogetherRow = { artists: [Ref, Ref]; tracks: number; focus: number[] }
-export type AlikeRow = { artists: [Ref, Ref]; score: number; shared: string[]; focus: number[] }
+/** #678: `genres` and `years` say why the two match; a server from before
+ * them sends `shared` alone, its words in one list. */
+export type AlikeRow = {
+  artists: [Ref, Ref]
+  score: number
+  genres?: string[]
+  years?: [number, number] | null
+  shared: string[]
+  focus: number[]
+}
 export type RediscoverRow = { artist: Ref; plays: number; lastPlayed: string; focus: number[] }
 export type WaitingRow = { album: Ref; by: Ref | null; year: number | null; addedAt: string; focus: number[] }
 export type CareerRow = { artist: Ref; first: number; last: number; albums: number; focus: number[] }
@@ -99,6 +108,10 @@ export type CardId =
   | 'careers'
   | 'shape'
 
+/** #678: Sounds alike says something from three good pairs. With fewer,
+ * it isn't drawn. */
+export const SOUNDS_ALIKE_LEAST = 3
+
 export function cardsWithSomethingToSay(insights: ReadyInsights): CardId[] {
   const has: Record<CardId, boolean> = {
     bridges: insights.bridges.length > 0,
@@ -109,7 +122,7 @@ export function cardsWithSomethingToSay(insights: ReadyInsights): CardId[] {
     sharedLabels: insights.sharedLabels.length > 0,
     mostConnected: insights.mostConnected.length > 0,
     islands: insights.islands != null,
-    soundsAlike: insights.soundsAlike.length > 0,
+    soundsAlike: insights.soundsAlike.length >= SOUNDS_ALIKE_LEAST,
     rediscover: insights.rediscover.length > 0,
     waiting: insights.waiting.albums.length > 0,
     careers: insights.careers.length > 0,
@@ -287,6 +300,30 @@ export function splitFocus(focus: number[], typeOf: (id: number) => string | und
   const witnesses: number[] = []
   for (const id of focus) (WITNESS_TYPES.has(typeOf(id) ?? '') ? witnesses : ends).push(id)
   return { ends, witnesses }
+}
+
+/** A span of years in a row: "1979", "1979–84", "1998–2003", or "1980s"
+ * for a whole decade, which is how the server sends a decade (#678). */
+export function yearsWords([from, to]: [number, number]): string {
+  if (from === to) return String(from)
+  if (from % 10 === 0 && to === from + 9) return `${from}s`
+  return Math.floor(from / 100) === Math.floor(to / 100) ? `${from}–${String(to).slice(-2)}` : `${from}–${to}`
+}
+
+/** Why two artists sound alike, in parts the row puts " · " between: "both
+ * post-punk and darkwave", "both 1979–84". A server from before #678 says
+ * it in one list, "both folk, 1970s". */
+export function alikeParts(row: AlikeRow): string[] {
+  if (!row.genres?.length) return row.shared.length > 0 ? [`both ${row.shared.join(', ')}`] : []
+  const parts = [`both ${row.genres.join(' and ')}`]
+  if (row.years) parts.push(`both ${yearsWords(row.years)}`)
+  return parts
+}
+
+/** The same in one line: "both post-punk and darkwave · both 1979–84". */
+export function alikeWords(row: AlikeRow): string | undefined {
+  const parts = alikeParts(row)
+  return parts.length > 0 ? parts.join(' · ') : undefined
 }
 
 /** "Mar 2026", for when something was last played. */

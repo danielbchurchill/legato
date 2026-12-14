@@ -9,6 +9,8 @@ import type { MbGroupRelease } from "../enrich/mbClient.js";
 // against captured answers, so these don't wait out its one-a-second limit.
 // The Cover Art Archive and Deezer are stubbed at fetch.
 mock.module("../enrich/mbClient.js", () => ({
+  // #678: never the real one, which would ask MusicBrainz.
+  fetchGenres: mock().mockResolvedValue(null),
   USER_AGENT: "Legato/test",
   searchReleaseGroup: mock(),
   browseReleaseGroupReleases: mock(),

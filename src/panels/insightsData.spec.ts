@@ -4,6 +4,7 @@ import serverRoles from '../../server/src/creditRoles.ts?raw'
 import serverNodes from '../../server/src/routes/nodes.ts?raw'
 import { RAIL_ITEMS, railOwner } from '../shell/panels'
 import {
+  alikeWords,
   cardsWithSomethingToSay,
   hiddenSteps,
   pathFocus,
@@ -149,6 +150,39 @@ describe('cardsWithSomethingToSay', () => {
       bridges: [{ person: ref, roles: ['producer'], artists: [ref, ref], total: 2, ownRecords: false, focus: [1] }],
     })
     expect(cards).toEqual(['bridges', 'path', 'islands'])
+  })
+
+  it('draws Sounds alike from three good pairs, and not with fewer (#678)', () => {
+    const pair = (a: number, b: number): ReadyInsights['soundsAlike'][number] => ({
+      artists: [
+        { id: a, title: `A${a}`, type: 'artist' },
+        { id: b, title: `A${b}`, type: 'artist' },
+      ],
+      score: 0.5,
+      genres: ['post-punk'],
+      years: null,
+      shared: ['post-punk'],
+      focus: [a, b],
+    })
+    expect(cardsWithSomethingToSay({ ...empty, soundsAlike: [pair(1, 2), pair(3, 4)] })).toEqual([])
+    expect(cardsWithSomethingToSay({ ...empty, soundsAlike: [pair(1, 2), pair(3, 4), pair(5, 6)] })).toEqual(['soundsAlike'])
+  })
+})
+
+describe('alikeWords (#678)', () => {
+  const row = { artists: [] as never, score: 0.5, shared: [], focus: [] }
+
+  it('says the genres two artists share and the years both are from', () => {
+    expect(alikeWords({ ...row, genres: ['post-punk', 'darkwave'], years: [1979, 1984] })).toBe('both post-punk and darkwave · both 1979–84')
+    expect(alikeWords({ ...row, genres: ['folk'], years: [1970, 1970] })).toBe('both folk · both 1970')
+    expect(alikeWords({ ...row, genres: ['folk'], years: [1970, 1979] })).toBe('both folk · both 1970s')
+    expect(alikeWords({ ...row, genres: ['trip hop'], years: [1998, 2003] })).toBe('both trip hop · both 1998–2003')
+    expect(alikeWords({ ...row, genres: ['modal jazz', 'jazz'], years: null })).toBe('both modal jazz and jazz')
+  })
+
+  it("says a server from before #678's list as it did", () => {
+    expect(alikeWords({ ...row, shared: ['folk', '1970s'] })).toBe('both folk, 1970s')
+    expect(alikeWords(row)).toBeUndefined()
   })
 })
 
