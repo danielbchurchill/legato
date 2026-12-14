@@ -1,43 +1,115 @@
+import { useLayoutEffect, useState } from 'react'
 import type Sigma from 'sigma'
 import { createNormalizationFunction } from 'sigma/utils'
-import { CAPSULE_HEIGHT, INSET, type ShellLayout } from '../shell/layout'
+import { CAPSULE_HEIGHT, INSET, PANEL_GAP, PLAYER_HEIGHT, idleContentWidth, panelOpen, type ShellLayout } from '../shell/layout'
+import { IDLE_HEIGHT } from '../shell/playerGeometry'
 
 /* Where the map's chrome sits and the mini-map's arithmetic (Legato v4,
- * #639): the toolbar and the mini-map either side of the player, the pills
- * under the capsule, and the mini-map's frame, its view, and what it reads
- * from sigma. MapChrome.tsx and MiniMap.tsx draw them. */
+ * #639, #675): the toolbar and the mini-map as one group at the bottom right
+ * of the free space, the pills under the capsule, and the mini-map's frame,
+ * its view, and what it reads from sigma. MapChrome.tsx and MiniMap.tsx draw
+ * them. */
 
-/** Under this gap beside the player, the toolbar lifts clear of it. */
-export const TOOLBAR_LIFT_GAP = 68
 /** The pills' top: 12px under the capsule. */
 export const PILL_TOP = INSET + CAPSULE_HEIGHT + INSET
 const EDGE = 12
 
-/** The room either side of the player, between it and the panels: where
- * the toolbar and the mini-map sit. The idle pill is never wider than the
- * player, so this holds for it too. */
-export function playerGaps(layout: ShellLayout): { left: number; right: number } {
-  const half = layout.playerWidth / 2
-  return {
-    left: layout.playerCx - half - layout.leftOccupancy,
-    right: layout.width - layout.rightOccupancy - (layout.playerCx + half),
-  }
+/** What the player's row draws right now (App.tsx says): the player, the
+ * idle pill, or nothing at all, as while the map is still empty. */
+export type PlayerRow = 'player' | 'idle' | 'none'
+
+/* ---- The group: the mini-map beside the toolbar ---------------------------------------------- */
+
+/** Glass's hairline border, which the toolbar and the mini-map draw inside. */
+const GLASS_BORDER = 1
+const TOOLBAR_BUTTON = 36
+const TOOLBAR_PADDING = 4
+const TOOLBAR_GAP = 2
+/** The hairline between the modes and the rest: 1px, 4px either side. */
+const TOOLBAR_HAIRLINE = 1 + 2 * 4
+/** The toolbar's width: a 36px button, 4px either side, inside the border. */
+export const TOOLBAR_WIDTH = GLASS_BORDER + TOOLBAR_PADDING + TOOLBAR_BUTTON + TOOLBAR_PADDING + GLASS_BORDER
+/** Between the mini-map and the toolbar. */
+export const GROUP_GAP = 8
+
+/** The toolbar's height: its four buttons, or the four modes over a
+ * hairline over them. */
+export function toolbarHeight(modes: boolean): number {
+  const buttons = modes ? 8 : 4
+  const items = modes ? buttons + 1 : buttons
+  return 2 * (GLASS_BORDER + TOOLBAR_PADDING) + buttons * TOOLBAR_BUTTON + (modes ? TOOLBAR_HAIRLINE : 0) + (items - 1) * TOOLBAR_GAP
 }
 
-/** The toolbar's distance from the bottom: 12px in, or lifted to the
- * player's row's top when the gap beside the player is too narrow for it. */
-export function toolbarBottom(layout: ShellLayout): number {
-  return playerGaps(layout).right < TOOLBAR_LIFT_GAP ? layout.floatingBottom : EDGE
+/** What the player's row draws, in window px: the span it covers and its
+ * top, or null for nothing. The idle pill hugs its content (layout.ts
+ * counts it at the most it draws), so it's narrower than the player. */
+export function playerRowBox(layout: ShellLayout, row: PlayerRow): { left: number; right: number; top: number } | null {
+  if (row === 'none') return null
+  const width = row === 'player' ? layout.playerWidth : Math.min(layout.playerWidth, idleContentWidth(layout.idleParts))
+  const height = row === 'player' ? PLAYER_HEIGHT : IDLE_HEIGHT
+  return { left: layout.playerCx - width / 2, right: layout.playerCx + width / 2, top: layout.height - INSET - height }
+}
+
+/** The group's right edge, from the window's: 12px in from the details
+ * panel's own edge, or the window's. The panel's occupancy also takes the
+ * 8px gap beside it, which put the toolbar 20px from it. */
+export function chromeRight(layout: ShellLayout): number {
+  return (panelOpen('right', layout) ? layout.rightOccupancy - PANEL_GAP : 0) + EDGE
+}
+
+/** A box in window px. */
+export type Box = { left: number; right: number; top: number; bottom: number }
+
+/** What the group is drawn with. */
+export type ChromeParts = {
+  /** Whether the mini-map is drawn beside the toolbar. */
+  miniMap: boolean
+  row: PlayerRow
+  /** Whether the toolbar has the map's modes over its own four. */
+  modes: boolean
+}
+
+export type ChromeGroup = {
+  /** From the window's right edge and its bottom. */
+  right: number
+  bottom: number
+  /** Where each part is, in window px. */
+  toolbar: Box
+  miniMap: Box | null
+}
+
+/** Where the group sits: 12px from the free space's right edge and from the
+ * bottom, the mini-map immediately left of the toolbar with their bottoms
+ * aligned. It lifts 12px clear of what the player's row draws only when that
+ * comes within 12px of it across the window, so both always share one
+ * baseline. */
+export function mapChromeGroup(layout: ShellLayout, parts: ChromeParts): ChromeGroup {
+  const right = chromeRight(layout)
+  const groupRight = layout.width - right
+  const toolbarLeft = groupRight - TOOLBAR_WIDTH
+  const groupLeft = parts.miniMap ? toolbarLeft - GROUP_GAP - MINI_MAP_CARD_WIDTH : toolbarLeft
+  const drawn = playerRowBox(layout, parts.row)
+  const lifted = drawn != null && drawn.left < groupRight + EDGE && drawn.right > groupLeft - EDGE
+  const bottom = lifted ? layout.height - drawn.top + EDGE : EDGE
+  const base = layout.height - bottom
+  return {
+    right,
+    bottom,
+    toolbar: { left: toolbarLeft, right: groupRight, top: base - toolbarHeight(parts.modes), bottom: base },
+    miniMap: parts.miniMap ? { left: groupLeft, right: groupLeft + MINI_MAP_CARD_WIDTH, top: base - MINI_MAP_CARD_HEIGHT, bottom: base } : null,
+  }
 }
 
 /* ---- The mini-map ------------------------------------------------------------------------ */
 
+/** The map it draws: the board's 176 × 124, all of it inside the card's
+ * border, which takes the card to 178 × 126. */
 export const MINI_MAP_WIDTH = 176
 export const MINI_MAP_HEIGHT = 124
+export const MINI_MAP_CARD_WIDTH = MINI_MAP_WIDTH + 2 * GLASS_BORDER
+export const MINI_MAP_CARD_HEIGHT = MINI_MAP_HEIGHT + 2 * GLASS_BORDER
 /** Under this much free space it isn't drawn. */
 export const MINI_MAP_MIN_FREE = 520
-/** Under this gap beside the player it lifts clear of it. */
-export const MINI_MAP_LIFT_GAP = 200
 const PAD = 10
 /** How long the map has to be still to count as at rest. */
 const REST_MS = 150
@@ -86,11 +158,6 @@ export function miniMapShown({ enabled, phone, free, fits }: { enabled: boolean;
   return enabled && !phone && free >= MINI_MAP_MIN_FREE && !fits
 }
 
-/** Where the card sits in the window. */
-export function miniMapPlacement(layout: ShellLayout): { left: number; bottom: number } {
-  return { left: layout.leftOccupancy + EDGE, bottom: playerGaps(layout).left < MINI_MAP_LIFT_GAP ? layout.floatingBottom : EDGE }
-}
-
 /** What the card needs from the map. */
 export type MiniMapSource = {
   /** Every dot the map draws that the card draws: artists, records, tracks. */
@@ -109,6 +176,23 @@ export type MiniMapSource = {
   zoomAbout: (graph: Point, factor: number) => void
   /** Calls `onRest` each time the map comes to rest. */
   onRest: (onRest: () => void) => () => void
+}
+
+/** Whether the whole map already fits in the view, checked each time the
+ * map rests, so the card can come and go even while it isn't drawn. Only
+ * while `active`; `layout` and `row` move the view it checks against. Until
+ * the first check it counts as fitting, so the card fades in once it's
+ * needed rather than showing for a frame on a map that fits. The first check
+ * is made before the page is painted. */
+export function useMiniMapFits(source: MiniMapSource | null, active: boolean, layout: ShellLayout, row: PlayerRow): boolean {
+  const [fits, setFits] = useState(true)
+  useLayoutEffect(() => {
+    if (!source || !active) return
+    const check = () => setFits(source.fits())
+    check()
+    return source.onRest(check)
+  }, [source, active, layout, row])
+  return fits
 }
 
 /** A wheel's notches as a zoom factor: a trackpad's many small deltas and

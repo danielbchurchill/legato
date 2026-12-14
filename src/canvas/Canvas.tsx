@@ -25,7 +25,6 @@ import { MapPills, MapToolbar } from './MapChrome'
 import { createFollowAlong, followAfter, type FollowTarget } from './followAlong'
 import { badgeAt, createOverlayCanvas, drawRouteLine, drawRouteMarks, getRouteHover, playUpNext, routeNumbered, routeStops, setRouteHover, setRouteShown, subscribeRouteHover, type DrawnStop } from './MapRoute'
 import { LINES_UNDER_TRAIL, drawTrailLine, drawTrailRings, trailNodes, trailSummary, useTrailSessions, type TrailPoint } from './MapTrail'
-import { MiniMap } from './MiniMap'
 import { drawOutwardLinks, drawOutwardMarks, indexGraph, outwardMarks, useOutward, type OutwardMarks } from './outward'
 import {
   cancelPathPick,
@@ -57,7 +56,14 @@ import {
 } from './lasso'
 import { LassoOutline, SelectionBar } from './MapSelection'
 import { OutwardPill, PathPill } from './MapPath'
-import { sigmaMiniMapSource } from './mapChromeGeometry'
+import {
+  mapChromeGroup,
+  miniMapShown,
+  sigmaMiniMapSource,
+  useMiniMapFits,
+  type ChromeParts,
+  type PlayerRow,
+} from './mapChromeGeometry'
 import { FirstScanCard, MapNotice } from './MapStates'
 import { averageColors, hashCoverUrl, sampleCoverColor } from '../ui/coverColor'
 import { ErrorBoundary, RenderError } from '../ui/ErrorBoundary'
@@ -749,6 +755,10 @@ type Props = {
   onMapModeChange?: (mode: MapMode) => void
   /** Settings' "show the mini-map" (#639). */
   miniMap?: boolean
+  /** What the player's row draws right now: the player, the idle pill or
+   * nothing. The toolbar and the mini-map lift clear of it only when it's
+   * there and reaches them (#675). */
+  playerRow?: PlayerRow
 }
 
 export type CanvasHandle = {
@@ -859,6 +869,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     mapMode,
     onMapModeChange,
     miniMap = true,
+    playerRow = 'player',
   },
   ref,
 ) {
@@ -2926,6 +2937,14 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         : null,
     [activeRenderer, visibleArea],
   )
+  // #675: the toolbar and the mini-map are one group at the bottom right of
+  // the free space. The mini-map shows while the whole map doesn't fit, with
+  // room for it.
+  const chromeDrawn = !showEmptyState && toolbar && !phone
+  const miniMapAllowed = chromeDrawn && mapMode != null && miniMapShown({ enabled: miniMap, phone, free: layout.free, fits: false })
+  const miniMapFits = useMiniMapFits(miniMapSource, miniMapAllowed, layout, playerRow)
+  const chromeParts: ChromeParts = { miniMap: miniMapAllowed && !miniMapFits, row: playerRow, modes: mapMode != null && onMapModeChange != null }
+  const chromeGroup = mapChromeGroup(layout, chromeParts)
   const trail = mapMode?.trail != null ? trailSummary(mapMode.trail, trailSessions) : null
 
   // On a phone, the map's cards centre in the map the shell leaves showing.
@@ -3006,6 +3025,18 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           onOpenChange={setMapOptionsOpen}
           mode={mapMode}
           onModeChange={onMapModeChange}
+          group={chromeGroup}
+          miniMap={
+            mapMode
+              ? {
+                  source: miniMapSource,
+                  shown: chromeParts.miniMap,
+                  playingKey: playingNodeId != null ? nodeKey(playingNodeId) : null,
+                  theme,
+                  onUserMove: userMoved,
+                }
+              : undefined
+          }
         />
       )}
       {!showEmptyState && toolbar && mapMode && onMapModeChange && (
@@ -3035,17 +3066,6 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       {/* #640: the selection's bar, at the player's row's top. */}
       {!showEmptyState && toolbar && selection.length > 0 && (
         <SelectionBar ids={selection} playback={playback} onClear={leaveSelection} />
-      )}
-      {!showEmptyState && toolbar && mapMode && (
-        <MiniMap
-          source={miniMapSource}
-          layout={layout}
-          enabled={miniMap}
-          phone={phone}
-          playingKey={playingNodeId != null ? nodeKey(playingNodeId) : null}
-          theme={theme}
-          onUserMove={userMoved}
-        />
       )}
 
       {building ? (

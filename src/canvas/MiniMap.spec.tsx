@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
-// The mini-map (#639): when it isn't drawn, where it sits, the maths of a
-// click and of the view's rectangle, and that its gestures centre the map,
-// zoom it and pause follow along.
+// The mini-map (#639): when it isn't drawn, the maths of a click and of the
+// view's rectangle, that its gestures centre the map, zoom it and pause
+// follow along, and (#675) that it draws its whole 176 × 124 and fades out
+// in place. Where it sits is mapChromeGeometry.spec.ts's.
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,9 +13,9 @@ import {
   MINI_MAP_HEIGHT,
   MINI_MAP_WIDTH,
   miniFrame,
-  miniMapPlacement,
   miniMapShown,
   miniViewRect,
+  useMiniMapFits,
   wheelFactor,
   type MiniMapSource,
 } from './mapChromeGeometry'
@@ -36,22 +37,6 @@ describe('when it isn’t drawn', () => {
   it('hides when "show the mini-map" is off, and on a phone', () => {
     expect(miniMapShown({ ...base, enabled: false })).toBe(false)
     expect(miniMapShown({ ...base, phone: true })).toBe(false)
-  })
-})
-
-describe('where it sits', () => {
-  it('sits 12px in from the free space’s left and the bottom while the player leaves it room', () => {
-    // 1440 with nothing open: the player is 720 wide in a 1372 stage, 326 beside it.
-    const layout = computeShellLayout(1440, 900, { leftOpen: false, rightOpen: false })
-    expect(miniMapPlacement(layout)).toEqual({ left: 68 + 12, bottom: 12 })
-  })
-  it('lifts clear of the player when the gap beside it is under 200px', () => {
-    // Both panels open: 1440 − 396 − 380 = 664 free, the player 616, 24 beside it.
-    const layout = computeShellLayout(1440, 900, { leftOpen: true, rightOpen: true })
-    expect(miniMapPlacement(layout)).toEqual({ left: layout.leftOccupancy + 12, bottom: layout.floatingBottom })
-    // Main's board: the details panel alone leaves 136 beside the player.
-    const main = computeShellLayout(1440, 900, { leftOpen: false, rightOpen: true })
-    expect(miniMapPlacement(main).bottom).toBe(main.floatingBottom)
   })
 })
 
@@ -146,7 +131,7 @@ function render(source: MiniMapSource, props: Partial<Parameters<typeof MiniMap>
   const layout = computeShellLayout(1440, 900, { leftOpen: false, rightOpen: false })
   act(() =>
     root!.render(
-      createElement(MiniMap, { source, layout, enabled: true, phone: false, playingKey: null, theme: 'dark', onUserMove, ...props }),
+      createElement(MiniMap, { source, layout, shown: true, playingKey: null, theme: 'dark', onUserMove, ...props }),
     ),
   )
   const canvas = container.querySelector('canvas')
@@ -160,14 +145,32 @@ const pointer = (canvas: Element, type: string, x: number, y: number) =>
   })
 
 describe('the card', () => {
-  it('isn’t drawn while the whole map fits', () => {
-    const { canvas } = render(fakeSource({ fits: () => true }))
-    expect(canvas).toBeNull()
+  it('draws the whole 176 × 124 inside its 1px border', () => {
+    const { container, canvas } = render(fakeSource())
+    const card = container.querySelector<HTMLElement>('[data-mini-map]')!
+    expect(card.className).toContain('glass')
+    expect([card.style.width, card.style.height]).toEqual(['178px', '126px'])
+    expect([canvas!.style.width, canvas!.style.height]).toEqual(['176px', '124px'])
+    expect(card.style.visibility).toBe('visible')
   })
 
-  it('isn’t drawn when switched off', () => {
-    const { canvas } = render(fakeSource(), { enabled: false })
-    expect(canvas).toBeNull()
+  it('fades out where it stands when it isn’t drawn, and takes no pointer', () => {
+    const { container } = render(fakeSource(), { shown: false })
+    const card = container.querySelector<HTMLElement>('[data-mini-map]')!
+    expect(card.style.opacity).toBe('0')
+    expect(card.style.visibility).toBe('hidden')
+    expect(card.style.pointerEvents).toBe('none')
+    expect(card.getAttribute('aria-hidden')).toBe('true')
+    expect(card.style.transition).toBe('opacity var(--motion-slow) var(--ease-out), visibility var(--motion-slow)')
+  })
+
+  it('draws nothing at all before the map does', () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    const layout = computeShellLayout(1440, 900, { leftOpen: false, rightOpen: false })
+    act(() => root!.render(createElement(MiniMap, { source: null, layout, shown: true, playingKey: null, theme: 'dark', onUserMove: () => {} })))
+    expect(container.innerHTML).toBe('')
   })
 
   it('centres the view where it’s clicked, and pauses follow along', () => {
@@ -207,5 +210,45 @@ describe('the card', () => {
     expect(onUserMove).toHaveBeenCalled()
     const [, factor] = source.zoomAbout.mock.calls[0]!
     expect(factor).toBeLessThan(1)
+  })
+})
+
+describe('whether the whole map fits', () => {
+  function Probe({ source, active }: { source: MiniMapSource; active: boolean }) {
+    const fits = useMiniMapFits(source, active, computeShellLayout(1440, 900, { leftOpen: false, rightOpen: false }), 'player')
+    return createElement('span', null, String(fits))
+  }
+
+  function renderProbe(source: MiniMapSource, active = true) {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root!.render(createElement(Probe, { source, active })))
+    return container
+  }
+
+  it('asks before the first paint, and again each time the map comes to rest', () => {
+    let fits = false
+    let rest = () => {}
+    const container = renderProbe(
+      fakeSource({
+        fits: () => fits,
+        onRest: (onRest) => {
+          rest = onRest
+          return () => undefined
+        },
+      }),
+    )
+    expect(container.textContent).toBe('false')
+    fits = true
+    act(() => rest())
+    expect(container.textContent).toBe('true')
+  })
+
+  it('counts as fitting until it may ask, so the card never shows for a frame', () => {
+    const fits = vi.fn(() => false)
+    const container = renderProbe(fakeSource({ fits }), false)
+    expect(container.textContent).toBe('true')
+    expect(fits).not.toHaveBeenCalled()
   })
 })
