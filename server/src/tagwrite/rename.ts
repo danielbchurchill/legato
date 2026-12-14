@@ -1,6 +1,7 @@
 import type { Database } from "../sqlite.js";
 import type { AlbumIdentity } from "../match/albumIdentity.js";
 import { artistMbidOf, artistsByKeyQuery, isSameSpelling } from "../match/artistLookup.js";
+import { NODE_LOOKUP_SQL } from "../match/edges.js";
 import { mergeNodeInto } from "../match/people.js";
 import { albumIdentitiesWith, findOrCreateRelease, findRelease } from "../match/releases.js";
 import type { FieldDiff } from "./diff.js";
@@ -40,7 +41,11 @@ import { moveLineDecisions, restoreLineDecisions, settleLineDecisions } from "./
  * Issue #614: an artist's rename carries the owner's decisions about joined
  * lines that name them along with it (lineDecisions.ts), at the same moments,
  * and puts them back on the last revert whether the node was renamed or
- * merged: the files then carry the old lines again. */
+ * merged: the files then carry the old lines again.
+ *
+ * Issue #679: a record label is renamed as an artist is: in place, or merged
+ * into the label of the new name, found by the scanner's own label lookup
+ * (match/edges.ts's NODE_LOOKUP_SQL), case and outer spaces aside. */
 
 export type TagEditRow = {
   id: number;
@@ -136,6 +141,18 @@ function otherArtistNamed(db: Database, nodeId: number, name: string): NodeRow |
   return others.find((other) => own == null || [own, null].includes(artistMbidOf(db, other.id))) ?? null;
 }
 
+// Another label the scanner's lookup takes `name` to mean (#679): the same
+// name, case and outer spaces aside. The oldest, as the lookup's own first
+// row is.
+function otherLabelNamed(db: Database, nodeId: number, name: string): NodeRow | null {
+  return (
+    (db
+      .prepare(`${NODE_LOOKUP_SQL} AND id != ? ORDER BY id LIMIT 1`)
+      .all("label", name, nodeId)
+      .map((row) => nodeRow(db, (row as { id: number }).id))[0] as NodeRow | undefined) ?? null
+  );
+}
+
 // The album the most renamed files' identities already lead to, other than
 // this one, by findRelease.
 function otherRelease(db: Database, nodeId: number, identities: AlbumIdentity[]): NodeRow | null {
@@ -150,10 +167,11 @@ function otherRelease(db: Database, nodeId: number, identities: AlbumIdentity[])
 }
 
 /** The node an edit to `node` merges into once it's approved, or null when
- *  it keeps its own. `newTitle` is an artist's new name; `identities` are an
- *  album's renamed files' (identitiesAfter). */
+ *  it keeps its own. `newTitle` is an artist's or a label's new name;
+ *  `identities` are an album's renamed files' (identitiesAfter). */
 export function mergeTarget(db: Database, node: NodeRow, newTitle: string | null, identities: AlbumIdentity[]): NodeRow | null {
   if (node.type === "artist") return newTitle == null ? null : otherArtistNamed(db, node.id, newTitle);
+  if (node.type === "label") return newTitle == null ? null : otherLabelNamed(db, node.id, newTitle);
   if (node.type === "release") return otherRelease(db, node.id, identities);
   return null;
 }
@@ -224,8 +242,8 @@ export function afterRevert(db: Database, editId: number): void {
 /** Puts a renamed node back under its old name, once none of the edit's
  *  files say the new one, and takes back the album keys the rename added.
  *  An album's reverted files find it again by their old keys. An artist's
- *  went to a node of the old name, made fresh; that node folds back into
- *  this one, which keeps its id and everything on it. */
+ *  or a label's went to a node of the old name, made fresh; that node folds
+ *  back into this one, which keeps its id and everything on it. */
 export function undoNodeEdit(db: Database, editId: number): void {
   const edit = db.prepare("SELECT * FROM tag_edits WHERE id = ?").get(editId) as TagEditRow | undefined;
   if (!edit) return;
@@ -238,6 +256,11 @@ export function undoNodeEdit(db: Database, editId: number): void {
         for (const { id } of db.prepare(sql).all(...params) as { id: number }[]) {
           const other = nodeRow(db, id)!;
           if (other.id !== node.id && isSameSpelling(other.title, edit.old_title)) mergeNodeInto(db, other.id, node.id);
+        }
+      }
+      if (node.type === "label" && edit.old_title != null) {
+        for (let other = otherLabelNamed(db, node.id, edit.old_title); other; other = otherLabelNamed(db, node.id, edit.old_title)) {
+          mergeNodeInto(db, other.id, node.id);
         }
       }
       const claimed = edit.claimed_keys ? (JSON.parse(edit.claimed_keys) as string[]) : [];

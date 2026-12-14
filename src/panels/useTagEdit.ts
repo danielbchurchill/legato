@@ -12,7 +12,11 @@ import { API, type NodeDetail } from './useNodeDetail'
  * the node a rename merges into, if one already has the name. Nothing is
  * written until Write approves them; Discard deletes them unwritten. Each
  * one is listed under Library health → Tag writes either way, where a
- * written one can be reverted. */
+ * written one can be reverted.
+ *
+ * A record label (#679) edits its name alone, as an artist does: the server
+ * writes it into the label tag of every file of its tracks, and a name
+ * another label already has merges the two. */
 
 export type EditableKey =
   'title' | 'artist' | 'album' | 'albumArtist' | 'releaseDate' | 'trackNo' | 'discNo' | 'genre' | 'bpm' | 'label' | 'releaseType' | 'name'
@@ -36,6 +40,7 @@ export const EDITABLE: Record<string, EditableKey[]> = {
   recording: ['title', 'artist', 'album', 'albumArtist', 'releaseDate', 'trackNo', 'discNo', 'genre', 'bpm', 'label', 'releaseType'],
   release: ['album', 'albumArtist', 'releaseDate', 'genre', 'label', 'releaseType'],
   artist: ['name'],
+  label: ['name'],
 }
 
 export const LABELS: Record<EditableKey, string> = {
@@ -127,7 +132,9 @@ export function useTagEdit(node: NodeDetail, values: Draft | null, onWritten: ()
   const start = () => {
     if (!values) return
     const startFrom: Draft = {}
-    for (const key of keys) startFrom[key] = values[key] ?? ''
+    // A name is the node's own title: the server's form values carry an
+    // artist's, and a label's is the same thing (#679).
+    for (const key of keys) startFrom[key] = values[key] ?? (key === 'name' ? node.title : '')
     setProblem(null)
     setSkipped([])
     setInitial(startFrom)

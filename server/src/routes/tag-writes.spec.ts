@@ -19,6 +19,7 @@ mock.module("../match/fingerprint.js", () => ({ computeFingerprint: async () => 
 const { scanFile } = await import("../scan/scanner.js");
 const { tagWritesRoutes } = await import("./tag-writes.js");
 const { recompute } = await import("../recompute.js");
+const { recordReleaseFields } = await import("../enrich/credits.js");
 
 // Issue #464, end to end: real files scanned into a database, edited
 // through the routes the details panel uses, written, and read back.
@@ -498,6 +499,101 @@ describe("renaming an artist", () => {
     expect(r.merge).toEqual({ id: existing, title: "The Traveling Wilburys" });
     expect(approved.nodeId).toBe(existing);
     expect(linked(a.recordingId, "performed_by")).toEqual([{ id: existing, title: "The Traveling Wilburys" }]);
+  });
+});
+
+describe("renaming a record label (#679)", () => {
+  it("writes the new name into every one of its files' label tags, and the label keeps what the listener gave it", async () => {
+    const tracks = await addTracks(2, (n) => ({ title: `S${n}`, artist: "Low", album: "Tide", trackNo: n, label: "Iron Coast" }));
+    const other = await addTrack("other", { title: "Elsewhere", artist: "Low", label: "Harbour Sound" });
+    const label = linked(tracks[0]!.recordingId, "released_on")[0]!.id;
+    db.prepare("INSERT INTO favourites (node_id) VALUES (?)").run(label);
+
+    const { review: r, approved } = await edit(label, { name: "Iron Coast Records" });
+    expect(r).toMatchObject({ fileCount: 2, merge: null });
+    expect(approved).toEqual({ written: 2, failed: [], nodeId: label });
+
+    for (const track of tracks) {
+      expect((await parseFile(track.path)).common.labels).toEqual(["Iron Coast Records"]);
+      expect(linked(track.recordingId, "released_on")).toEqual([{ id: label, title: "Iron Coast Records" }]);
+    }
+    expect((await parseFile(other.path)).common.labels).toEqual(["Harbour Sound"]);
+    expect(named("label", "Iron Coast")).toEqual([]);
+    expect(db.prepare("SELECT 1 FROM favourites WHERE node_id = ?").get(label)).toBeTruthy();
+  });
+
+  it("merges into the label already called that, and says so first", async () => {
+    const a = await addTrack("a", { title: "One", artist: "Low", label: "Apple Records Ltd" });
+    const b = await addTrack("b", { title: "Two", artist: "Low", label: "Apple Records" });
+    const renamed = linked(a.recordingId, "released_on")[0]!.id;
+    const existing = linked(b.recordingId, "released_on")[0]!.id;
+    db.prepare("INSERT INTO favourites (node_id) VALUES (?)").run(renamed);
+
+    // The scanner's lookup doesn't mind case, so neither does the merge.
+    const { review: r, approved } = await edit(renamed, { name: "apple records" });
+    expect(r.merge).toEqual({ id: existing, title: "Apple Records" });
+    expect(approved.nodeId).toBe(existing);
+    expect(linked(a.recordingId, "released_on")).toEqual([{ id: existing, title: "Apple Records" }]);
+    expect(db.prepare("SELECT 1 FROM nodes WHERE id = ?").get(renamed)).toBeFalsy();
+    expect(db.prepare("SELECT 1 FROM favourites WHERE node_id = ?").get(existing)).toBeTruthy();
+  });
+
+  it("writes the name into the files of a release whose label came from MusicBrainz", async () => {
+    const tracks = await addTracks(2, (n) => ({ title: `S${n}`, artist: "Low", album: "Tide", trackNo: n }));
+    recompute(db);
+    const album = linked(tracks[0]!.recordingId, "appears_on")[0]!.id;
+    recordReleaseFields(db, album, {
+      mbid: "release-1",
+      status: null,
+      country: null,
+      barcode: null,
+      asin: null,
+      disambiguation: null,
+      language: null,
+      script: null,
+      format: null,
+      releaseGroupMbid: null,
+      firstReleaseDate: null,
+      labelName: "Iron Coast",
+      catalogNumber: null,
+      tracks: [],
+    });
+    const label = named("label", "Iron Coast")[0]!.id;
+
+    const { review: r, approved } = await edit(label, { name: "Iron Coast Records" });
+    expect(r.fileCount).toBe(2);
+    expect(approved.nodeId).toBe(label);
+    for (const track of tracks) {
+      expect((await parseFile(track.path)).common.labels).toEqual(["Iron Coast Records"]);
+      // Its files name it now, so the label is theirs, and MusicBrainz's
+      // line has given way to it.
+      expect(linked(track.recordingId, "released_on")).toEqual([{ id: label, title: "Iron Coast Records" }]);
+      expect(db.prepare("SELECT 1 FROM edges WHERE from_node = ? AND type = 'released_on' AND source = 'musicbrainz'").get(track.recordingId)).toBeFalsy();
+    }
+  });
+
+  it("puts its name back on the last revert, as one label", async () => {
+    const tracks = await addTracks(2, (n) => ({ title: `S${n}`, artist: "Low", label: "Iron Coast" }));
+    const label = linked(tracks[0]!.recordingId, "released_on")[0]!.id;
+    const { review: r } = await edit(label, { name: "Iron Coast Records" });
+
+    const revert = (id: number) => app.inject({ method: "POST", url: `/api/v1/tag-writes/${id}/revert` });
+    expect((await revert(r.writeIds[0])).statusCode).toBe(200);
+    expect((await revert(r.writeIds[1])).statusCode).toBe(200);
+
+    for (const track of tracks) {
+      expect((await parseFile(track.path)).common.labels).toEqual(["Iron Coast"]);
+      expect(linked(track.recordingId, "released_on")).toEqual([{ id: label, title: "Iron Coast" }]);
+    }
+    expect(db.prepare("SELECT COUNT(*) AS n FROM nodes WHERE type = 'label'").get()).toEqual({ n: 1 });
+  });
+
+  it("edits a label's name and nothing else", async () => {
+    const track = await addTrack("a", { title: "One", label: "Iron Coast" });
+    const label = linked(track.recordingId, "released_on")[0]!.id;
+    expect((await review(label, { album: "x" })).status).toBe(400);
+    const form = await app.inject({ method: "GET", url: `/api/v1/tag-writes/node/${label}` });
+    expect(form.json().type).toBe("label");
   });
 });
 

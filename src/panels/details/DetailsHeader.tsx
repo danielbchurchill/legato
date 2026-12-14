@@ -322,7 +322,8 @@ function Actions({
 
 /* "more" is the shared row menu (#588, musicActions.tsx), so whatever it
  * offers anywhere, it offers here, then edit tags and change cover. An
- * artist has no row menu; theirs is edit tags alone, which renames them.
+ * artist has no row menu; theirs is edit tags alone, which renames them, as
+ * a record label's does (#679).
  * A person's leads with play next and add to queue, for everything they
  * worked on, in the order play takes it (#637): the row menu's first two
  * items, worded the same and saying what they did the same way, since
@@ -384,11 +385,13 @@ function More({
       </>
     )
   }
-  if (node.type !== 'artist' && !(node.type === 'credit' && extra.length > 0)) return null
+  if (node.type !== 'artist' && node.type !== 'label' && !(node.type === 'credit' && extra.length > 0)) return null
   return (
     <>
       <MoreButton menu={menu} size={32} label="More" />
-      {menu.open && <Menu menu={menu} label={node.type === 'artist' ? 'Artist' : 'Person'} items={extra} />}
+      {menu.open && (
+        <Menu menu={menu} label={node.type === 'artist' ? 'Artist' : node.type === 'label' ? 'Label' : 'Person'} items={extra} />
+      )}
     </>
   )
 }

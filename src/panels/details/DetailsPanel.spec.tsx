@@ -620,6 +620,51 @@ describe("what v2's details did, in the panel", () => {
     expect(selectedTab(container)).toBe('details')
   })
 
+  // #679: a record label is renamed from its details, as an artist is: its
+  // more holds "edit tags", which opens the details tab's editor on its name.
+  it("renames a label from more's edit tags, and says first when it merges into another", async () => {
+    const LABEL = detail({ id: 7, type: 'label', title: 'Iron Coast', edges: [edge(3, "Dylan's Dream", 'recording', 'released_on', 'in')] })
+    details.byId.set(7, LABEL)
+    const served = globalThis.fetch
+    const posted: unknown[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const path = new URL(url, 'http://test').pathname
+        if (path.endsWith('/tag-writes/node/7')) return { ok: true, json: async () => ({ type: 'label', values: { title: 'Iron Coast' } }) }
+        if (path.endsWith('/tag-writes') && init?.method === 'POST') {
+          posted.push(JSON.parse(String(init.body)))
+          const dry = { noop: false, editId: 40, writeIds: [41], fileCount: 1, formats: ['FLAC'], skipped: [], merge: { id: 8, title: 'Iron Coast Records' } }
+          return { ok: true, json: async () => dry }
+        }
+        return served(url, init)
+      }),
+    )
+    const { container } = await mount(fakePlayback(null), (s) => s.openNode(7))
+    // A label has no art, so no image slot: its name in text-display.
+    expect(container.querySelector('.size-\\[96px\\]')).toBeNull()
+    expect(container.querySelector('h2')!.className).toContain('text-display')
+    expect(kindLine(container)).toBe('label')
+    await click(button(container, 'More'))
+    const menu = document.querySelector('[role="menu"]')!
+    expect(menu.getAttribute('aria-label')).toBe('Label')
+    expect([...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['edit tags'])
+    await click([...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((b) => b.textContent === 'edit tags'))
+    expect(selectedTab(container)).toBe('details')
+
+    // The form starts from the label's own name.
+    const field = container.querySelector<HTMLInputElement>('input[aria-label="name"]')!
+    expect(field.value).toBe('Iron Coast')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    act(() => {
+      setter.call(field, 'Iron Coast Records')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click(button(container, 'Review change'))
+    expect(posted).toEqual([{ nodeId: 7, changes: { name: 'Iron Coast Records' } }])
+    expect(container.textContent).toContain('A label called Iron Coast Records already exists, so this merges into it')
+  })
+
   it("plays an artist's tracks as a queue named for them, and shuffles them the same way (#357)", async () => {
     const playback = fakePlayback(null)
     const { container } = await mount(playback, (s) => s.openNode(1))

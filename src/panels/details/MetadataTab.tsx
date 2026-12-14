@@ -69,7 +69,7 @@ export function SkippedFiles({ files }: { files: SkippedFile[] }) {
   )
 }
 
-const KIND: Record<string, string> = { artist: 'artist', release: 'album' }
+const KIND: Record<string, string> = { artist: 'artist', release: 'album', label: 'label' }
 
 /* Copies the MusicBrainz row's ID (#589): a track's recording, an album's
  * release, an artist's own, whichever the row shows. In the phone's sheet
@@ -192,7 +192,8 @@ export function TagReview({ node, edit }: { node: NodeDetail; edit: TagEdit }) {
         <p className="flex items-start gap-[8px] text-[length:var(--text-secondary)] text-[var(--color-ink)]">
           <StatusDot status="accent" size={6} className="mt-[6px]" />
           <span>
-            An {KIND[node.type] ?? node.type} called <span className="font-medium">{review.merge.title}</span> already exists, so this
+            {/^[aeiou]/.test(KIND[node.type] ?? node.type) ? 'An' : 'A'} {KIND[node.type] ?? node.type} called{' '}
+            <span className="font-medium">{review.merge.title}</span> already exists, so this
             merges into it, bringing this one's favourite and connections along. Reverting the files won't split them again.
           </span>
         </p>
