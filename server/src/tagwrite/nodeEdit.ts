@@ -10,7 +10,12 @@ import { detectFormat, readFields, unwritableReason, type TagFields } from "./fi
  * it takes. A track's fields go to its own files, an album's to every file
  * on it, and an artist's name to every file that credits them, rewritten
  * line by line (credits.ts). Files the writer can't write, or can't read,
- * are left out with the reason, and the rest of the edit goes ahead. */
+ * are left out with the reason, and the rest of the edit goes ahead.
+ *
+ * Issue #679: and a record label's name, into the label tag of every file
+ * of its tracks: the files whose tag names it, and the files of a release
+ * whose label came from MusicBrainz because none of them names one
+ * (match/edges.ts). Those then name it, and their label is theirs. */
 
 export type NodeEditChanges = TagFields & { name?: string };
 
@@ -35,6 +40,7 @@ export const EDITABLE: Record<string, readonly EditableKey[]> = {
   ],
   release: ["album", "albumArtist", "releaseDate", "genre", "label", "releaseType"],
   artist: ["name"],
+  label: ["name"],
 };
 
 const TEXT_KEYS = new Set<EditableKey>(["title", "artist", "album", "albumArtist", "label", "releaseType", "name"]);
@@ -85,6 +91,26 @@ type FileRow = {
   linked?: number;
 };
 
+type ScannedLabel = { label?: string | null };
+
+// A label tag as the scanner's label lookup compares it (match/edges.ts's
+// NODE_LOOKUP_SQL): case and outer spaces aside.
+const labelKey = (text: string) => text.trim().toLowerCase();
+
+/** Issue #679: whether a file of one of a label's tracks is the label's to
+ *  rename: its tag names the label, or it names none, so its track has the
+ *  label from MusicBrainz. A track on two labels (a copy on each, #618)
+ *  keeps the copy tagged with the other one. */
+function namesLabel(file: FileRow, title: string): boolean {
+  let label: string | null | undefined;
+  try {
+    label = file.tags_raw ? (JSON.parse(file.tags_raw) as ScannedLabel).label : null;
+  } catch {
+    label = null;
+  }
+  return label == null || label.trim() === "" || labelKey(label) === labelKey(title);
+}
+
 export type PlannedWrite = { fileId: number; filePath: string; tagsRaw: string | null; diff: FieldDiff[] };
 export type SkippedFile = { fileId: number; path: string; reason: string };
 /** What an edit does to the node's own name: an artist's or an album's new
@@ -125,6 +151,16 @@ export function filesForNode(db: Database, node: NodeRow): FileRow[] {
           ORDER BY f.id`,
       )
       .all(node.id, likePattern(node.title)) as FileRow[];
+  }
+  if (node.type === "label") {
+    const files = db
+      .prepare(
+        `SELECT DISTINCT ${FILE_COLUMNS} FROM edges e JOIN files f ON f.recording_node_id = e.from_node
+          WHERE e.to_node = ? AND e.type = 'released_on'
+          ORDER BY f.id`,
+      )
+      .all(node.id) as FileRow[];
+    return files.filter((file) => namesLabel(file, node.title));
   }
   return [];
 }
@@ -216,9 +252,11 @@ export function planNodeEdit(db: Database, node: NodeRow, changes: NodeEditChang
       const wanted =
         node.type === "artist" && name != null
           ? renameFor(db, file, creditsOnDisk(file), node.title, name)
-          : node.type === "release" && fields.album != null
-            ? { ...fields, album: withDiscSuffix(fields.album, rawTags(file).album) }
-            : fields;
+          : node.type === "label" && name != null
+            ? { label: name }
+            : node.type === "release" && fields.album != null
+              ? { ...fields, album: withDiscSuffix(fields.album, rawTags(file).album) }
+              : fields;
       if (Object.keys(wanted).length === 0) continue;
       const diff = computeDiff(file.file_path, wanted);
       if (diff.length > 0) writes.push({ fileId: file.id, filePath: file.file_path, tagsRaw: file.tags_raw, diff });
@@ -241,11 +279,12 @@ export function withDiscSuffix(title: string, current: string | null | undefined
   return bare !== tag && tag.startsWith(bare) ? title + tag.slice(bare.length) : title;
 }
 
-// An artist's new name and an album's new title rename the node itself; an
-// album artist is part of an album's identity (#465), so changing it moves
-// the album's keys (rename.ts) even with the title unchanged.
+// An artist's or a label's new name and an album's new title rename the
+// node itself; an album artist is part of an album's identity (#465), so
+// changing it moves the album's keys (rename.ts) even with the title
+// unchanged.
 function renamePlan(node: NodeRow, changes: NodeEditChanges): RenamePlan | null {
-  if (node.type === "artist" && changes.name != null && changes.name !== node.title) {
+  if ((node.type === "artist" || node.type === "label") && changes.name != null && changes.name !== node.title) {
     return { oldTitle: node.title, newTitle: changes.name };
   }
   if (node.type !== "release") return null;

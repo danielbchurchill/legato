@@ -56,9 +56,10 @@ export function mapSwitchOn(settings: Settings, key: MapSwitchKey): boolean {
  * One row per colour the map draws, not per link type. A band member's
  * line borrows a guest's green, and mixers, mastering engineers, session
  * players and the rest have no colour of their own yet, so they all draw in
- * the fallback (Canvas.tsx's FOCUS_EDGE_TOKEN and edgeHue). Links to labels
- * and years aren't here: the map has no dot for either, so it never draws
- * them.
+ * the fallback (Canvas.tsx's FOCUS_EDGE_TOKEN and edgeHue). A track's line
+ * to its record label draws in its own colour while the labels chip is on
+ * (#679). Links to years aren't here: the map has no dot for one, so it
+ * never draws them.
  *
  * `token` is the CSS colour, so the key follows the theme. `type` is the
  * link whose saved colour, from the old map settings' picker, wins over it,
@@ -69,6 +70,7 @@ export const MAP_LINES = [
   { type: 'featured_artist', types: ['featured_artist', 'member_of'], label: 'guest or bandmate', token: '--color-edge-featured-artist' },
   { type: 'produced_by', types: ['produced_by'], label: 'producer', token: '--color-edge-produced-by' },
   { type: 'engineered_by', types: ['engineered_by'], label: 'engineer', token: '--color-edge-engineered-by' },
+  { type: 'released_on', types: ['released_on'], label: 'label', token: '--color-edge-released-on' },
   // The map draws these in its faint fallback, which a swatch this small
   // couldn't show. The key's grey says "no colour of its own". The row
   // names the ones the map is drawing (FALLBACK_NOUNS).

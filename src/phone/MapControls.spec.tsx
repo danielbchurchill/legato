@@ -35,6 +35,9 @@ describe('MapControls', () => {
     expect(chip('artists').getAttribute('aria-pressed')).toBe('true')
     expect(chip('albums').getAttribute('aria-pressed')).toBe('true')
     expect(chip('tracks').getAttribute('aria-pressed')).toBe('true')
+    // #679: record labels, off on a new map, as on the desktop.
+    expect(chip('labels').getAttribute('aria-pressed')).toBe('false')
+    expect(render({ showLabels: 'true' }).chip('labels').getAttribute('aria-pressed')).toBe('true')
     // #592: a chip per role, every one off on a new map, as on the desktop.
     const roles = ['producers', 'engineers', 'mixers', 'mastering', 'players', 'others']
     for (const role of roles) expect(chip(role).getAttribute('aria-pressed'), role).toBe('false')
@@ -42,8 +45,8 @@ describe('MapControls', () => {
     // One row: the kinds, a hairline, then the roles, all in the group that
     // scrolls sideways.
     const group = container.querySelector('[role="group"]')!
-    expect([...group.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['artists', 'albums', 'tracks', ...roles])
-    expect(group.children[3]!.tagName).toBe('SPAN')
+    expect([...group.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['artists', 'albums', 'tracks', 'labels', ...roles])
+    expect(group.children[4]!.tagName).toBe('SPAN')
     expect(group.className).toContain('overflow-x-auto')
   })
 

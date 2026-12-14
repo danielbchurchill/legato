@@ -29,6 +29,13 @@ import { DERIVED_ROWS, nodeReferences } from "../enrich/members.js";
 // map, a photo or a field set by hand, or a row in any table that rule
 // doesn't know to be derived (a tag edit's history, a playlist entry, a
 // table a later migration adds).
+//
+// Issue #679: record labels too, by the same rule. A label is a name a
+// track's tags give it, or MusicBrainz for a release whose files name none
+// (match/edges.ts), and it was left behind the same way when the last of
+// those went: a label tag corrected, a label renamed into another, an album
+// deleted. Now that labels can be on the map and in search, one nothing
+// names would be a dot with no lines and a result with nothing under it.
 
 // The edges recomputeCollaborationEdges (entities/collaboration.ts) rebuilds
 // from the credits every run, which is why match/edges.ts's stillUsed
@@ -39,14 +46,14 @@ const CREDITED_BY = (end: "to_node" | "from_node") =>
              AND (e.source = 'manual' OR e.type NOT IN (${REBUILT_EDGE_TYPES.map((t) => `'${t}'`).join(", ")})))`;
 
 const UNCREDITED_SQL = `SELECT n.id FROM nodes n
-  WHERE n.type IN ('artist', 'credit') AND NOT ${CREDITED_BY("to_node")} AND NOT ${CREDITED_BY("from_node")}`;
+  WHERE n.type IN ('artist', 'credit', 'label') AND NOT ${CREDITED_BY("to_node")} AND NOT ${CREDITED_BY("from_node")}`;
 
 function quote(name: string): string {
   return `"${name.replaceAll('"', '""')}"`;
 }
 
-/** Removes the artist and credit nodes that nothing credits and that carry
- *  nothing of the owner's, with the rows the server derived for them.
+/** Removes the artist, credit and label nodes that nothing credits and that
+ *  carry nothing of the owner's, with the rows the server derived for them.
  *  Returns how many went. Writes nothing when there are none. */
 export function removeUnusedPeople(db: Database): number {
   const candidates = (db.prepare(UNCREDITED_SQL).all() as { id: number }[]).map((r) => r.id);

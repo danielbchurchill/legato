@@ -26,6 +26,12 @@ function isPositionsLocked(db: Database): boolean {
 // The role edges as an SQL list. Constants, so inlining them is safe.
 const ROLE_LIST = CREDIT_ROLE_EDGES.map((type) => `'${type}'`).join(", ");
 
+// The lines that give the node at their far end a place on the map: a
+// credit's roles (#592), and a track's label (#679). Each such node is
+// seeded at the middle of its tracks below, and keeps its place while any
+// of these still reaches it.
+const PLACING_LIST = [...CREDIT_ROLE_EDGES, "released_on"].map((type) => `'${type}'`).join(", ");
+
 // seed_version only bumps when the computed position actually differs — a
 // no-op recompute (nothing about the underlying data changed) must leave
 // the row byte-identical, not just numerically equal. granularity is
@@ -158,6 +164,19 @@ export function recomputeTracksLayout(
       WHERE e.type IN (${ROLE_LIST})`,
     [...CREDIT_ROLE_EDGES],
   );
+  // #679: a record label is a kind the map can show, off until the map
+  // options' "labels" chip turns it on (src/panels/mapShow.ts). Each label
+  // starts at the middle of the tracks it put out, as a credited person
+  // starts at the middle of the tracks they're on. The label a track's tags
+  // name and the one MusicBrainz names for a release whose files name none
+  // (match/edges.ts) are both released_on lines.
+  const labelSeeds = centroidSeeds(
+    db,
+    seeds,
+    `SELECT DISTINCT e.to_node AS node_id FROM edges e JOIN nodes n ON n.id = e.to_node AND n.type = 'label'
+      WHERE e.type = 'released_on'`,
+    ["released_on"],
+  );
 
   const locked = options?.ignoreLock ? false : isPositionsLocked(db);
   upsertSeeds(db, seeds, locked);
@@ -165,17 +184,19 @@ export function recomputeTracksLayout(
   upsertSeeds(db, artistSeeds, locked);
   upsertSeeds(db, bridgeSeeds, locked);
   upsertSeeds(db, creditSeeds, locked);
+  upsertSeeds(db, labelSeeds, locked);
 
   // Installs that ran a recompute before this combined layout existed still
   // have stale rows lying around (the old recording-only tracks layout, or
   // the old separate albums/artists granularities) — upsertSeeds only ever
   // inserts/updates the sets handed to it above, it never deletes what it
   // didn't write, so anything outside "a recording that still has a file,
-  // a release, an artist, or a person credited with a role (#592)" would
-  // otherwise linger forever — the last of those is also what retires a
-  // credit node's position again once its last qualifying edge is gone
-  // (a corrected tag, a re-match), the same way a deleted release/artist
-  // entity already falls out of the first two UNION arms.
+  // a release, an artist, a person credited with a role (#592), or a label
+  // a track names (#679)" would otherwise linger forever — the last two are
+  // also what retire a credit's or a label's position again once its last
+  // qualifying edge is gone (a corrected tag, a re-match), the same way a
+  // deleted release/artist entity already falls out of the first two UNION
+  // arms.
   //
   // Issue #281: found first and deleted by id, in pieces. As one DELETE it
   // held the write lock while it built that whole set, half a second on a
@@ -189,7 +210,7 @@ export function recomputeTracksLayout(
             WHERE n.type = 'recording' AND EXISTS (SELECT 1 FROM files f WHERE f.recording_node_id = n.id)
            UNION SELECT node_id FROM albums
            UNION SELECT node_id FROM artists
-           UNION SELECT DISTINCT to_node FROM edges WHERE type IN (${ROLE_LIST})
+           UNION SELECT DISTINCT to_node FROM edges WHERE type IN (${PLACING_LIST})
          )`,
     )
     .all() as { nodeId: number }[];
@@ -198,7 +219,7 @@ export function recomputeTracksLayout(
        AND NOT EXISTS (SELECT 1 FROM nodes n JOIN files f ON f.recording_node_id = n.id WHERE n.id = ? AND n.type = 'recording')
        AND NOT EXISTS (SELECT 1 FROM albums WHERE node_id = ?)
        AND NOT EXISTS (SELECT 1 FROM artists WHERE node_id = ?)
-       AND NOT EXISTS (SELECT 1 FROM edges WHERE to_node = ? AND type IN (${ROLE_LIST}))`,
+       AND NOT EXISTS (SELECT 1 FROM edges WHERE to_node = ? AND type IN (${PLACING_LIST}))`,
   );
   writeInChunks(db, stale, ({ nodeId }) => remove.run(nodeId, nodeId, nodeId, nodeId, nodeId));
 }

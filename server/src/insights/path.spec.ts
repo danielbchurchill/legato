@@ -59,12 +59,27 @@ describe("the path between any two nodes (#640)", () => {
     expect(titles(connectAny(db, model, albums.blonde.id, albums.blonde.id)!.nodes)).toEqual(["Blonde on Blonde"]);
   });
 
-  it("has no path when nothing joins them, or from something that isn't a track, an album, an artist or a person", () => {
+  // #679: the map can show labels, so one can be an end, joined through
+  // the albums of yours it put out.
+  it("joins a label to an artist through an album of theirs it put out", () => {
+    const { lib, id } = ready();
+    const model = loadModel(db);
+    const path = connectAny(db, model, lib.node("label", "Columbia"), id("Bob Dylan"));
+    expect(titles(path!.nodes)).toEqual(["Columbia", "Bob Dylan"]);
+    expect(path!.links.map((l) => l.kind)).toEqual(["label"]);
+    const far = connectAny(db, model, lib.node("label", "MCA"), id("The Beatles"));
+    expect(far!.nodes[0]).toEqual({ id: lib.node("label", "MCA"), title: "MCA", type: "label" });
+    expect(far!.nodes.at(-1)!.title).toBe("The Beatles");
+  });
+
+  it("has no path when nothing joins them, or from something that isn't a track, an album, an artist, a person or a label", () => {
     const { lib, albums, id } = ready();
     const model = loadModel(db);
     expect(connectAny(db, model, albums.pinkMoon.tracks[0]!, id("Bob Dylan"))).toBeNull();
     expect(connectAny(db, model, albums.pinkMoon.id, albums.diamondDay.tracks[0]!)).toBeNull();
-    expect(connectAny(db, model, lib.node("label", "Columbia"), id("Bob Dylan"))).toBeNull();
+    expect(connectAny(db, model, lib.node("year", "1966"), id("Bob Dylan"))).toBeNull();
+    // A label nothing of yours is on is outside the web.
+    expect(connectAny(db, model, lib.node("label", "Nobody's Records"), id("Bob Dylan"))).toBeNull();
     expect(connectAny(db, model, 999_999, id("Bob Dylan"))).toBeNull();
     // An artist at either end has to be yours, as it does for Insights.
     expect(connectAny(db, model, albums.blonde.tracks[0]!, id("Roy Orbison"))).toBeNull();
@@ -94,6 +109,14 @@ describe("playing the path", () => {
       "Full Moon Fever 2",
       "Blonde on Blonde 2",
     ]);
+  });
+
+  // #679: a label's stop plays a track it put out, by the artist beside it
+  // on the path first.
+  it("takes a label's track by the artist beside it on the path", () => {
+    const { lib, id } = ready();
+    const tracks = pathTracks(db, [lib.node("label", "Columbia"), id("Johnny Cash")]);
+    expect(tracks.map((t) => t?.title ?? null)).toEqual(["At Folsom Prison 1", "At Folsom Prison 2"]);
   });
 
   it("never picks a track twice, and has nothing for a stop with nothing to play", () => {

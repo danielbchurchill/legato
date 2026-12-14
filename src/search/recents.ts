@@ -15,7 +15,7 @@ import type { Item } from './searchData'
 const STORAGE_KEY = 'legato:recent-searches'
 export const RECENT_SEARCHES_LIMIT = 5
 
-const KINDS = new Set<Item['kind']>(['artist', 'release', 'recording', 'credit', 'playlist'])
+const KINDS = new Set<Item['kind']>(['artist', 'release', 'recording', 'credit', 'label', 'playlist'])
 
 function storage(): Storage | null {
   try {

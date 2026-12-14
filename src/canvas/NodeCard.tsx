@@ -184,8 +184,9 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
   // #668: a credit has a picture only when they have one of their own, and
   // the graph's cover_hash is null exactly when they don't (a credit borrows
   // no art), so nothing is asked for. CoverArt would fill a 404 with a wash.
-  // A photo is round, as a person's is everywhere.
-  const picture = node.type !== 'credit' || node.cover_hash != null
+  // A photo is round, as a person's is everywhere. A record label never has
+  // art, so its card has no picture either (#679).
+  const picture = (node.type !== 'credit' && node.type !== 'label') || node.cover_hash != null
 
   // An artist has no single thing to play; its card opens details instead.
   const playable = node.type === 'release' || node.type === 'recording'

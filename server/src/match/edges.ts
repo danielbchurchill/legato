@@ -255,9 +255,146 @@ export function deriveLocalEdges(db: Database, fileId: number, albums?: AlbumFol
  *  files, in one transaction. */
 export function deriveRecordingLocalEdges(db: Database, recordingNodeId: number, albums?: AlbumFolders): void {
   db.transaction(() => {
+    const labelsBefore = labelTagging(db, recordingNodeId);
     deriveRecording(db, recordingNodeId, albums);
+    deriveMusicBrainzLabelsAfter(db, recordingNodeId, labelsBefore);
     if (!albums) refreshTrackKeys(db, [recordingNodeId]);
   })();
+}
+
+/* Issue #679: the label MusicBrainz names for a release, for a release whose
+ * files name none. A label used to come only from a file's label tag (the
+ * released_on edges deriveRecording writes), and what MusicBrainz said was
+ * kept as text on the album (enrich/credits.ts's label_name), so a library
+ * that leaves labels to lookups had no labels at all: none on the map, none
+ * in search, nothing to rename.
+ *
+ * So each track of such a release gets a released_on edge of source
+ * 'musicbrainz' to the label node of that name, the same node a tag of the
+ * same name would find. The release counts as a whole: once any of its
+ * tracks has a label tag, its other tracks take no label from MusicBrainz,
+ * so one album never ends up on the label its files spell one way and the
+ * one MusicBrainz spells another. A track on two albums (#618) takes each
+ * album's. The MusicBrainz label is the one the album's details show
+ * (nodeMetadata.ts): the active label_name with the highest confidence,
+ * newest first.
+ *
+ * These edges are written in two places and only ever where something
+ * changed: here, after a recording's local edges are derived, and by
+ * enrich/credits.ts once a release's facts arrive. applyCredits leaves them
+ * alone when it re-derives a recording's MusicBrainz credits. */
+
+const MUSICBRAINZ_LABEL_SQL = `SELECT value FROM field_provenance
+  WHERE node_id = ? AND field = 'label_name' AND source = 'musicbrainz' AND is_active = 1
+    AND value IS NOT NULL AND trim(value) != ''
+  ORDER BY confidence DESC, updated_at DESC, id DESC
+  LIMIT 1`;
+
+// Every recording derived is asked this first, so a library where no album
+// has a label from MusicBrainz (any library before its lookups, and every
+// file a first scan reads) pays an indexed lookup or two a recording, and no
+// more: re-deriving every file once costs what it did before this rule.
+function prepareLabelStatements(db: Database) {
+  return {
+    // The albums a recording is on that have a label from MusicBrainz.
+    musicBrainzAlbumsOf: db.prepare<{ id: number }>(
+      `SELECT DISTINCT a.to_node AS id FROM edges a
+        WHERE a.from_node = ? AND a.type = 'appears_on'
+          AND EXISTS (SELECT 1 FROM field_provenance p
+                       WHERE p.node_id = a.to_node AND p.field = 'label_name' AND p.source = 'musicbrainz' AND p.is_active = 1)`,
+    ),
+    taggedWithLabel: db.prepare("SELECT 1 FROM edges WHERE from_node = ? AND type = 'released_on' AND source = 'local' LIMIT 1"),
+    hasMusicBrainzLabel: db.prepare("SELECT 1 FROM edges WHERE from_node = ? AND type = 'released_on' AND source = 'musicbrainz' LIMIT 1"),
+    tracksOf: db.prepare<{ id: number }>("SELECT DISTINCT from_node AS id FROM edges WHERE to_node = ? AND type = 'appears_on'"),
+    albumTagged: db.prepare(
+      `SELECT 1 FROM edges track JOIN edges label ON label.from_node = track.from_node
+          AND label.type = 'released_on' AND label.source = 'local'
+        WHERE track.to_node = ? AND track.type = 'appears_on' LIMIT 1`,
+    ),
+    named: db.prepare<{ value: string }>(MUSICBRAINZ_LABEL_SQL),
+    existing: db.prepare<{ id: number; to_node: number }>(
+      "SELECT id, to_node FROM edges WHERE from_node = ? AND type = 'released_on' AND source = 'musicbrainz'",
+    ),
+    remove: db.prepare("DELETE FROM edges WHERE id = ?"),
+    insert: db.prepare("INSERT INTO edges (from_node, to_node, type, source) VALUES (?, ?, 'released_on', 'musicbrainz')"),
+    findLabel: db.prepare<{ id: number }>(NODE_LOOKUP_SQL),
+  };
+}
+
+type LabelStatements = ReturnType<typeof prepareLabelStatements>;
+
+// Prepared once per connection: the request loop's and each recompute
+// worker's.
+const labelStatementsByDb = new WeakMap<Database, LabelStatements>();
+
+function labelStatements(db: Database): LabelStatements {
+  let statements = labelStatementsByDb.get(db);
+  if (!statements) labelStatementsByDb.set(db, (statements = prepareLabelStatements(db)));
+  return statements;
+}
+
+/** What a recording's own label tags say about the albums it's on that have
+ *  a label from MusicBrainz: which albums, and whether any of its files
+ *  names a label. */
+type LabelTagging = { albums: Set<number>; tagged: boolean };
+
+function labelTagging(db: Database, recordingNodeId: number): LabelTagging {
+  const statements = labelStatements(db);
+  const albums = new Set(statements.musicBrainzAlbumsOf.all(recordingNodeId).map((a) => a.id));
+  return { albums, tagged: albums.size > 0 && statements.taggedWithLabel.get(recordingNodeId) != null };
+}
+
+// After a recording is derived: its own MusicBrainz labels, and, where it
+// started or stopped naming a label on an album MusicBrainz names one for
+// (a tag edited, the track moved to another album), those of the album's
+// other tracks, whose release gained or lost its last label tag. A recording
+// on no such album, before or after, with no such label to take away, is
+// left as it was.
+function deriveMusicBrainzLabelsAfter(db: Database, recordingNodeId: number, before: LabelTagging): void {
+  const statements = labelStatements(db);
+  const after = labelTagging(db, recordingNodeId);
+  if (before.albums.size === 0 && after.albums.size === 0 && statements.hasMusicBrainzLabel.get(recordingNodeId) == null) return;
+  const changed = new Set<number>();
+  for (const album of before.albums) if (before.tagged && !(after.tagged && after.albums.has(album))) changed.add(album);
+  for (const album of after.albums) if (after.tagged && !(before.tagged && before.albums.has(album))) changed.add(album);
+  const recordings = new Set([recordingNodeId]);
+  for (const album of changed) for (const { id } of statements.tracksOf.all(album)) recordings.add(id);
+  deriveMusicBrainzLabels(db, recordings);
+}
+
+/** Issue #679: a release's MusicBrainz label, for every track on it. Called
+ *  once its facts are recorded (enrich/credits.ts). */
+export function deriveReleaseMusicBrainzLabel(db: Database, releaseNodeId: number): void {
+  const tracks = labelStatements(db).tracksOf.all(releaseNodeId);
+  db.transaction(() => deriveMusicBrainzLabels(db, tracks.map((t) => t.id)))();
+}
+
+/** Each recording's released_on edges of source 'musicbrainz': one to the
+ *  label MusicBrainz names for each album it's on whose tracks name none.
+ *  Writes only the edges that differ. */
+function deriveMusicBrainzLabels(db: Database, recordingNodeIds: Iterable<number>): void {
+  const { musicBrainzAlbumsOf, albumTagged, named, existing, remove, insert, findLabel } = labelStatements(db);
+  for (const recording of recordingNodeIds) {
+    // The labels wanted, by node where one has the name already, and by
+    // name where it's yet to be made.
+    const wantedIds = new Set<number>();
+    const toMake = new Map<string, string>();
+    for (const { id: album } of musicBrainzAlbumsOf.all(recording)) {
+      if (albumTagged.get(album) != null) continue;
+      const row = named.get(album);
+      if (!row) continue;
+      const found = findLabel.get("label", row.value);
+      if (found) wantedIds.add(found.id);
+      else toMake.set(row.value.trim().toLowerCase(), row.value.trim());
+    }
+    const had = new Set<number>();
+    for (const edge of existing.all(recording)) {
+      if (wantedIds.has(edge.to_node) && !had.has(edge.to_node)) had.add(edge.to_node);
+      else remove.run(edge.id);
+    }
+    for (const id of wantedIds) if (!had.has(id)) insert.run(recording, id);
+    for (const name of toMake.values()) insert.run(recording, findOrCreateNode(db, "label", name));
+  }
 }
 
 type CopyRow = {

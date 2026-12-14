@@ -18,8 +18,10 @@ import { ref, type Model, type Ref } from "./model.js";
  * itself, unchanged).
  *
  * An artist at either end has to be yours, as it does for Insights. A person
- * has to be tied to an artist of yours, which is what puts them in the web.
- * Anything else (a label, a year) has no path. */
+ * has to be tied to an artist of yours, which is what puts them in the web,
+ * and so does a record label (#679), through an album of theirs it put out:
+ * the map can show labels now, so one can be an end. Anything else (a year)
+ * has no path. */
 
 type NodeRow = { id: number; title: string; type: string };
 
@@ -35,7 +37,7 @@ function nodeRow(db: Database, id: number): NodeRow | null {
 /** Whether the search can start or end at a node of the web itself. */
 function inWeb(model: Model, node: NodeRow): boolean {
   if (node.type === "artist") return model.artists.has(node.id);
-  if (node.type === "credit") return model.byVia.has(node.id);
+  if (node.type === "credit" || node.type === "label") return model.byVia.has(node.id);
   return false;
 }
 
@@ -147,9 +149,10 @@ const ROLE_SQL = CREDIT_ROLE_EDGES.map((type) => `'${type}'`).join(", ");
  *  first track, an artist their most played (or else their first), and a
  *  person a track they're credited on with the artist before them on the
  *  path (or the one after, or anyone), as is an artist with no tracks of
- *  their own. No track is picked twice: a stop
- *  whose pick is taken gives its next. A stop with nothing to play (a label,
- *  a track whose file is missing) is null. */
+ *  their own. A label (#679) is picked the way a person is, from the tracks
+ *  it put out. No track is picked twice: a stop whose pick is taken gives
+ *  its next. A stop with nothing to play (a track whose file is missing) is
+ *  null. */
 export function pathTracks(db: Database, stops: number[]): (StopTrack | null)[] {
   const used = new Set<number>();
   const rows = stops.map((id) => nodeRow(db, id));
@@ -164,14 +167,19 @@ export function pathTracks(db: Database, stops: number[]): (StopTrack | null)[] 
       WHERE e.to_node = ? AND e.type = 'performed_by' AND ${HAS_FILE}
       GROUP BY n.id ${ORDER_BY_PLAYS}`,
   );
-  const personTracks = db.prepare(
-    `SELECT ${TRACK_COLUMNS},
-       MAX(CASE WHEN EXISTS (SELECT 1 FROM edges pe WHERE pe.from_node = n.id AND pe.type = 'performed_by' AND pe.to_node = ?) THEN 1 ELSE 0 END) AS withBefore,
-       MAX(CASE WHEN EXISTS (SELECT 1 FROM edges pe WHERE pe.from_node = n.id AND pe.type = 'performed_by' AND pe.to_node = ?) THEN 1 ELSE 0 END) AS withAfter
-      FROM edges e JOIN nodes n ON n.id = e.from_node
-      WHERE e.to_node = ? AND e.type IN (${ROLE_SQL}) AND ${HAS_FILE}
-      GROUP BY n.id ORDER BY withBefore DESC, withAfter DESC, plays DESC, year IS NULL, year, disc_no, track_no, n.id`,
-  );
+  // The tracks a person is credited on, or a label put out, with the
+  // artist either side of them on the path first.
+  const tracksBeside = (edgeTypes: string) =>
+    db.prepare(
+      `SELECT ${TRACK_COLUMNS},
+         MAX(CASE WHEN EXISTS (SELECT 1 FROM edges pe WHERE pe.from_node = n.id AND pe.type = 'performed_by' AND pe.to_node = ?) THEN 1 ELSE 0 END) AS withBefore,
+         MAX(CASE WHEN EXISTS (SELECT 1 FROM edges pe WHERE pe.from_node = n.id AND pe.type = 'performed_by' AND pe.to_node = ?) THEN 1 ELSE 0 END) AS withAfter
+        FROM edges e JOIN nodes n ON n.id = e.from_node
+        WHERE e.to_node = ? AND e.type IN (${edgeTypes}) AND ${HAS_FILE}
+        GROUP BY n.id ORDER BY withBefore DESC, withAfter DESC, plays DESC, year IS NULL, year, disc_no, track_no, n.id`,
+    );
+  const personTracks = tracksBeside(ROLE_SQL);
+  const labelTracks = tracksBeside("'released_on'");
   const ownTrack = db.prepare(`SELECT n.id, n.title FROM nodes n WHERE n.id = ? AND n.type = 'recording' AND ${HAS_FILE}`);
 
   const artistAt = (i: number): number => {
@@ -191,6 +199,7 @@ export function pathTracks(db: Database, stops: number[]): (StopTrack | null)[] 
         ...(personTracks.all(artistAt(i - 1), artistAt(i + 1), row.id) as StopTrack[]),
       ];
     else if (row.type === "credit") candidates = personTracks.all(artistAt(i - 1), artistAt(i + 1), row.id) as StopTrack[];
+    else if (row.type === "label") candidates = labelTracks.all(artistAt(i - 1), artistAt(i + 1), row.id) as StopTrack[];
     const pick = candidates.find((t) => !used.has(t.id));
     if (!pick) return null;
     used.add(pick.id);

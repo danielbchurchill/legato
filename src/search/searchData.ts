@@ -6,6 +6,7 @@ import { useReconnectEpoch } from '../connect/reconnect'
 import type { usePlayback } from '../playback/usePlayback'
 import type { MusicTarget } from '../panels/musicActions'
 import { CREDIT_ROLE_NOUNS } from '../library/types'
+import { labelTotals, type LabelTotals } from '../panels/details/labelTotals'
 import { parseCommandQuery } from './commands'
 
 /* What a search finds, for both of its surfaces: the desktop's palette and
@@ -14,8 +15,8 @@ import { parseCommandQuery } from './commands'
  * lays the results out, and what it says under a title, is its own.
  *
  * The server ranks (#463, routes/search.ts): an exact title first, then
- * artists, albums, tracks, then people (anyone credited with a role), each by how well
- * it matches and then by listening. The rows arrive in that order and keep
+ * artists, albums, tracks, then people (anyone credited with a role), then
+ * record labels (#679), each by how well it matches and then by listening. The rows arrive in that order and keep
  * it; playlists, matched here by name, follow them.
  *
  * Everything shown about a match beyond its title (covers, artists, albums,
@@ -26,8 +27,9 @@ type Hit = { id: number; type: string; title: string }
 export type Playlist = { id: number; name: string; track_count: number }
 
 /* One row anything in a search can be: a graph node, or a playlist. A
- * credit is a person credited with a role on a track (#603). */
-export type Item = { key: string; kind: 'artist' | 'release' | 'recording' | 'credit' | 'playlist'; id: number; title: string }
+ * credit is a person credited with a role on a track (#603); a label is a
+ * record label a track names (#679). */
+export type Item = { key: string; kind: 'artist' | 'release' | 'recording' | 'credit' | 'label' | 'playlist'; id: number; title: string }
 
 /* Each kind is its own group, and its own filter. */
 export type Filter = 'all' | Item['kind']
@@ -35,7 +37,7 @@ export type Filter = 'all' | Item['kind']
 export type Group = { type: Item['kind']; rows: Item[] }
 
 const DEBOUNCE_MS = 120
-export const GROUP_LIMIT: Record<Item['kind'], number> = { artist: 3, release: 4, recording: 6, credit: 3, playlist: 3 }
+export const GROUP_LIMIT: Record<Item['kind'], number> = { artist: 3, release: 4, recording: 6, credit: 3, label: 3, playlist: 3 }
 /** The most rows one kind shows under its filter. The server sends this many
  * of each kind (`perKind`), so a query that matches thousands of artists
  * still brings its albums, tracks and people. */
@@ -43,7 +45,7 @@ const FILTERED_LIMIT = 40
 
 /** The groups under the top result, on the desktop and the phone alike:
  * the server's kind order, then playlists. */
-export const GROUP_ORDER = ['artist', 'release', 'recording', 'credit', 'playlist'] as const satisfies readonly Item['kind'][]
+export const GROUP_ORDER = ['artist', 'release', 'recording', 'credit', 'label', 'playlist'] as const satisfies readonly Item['kind'][]
 
 /* The full-text search, debounced, with stale responses dropped. Asked
  * again after an outage (#119), when an answer that failed came back empty. */
@@ -104,7 +106,7 @@ export function useSearchResults(query: string, enabled = true): SearchResults {
     if (!hits) return []
     const q = query.trim().toLowerCase()
     const nodeItems: Item[] = hits
-      .filter((h) => h.type === 'artist' || h.type === 'release' || h.type === 'recording' || h.type === 'credit')
+      .filter((h) => h.type === 'artist' || h.type === 'release' || h.type === 'recording' || h.type === 'credit' || h.type === 'label')
       .map((h) => ({ key: `n${h.id}`, kind: h.type as Item['kind'], id: h.id, title: h.title }))
     const playlistItems: Item[] = playlists
       .filter((p) => p.name.toLowerCase().includes(q))
@@ -224,9 +226,14 @@ export function useSearchRelations(): SearchRelations {
  * tracks, and how many tracks they're credited on. */
 export type PersonFacts = { roles: string; mostlyWith: string | null; tracks: number }
 
-/** An artist's tracks (those the map files under them) and each person's
- * facts, for the rows that say them. */
-export type SearchPeople = { artistTracks: (artistId: number) => number; person: (creditId: number) => PersonFacts }
+/** An artist's tracks (those the map files under them), each person's
+ * facts and each label's, for the rows that say them. */
+export type SearchPeople = {
+  artistTracks: (artistId: number) => number
+  person: (creditId: number) => PersonFacts
+  /** What a record label put out (#679, labelTotals.ts). */
+  label: (labelId: number) => LabelTotals
+}
 
 export function useSearchPeople(relations: SearchRelations): SearchPeople {
   const { nodes, edges, byId } = useGraph()
@@ -255,6 +262,7 @@ export function useSearchPeople(relations: SearchRelations): SearchPeople {
     const order = Object.keys(CREDIT_ROLE_NOUNS)
     return {
       artistTracks: (artistId) => artistTracks.get(artistId) ?? 0,
+      label: (labelId) => labelTotals(edges, labelId),
       person: (creditId) => {
         const entry = credits.get(creditId)
         if (!entry) return { roles: 'credit', mostlyWith: null, tracks: 0 }
@@ -277,7 +285,7 @@ type Playback = ReturnType<typeof usePlayback>
 
 /** Plays a result: a track, a record, a playlist, or an artist's tracks
  * (those the map files under them), as a queue named for the artist (#357).
- * A producer has no one thing to play. */
+ * A producer or a record label has no one thing to play. */
 export function playItem(item: Item, playback: Playback, graph: GraphData, relations: SearchRelations) {
   if (item.kind === 'recording') void playback.playNode(item.id, item.title)
   else if (item.kind === 'release') void playback.playAlbum(item.id)

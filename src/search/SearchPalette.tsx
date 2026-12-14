@@ -27,6 +27,7 @@ import {
   useSearchResults,
   type Item,
 } from './searchData'
+import { labelTotalsLine } from '../panels/details/labelTotals'
 import { SUGGESTED_LIMIT, commandOptionId, runCommand, useCommandRows, type CommandContext, type CommandRow } from './commands'
 import { DeskCommandRow } from './CommandRow'
 import { addRecentSearch, useRecentSearches } from './recents'
@@ -68,6 +69,7 @@ const GROUP_LABEL: Record<Item['kind'], string> = {
   release: 'albums',
   recording: 'tracks',
   credit: 'credits',
+  label: 'labels',
   playlist: 'playlists',
 }
 
@@ -190,6 +192,10 @@ export function SearchPalette({ onClose, onOpen, onOpenPlaylist, playback, comma
         // Legato v4 (#641): who they mostly worked with, after what they did.
         const facts = people.person(item.id)
         return [facts.roles, facts.mostlyWith ? `mostly with ${facts.mostlyWith}` : null].filter(Boolean).join(' · ')
+      }
+      case 'label': {
+        // #679: what it put out, as an artist's row says what they made.
+        return ['label', labelTotalsLine(people.label(item.id))].join(' · ')
       }
       case 'release': {
         const parts = [
@@ -529,6 +535,8 @@ function Hint({ keys, children }: { keys: string[]; children: ReactNode }) {
 }
 
 function Artwork({ item, size }: { item: Item; size: number }) {
+  // A record label has no picture, and no slot is kept for one (#679).
+  if (item.kind === 'label') return null
   if (item.kind === 'playlist') {
     return (
       <span
@@ -584,7 +592,8 @@ function RowMenus({
 
 /* The top result, as DeskSearch draws it: a 64px row with a 44px cover,
  * the title over what it is, "top result", and a 30px play circle. A
- * person has nothing to play, so no circle. */
+ * person and a record label have nothing to play, so no circle. A label has
+ * no cover either. */
 function TopResult({
   item,
   subtitle,
@@ -647,7 +656,9 @@ function TopResult({
         menuOpen={menuOpen}
         onMenu={onMenu}
       />
-      {item.kind !== 'credit' && <PlayCircle size={30} label={`Play ${item.title}`} onClick={onPlay} className="mr-[8px]" />}
+      {item.kind !== 'credit' && item.kind !== 'label' && (
+        <PlayCircle size={30} label={`Play ${item.title}`} onClick={onPlay} className="mr-[8px]" />
+      )}
     </div>
   )
 }
@@ -656,7 +667,8 @@ function TopResult({
  * right and its duration, or the equaliser while it's what's playing, as
  * DeskSearch draws them; anything else is its title over what it is. A
  * person's name leads the row (#633), with their track count and, when
- * there is one, their 28px picture at its end. The cursor's row says ↵ at
+ * there is one, their 28px picture at its end. A record label's name leads
+ * its row too, with no picture (#679). The cursor's row says ↵ at
  * its end, and has add to playlist and "more" beside it (#447, #588). */
 function ResultRow({
   item,
@@ -699,6 +711,7 @@ function ResultRow({
   // line up whether or not they have a picture, and a picture, when there
   // is one, is 28px at the row's end.
   const person = item.kind === 'credit'
+  const nameLeads = person || item.kind === 'label'
   const end = selected ? (
     <Kbd>↵</Kbd>
   ) : current ? (
@@ -723,7 +736,7 @@ function ResultRow({
         onClick={onOpen}
         className="flex h-[44px] min-w-0 flex-1 items-center gap-[10px] px-[8px] text-left"
       >
-        {!person && <Artwork item={item} size={32} />}
+        {!nameLeads && <Artwork item={item} size={32} />}
         {track ? (
           <>
             <span

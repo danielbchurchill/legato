@@ -150,16 +150,24 @@ describe('the map options popover (#467)', () => {
   })
 
   // #592: credits by role, under "credits" (#668).
-  it('shows the three kinds, then a chip per role under credits, every role off on a new map', () => {
+  it('shows the kinds, labels last and off, then a chip per role under credits, every role off on a new map', () => {
     const { container, chip } = render({})
     const labels = [...container.querySelectorAll('button[aria-pressed]')].map((b) => b.textContent)
-    expect(labels).toEqual(['artists', 'albums', 'tracks', 'producers', 'engineers', 'mixers', 'mastering', 'players', 'others'])
+    expect(labels).toEqual(['artists', 'albums', 'tracks', 'labels', 'producers', 'engineers', 'mixers', 'mastering', 'players', 'others'])
     expect(chip('artists').getAttribute('aria-pressed')).toBe('true')
+    expect(chip('labels').getAttribute('aria-pressed')).toBe('false')
     for (const role of ['producers', 'engineers', 'mixers', 'mastering', 'players', 'others']) {
       expect(chip(role).getAttribute('aria-pressed'), role).toBe('false')
     }
     expect(container.textContent).toContain('credits')
     expect(container.textContent).not.toContain('people')
+  })
+
+  // #679: record labels are a kind the map can show, off until turned on.
+  it('turns labels on with their own setting', () => {
+    const { chip, updateSettings } = render({})
+    act(() => chip('labels').click())
+    expect(updateSettings.mock.calls).toEqual([[{ showLabels: 'true' }]])
   })
 
   it('saves each role on its own', () => {

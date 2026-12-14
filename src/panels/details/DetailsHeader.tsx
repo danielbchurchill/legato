@@ -19,6 +19,8 @@ import { TAB_LABEL } from './detailsTabs'
 import { FavouriteButton } from './FavouriteButton'
 import { everything, personKindLine, totalsLine, type PersonWorksData } from './personWorksData'
 import { useFadeIn } from './useFadeIn'
+import { labelTotals, labelTotalsLine } from './labelTotals'
+import { useGraph } from '../../canvas/graphContext'
 import { canPlayOutward, startOutward } from '../../canvas/outward'
 
 /* The details panel's header under its breadcrumb (Legato v4, #635), the
@@ -118,8 +120,11 @@ export function DetailsHeader({
 }: DetailsHeaderProps) {
   const { node } = data
   const person = node.type === 'credit'
-  // Only a person with a picture of their own asks for one (#633).
-  const photo = !person || works?.hasImage === true
+  const label = node.type === 'label'
+  const { edges } = useGraph()
+  // Only a person with a picture of their own asks for one (#633). A record
+  // label never has art, so it has no image slot either (#679).
+  const photo = node.type !== 'label' && (!person || works?.hasImage === true)
   const track = node.type === 'recording'
   // A track's art is its album's: the same URL, so the same image element.
   const coverId = track && data.albumId != null ? data.albumId : node.id
@@ -178,6 +183,9 @@ export function DetailsHeader({
                 {totalsLine(works.totals)}
               </p>
             )
+          ) : label ? (
+            // #679: what it put out, as a person's totals say what they did.
+            <p className="mono mt-[4px] text-[length:var(--text-mono)] text-[var(--color-ink-2)]">{labelTotalsLine(labelTotals(edges, node.id))}</p>
           ) : (
             <HeroByline data={data} onOpenNode={onOpenNode} />
           )}
@@ -314,7 +322,8 @@ function Actions({
 
 /* "more" is the shared row menu (#588, musicActions.tsx), so whatever it
  * offers anywhere, it offers here, then edit tags and change cover. An
- * artist has no row menu; theirs is edit tags alone, which renames them.
+ * artist has no row menu; theirs is edit tags alone, which renames them, as
+ * a record label's does (#679).
  * A person's leads with play next and add to queue, for everything they
  * worked on, in the order play takes it (#637): the row menu's first two
  * items, worded the same and saying what they did the same way, since
@@ -376,11 +385,13 @@ function More({
       </>
     )
   }
-  if (node.type !== 'artist' && !(node.type === 'credit' && extra.length > 0)) return null
+  if (node.type !== 'artist' && node.type !== 'label' && !(node.type === 'credit' && extra.length > 0)) return null
   return (
     <>
       <MoreButton menu={menu} size={32} label="More" />
-      {menu.open && <Menu menu={menu} label={node.type === 'artist' ? 'Artist' : 'Person'} items={extra} />}
+      {menu.open && (
+        <Menu menu={menu} label={node.type === 'artist' ? 'Artist' : node.type === 'label' ? 'Label' : 'Person'} items={extra} />
+      )}
     </>
   )
 }

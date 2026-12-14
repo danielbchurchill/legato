@@ -69,7 +69,7 @@ const perKind = (n: number) => ({ perKind: n, total: Infinity });
 const total = (n: number) => ({ perKind: n, total: n });
 const titles = (query: string) => search(db, query, perKind(40)).map((hit) => hit.title);
 const kinds = (hits: { type: string }[]) => hits.map((hit) => hit.type);
-const KIND_ORDER = ["artist", "release", "recording", "credit"];
+const KIND_ORDER = ["artist", "release", "recording", "credit", "label"];
 
 describe("search ranking (#463)", () => {
   it("puts the most played artist before a producer of the same name, as on the reference library", () => {
@@ -187,13 +187,36 @@ describe("search ranking (#463)", () => {
     expect(matchTier("Dan", " DAN ")).toBe(0);
   });
 
-  it("leaves out labels, years and works, so they don't use up the limit", () => {
+  // #679: a label no track with a file names is a name with nothing under
+  // it, like a year or a work.
+  it("leaves out years, works and labels with no tracks, so they don't use up the limit", () => {
     node("label", "Danny Records");
     node("year", "1999");
     node("work", "Danny Boy (composition)");
     artist("Danny Brown");
     expect(titles("danny")).toEqual(["Danny Brown"]);
     expect(titles("1999")).toEqual([]);
+  });
+
+  // #679: record labels are a kind the map can show, so search finds them,
+  // after people, by the tracks they put out and the plays of those.
+  it("finds a label that a track with a file names, after people, by its plays then its tracks", () => {
+    const quiet = node("label", "Harbour Records");
+    for (const title of ["One", "Two"]) edge(track(title), quiet, "released_on");
+    const played = node("label", "Harbour Sound");
+    const hit = track("Hit");
+    edge(hit, played, "released_on");
+    play(hit, 4);
+    person("Harbour Producer");
+    artist("Harbour Lights", 3);
+    const hits = search(db, "harbour", perKind(40));
+    expect(hits.map((h) => [h.type, h.title])).toEqual([
+      ["artist", "Harbour Lights"],
+      ["credit", "Harbour Producer"],
+      ["label", "Harbour Sound"],
+      ["label", "Harbour Records"],
+    ]);
+    expect(search(db, "harbour records", perKind(40))[0]).toEqual({ id: quiet, type: "label", title: "Harbour Records" });
   });
 
   it("never cuts a better kind off behind weaker tracks at the limit", () => {
