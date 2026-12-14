@@ -46,9 +46,11 @@ export function outwardRoutes(db: Database) {
       }
       const seed = Number.isInteger(body.seed) ? (body.seed as number) : 0;
       const answer = playOutward(db, nodeId, { reach, seed, limit, exclude });
+      // 422, not 404: a 404 from here means the route isn't there at all,
+      // a server from before #677, and the app says so in its own words.
       if (!answer) {
-        reply.code(404);
-        return { error: "play outward can't start there" };
+        reply.code(422);
+        return { error: "play outward can't start there", reason: "cannot_start" };
       }
       return answer;
     });

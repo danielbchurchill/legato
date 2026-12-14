@@ -410,10 +410,34 @@ async function fetchOutward(body: { nodeId: number; reach: OutwardReach; seed: n
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, limit: PAGE }),
     })
+    // The route isn't there: a server from before #677. One that can't
+    // start from the node answers 422.
+    if (res.status === 404) lastFailure = 'too-old'
     if (!res.ok) return null
     return (await res.json()) as OutwardAnswer
   } catch {
     return null
+  }
+}
+
+/** The release that first answers POST /outward: #677 is one of 0.7.0's
+ * fixes. */
+export const OUTWARD_SINCE = '0.7.0'
+
+/** Why the last start couldn't start: the server's too old for it, or
+ * there's nothing to play (or no answer). */
+let lastFailure: 'too-old' | 'nothing' = 'nothing'
+
+/** What a toast says when startOutward resolved false. A server from before
+ * #677 has no POST /outward, so it says the server needs updating, as the
+ * out-of-date notice does (#193); anything else is nothing to play. */
+export function outwardFailure(title: string): { title: string; description: string } {
+  return {
+    title: "couldn't play outward",
+    description:
+      lastFailure === 'too-old'
+        ? `Play outward needs this server updated to ${OUTWARD_SINCE}.`
+        : `Nothing links out from ${title} to play.`,
   }
 }
 
@@ -436,6 +460,7 @@ export async function startOutward(nodeId: number, reach: OutwardReach = DEFAULT
   const run = runner
   if (!run) return false
   const mine = ++generation
+  lastFailure = 'nothing'
   const seed = Math.floor(Math.random() * 2 ** 31)
   const answer = await fetchOutward({ nodeId, reach, seed })
   // A stop, or another start, while the server was answering (#670).
@@ -532,6 +557,7 @@ export function resetOutwardForTest(): void {
   runner = null
   busy = false
   generation = 0
+  lastFailure = 'nothing'
   for (const listener of listeners) listener()
 }
 

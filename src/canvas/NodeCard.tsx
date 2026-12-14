@@ -20,7 +20,7 @@ import { GraphDataContext } from './graphContext'
 import { useNodeAnchor, type NodeAnchor } from './useNodeAnchor'
 import { NODE_CARD_OFFSET, NODE_CARD_WIDTH_PX } from './nodeCardGeometry'
 import { releasePlacement, useIsPlaced } from './placed'
-import { canPlayOutward, startOutward } from './outward'
+import { canPlayOutward, outwardFailure, startOutward } from './outward'
 import { cancelPathPick, startPathPick, usePathPick } from './pathBetween'
 import { ToastContext } from '../ui/toastContext'
 
@@ -257,8 +257,7 @@ function Card({ renderer, node, nodeKey, layout, onOpenDetails, playback }: Node
               disabled={playback.queueBusy}
               onClick={() => {
                 void startOutward(node.id).then((started) => {
-                  if (!started)
-                    toast?.show({ title: "couldn't play outward", description: `Nothing links out from ${node.title} to play.` })
+                  if (!started) toast?.show(outwardFailure(node.title))
                 })
               }}
             />

@@ -12,12 +12,14 @@ import { GraphDataContext, type GraphData } from './graphContext'
 import type { GraphEdge, GraphNode } from './useGraphData'
 import {
   DEFAULT_REACH,
+  OUTWARD_SINCE,
   PAGE,
   QUEUE_AHEAD,
   REFILL_BELOW,
   getOutwardStation,
   indexGraph,
   linkRoute,
+  outwardFailure,
   outwardMarks,
   resetOutwardForTest,
   setOutwardReach,
@@ -347,10 +349,14 @@ describe('the station', () => {
     expect(getOutwardStation()?.walk.steps.map((s) => s.step)).toEqual([1])
   })
 
-  it("doesn't start from a node the server can't start from", async () => {
+  it("doesn't start from a node the server can't start from, and says there's nothing to play", async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({ ok: false, json: async () => ({ error: "play outward can't start there" }) })),
+      vi.fn(async () => ({
+        ok: false,
+        status: 422,
+        json: async () => ({ error: "play outward can't start there", reason: 'cannot_start' }),
+      })),
     )
     const { playback, calls } = fakePlayback()
     await render(playback)
@@ -359,6 +365,44 @@ describe('the station', () => {
     })
     expect(calls).toHaveLength(0)
     expect(getOutwardStation()).toBeNull()
+    expect(outwardFailure('Highway 61 Revisited')).toEqual({
+      title: "couldn't play outward",
+      description: 'Nothing links out from Highway 61 Revisited to play.',
+    })
+  })
+
+  it('says a server from before POST /outward needs updating, in the out-of-date notice’s words (#193)', async () => {
+    // A server without the route answers Fastify's own 404.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 404,
+        json: async () => ({ message: 'Route POST:/api/v1/outward not found', error: 'Not Found', statusCode: 404 }),
+      })),
+    )
+    const { playback, calls } = fakePlayback()
+    await render(playback)
+    await act(async () => {
+      expect(await startOutward(10)).toBe(false)
+    })
+    expect(calls).toHaveLength(0)
+    expect(OUTWARD_SINCE).toBe('0.7.0')
+    expect(outwardFailure('Highway 61 Revisited')).toEqual({
+      title: "couldn't play outward",
+      description: 'Play outward needs this server updated to 0.7.0.',
+    })
+    // The next start that fails for another reason says that instead.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch')
+      }),
+    )
+    await act(async () => {
+      expect(await startOutward(10)).toBe(false)
+    })
+    expect(outwardFailure('Highway 61 Revisited').description).toBe('Nothing links out from Highway 61 Revisited to play.')
   })
 })
 

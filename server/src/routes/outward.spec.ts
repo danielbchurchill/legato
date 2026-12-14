@@ -73,7 +73,11 @@ describe("POST /outward", () => {
     expect((await post({ nodeId: artist, reach: "far" })).statusCode).toBe(400);
     expect((await post({ nodeId: artist, limit: 0 })).statusCode).toBe(400);
     expect((await post({ nodeId: artist, limit: 5000 })).statusCode).toBe(400);
-    expect((await post({ nodeId: label })).statusCode).toBe(404);
+    // Not 404: the app reads that as a server from before this route.
+    const label422 = await post({ nodeId: label });
+    expect(label422.statusCode).toBe(422);
+    expect(label422.json()).toMatchObject({ reason: "cannot_start" });
+    expect((await post({ nodeId: 99_999 })).statusCode).toBe(422);
   });
 
   it("takes their links when no reach is named", async () => {
