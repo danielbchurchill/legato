@@ -6,31 +6,36 @@ import { registerCommands, type CommandContext } from '../search/commands'
 import { useGraph } from './graphContext'
 import type { GraphEdge, GraphNode } from './useGraphData'
 
-/* Play outward from here (Legato v4, #640). DESIGN.md, "Legato v4" › Play
- * outward.
+/* Play outward from here (Legato v4, #640; scored since #677). DESIGN.md,
+ * "Legato v4" › Play outward.
  *
- * A station that starts at a node and walks its links outward, over the
- * graph the client already holds:
+ * A station that starts at a node and plays what's alike, nearest first.
+ * The server picks (POST /outward, server/src/outward/): every track the
+ * reach allows is a candidate, scored on its closeness on the map, its
+ * genre, the year it first came out and its tempo, and they play best
+ * first, never more than two in a row by one artist while anyone else is
+ * left, with anything played in the last hour at the back. The reach takes
+ * in circles around the start:
  *
- *   step  from a track          from an album         from an artist           from a person
- *   1     the rest of its album its tracks            their tracks             tracks they're credited on
- *   2     the artist's other records (both)           bands they're in,        the artists they worked with
- *                                                     guests they've had
- *   3     bands the artist is in, guests, and the     the people they          those artists' other records
- *         people credited on step 1 (both)            worked with
- *   4…    one more link out each time, by breadth-first distance
+ *   circle  from a track          from an album   from an artist           from a person
+ *   1       the rest of its album its tracks      their own tracks         tracks they're credited on
+ *   2       the artist's other records (both)     their bands and guests   the artists they worked with
+ *   3       bands, guests, and the people         the people they          those artists' other records
+ *           credited on circle 1 (both)           worked with
  *
- * Within a step the tracks are shuffled, and anything played in the last
- * hour goes to the back. "reach" stops it after step 1 (album), 2 (artist),
- * 3 (their links, the default) or never (everything). It queues 20 tracks
- * ahead and, once fewer than 10 are left, tops back up to 20: each top-up
- * on the desktop app rebuilds its native queue, which re-decodes the
- * playing track (usePlayback's rebuildTauriQueueInPlace), so it's done once
- * per ten tracks rather than once per track. Starting it replaces the
- * queue, as playing an album does, and the queue's source is
- * { kind: 'outward' }. It ignores
- * the map's show chips: a step through a person the map hides still plays,
- * and simply isn't drawn.
+ * "album" takes circle 1, "artist" 1 and 2, "their links" 1 to 3, and
+ * "everything", the default, the whole library. The map rings and numbers
+ * the circles inside the reach.
+ *
+ * It queues 20 tracks ahead and, once fewer than 10 are left, tops back up
+ * to 20: each top-up on the desktop app rebuilds its native queue, which
+ * re-decodes the playing track (usePlayback's rebuildTauriQueueInPlace),
+ * so it's done once per ten tracks rather than once per track. The server
+ * answers a page of PAGE at a time, and the station asks for the next once
+ * it has queued the last. Starting it replaces the queue, as playing an
+ * album does, and the queue's source is { kind: 'outward' }. It ignores the
+ * map's show chips: a track through a person the map hides still plays, and
+ * simply isn't drawn.
  *
  * Everything here is a plain function or a hook, so the node card, the
  * details panel's more, search's command and the phone's hold menu (W11)
@@ -40,17 +45,21 @@ import type { GraphEdge, GraphNode } from './useGraphData'
 
 export type OutwardReach = 'album' | 'artist' | 'links' | 'everything'
 export const OUTWARD_REACHES: readonly OutwardReach[] = ['album', 'artist', 'links', 'everything']
-export const DEFAULT_REACH: OutwardReach = 'links'
+/** "everything" since #677: scored, a station from anywhere plays the
+ * album and the artist first and brings in what's alike from the rest of
+ * the library, rather than ending once a library without credits runs out
+ * of links. */
+export const DEFAULT_REACH: OutwardReach = 'everything'
 
-/** The last step each reach plays. */
+/** The last circle each reach takes in. */
 export const REACH_STEPS: Record<OutwardReach, number> = { album: 1, artist: 2, links: 3, everything: Infinity }
 
 /** How many tracks it queues after the playing one. */
 export const QUEUE_AHEAD = 20
 /** It tops back up to QUEUE_AHEAD once fewer than this are left. */
 export const REFILL_BELOW = 10
-/** Played this recently, a track waits at the back of its step. */
-export const RECENT_MS = 60 * 60 * 1000
+/** How many tracks it asks the server for at a time. */
+export const PAGE = 200
 
 /* ---- The graph, indexed ------------------------------------------------------------ */
 
@@ -159,23 +168,9 @@ export function useGraphIndex(): GraphIndex {
 
 /* ---- What a node stands for ------------------------------------------------------------ */
 
-const unique = (ids: Iterable<number>): Ids => [...new Set(ids)]
-
-/** Ids by how often they come up, most first, then first seen. */
-function byCount(ids: Iterable<number>): Ids {
-  const counts = new Map<number, number>()
-  for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1)
-  return [...counts].sort((a, b) => b[1] - a[1]).map(([id]) => id)
-}
-
-/** An album's artist: whoever performs most of its tracks. */
-export function albumArtist(index: GraphIndex, album: number): number | null {
-  return byCount(at(index.tracksOn, album).flatMap((t) => at(index.performersOf, t)))[0] ?? null
-}
-
 /** The tracks a node stands for: a track itself, an album's, an artist's
  * own (or, for someone only credited, the ones they're credited on), and a
- * person's. */
+ * person's. The lasso's selection counts by it. */
 export function tracksOf(index: GraphIndex, id: number): Ids {
   switch (index.typeOf.get(id)) {
     case 'recording':
@@ -193,65 +188,25 @@ export function tracksOf(index: GraphIndex, id: number): Ids {
   }
 }
 
-/** An artist's records: the albums their tracks are on. */
-function albumsBy(index: GraphIndex, artist: number): Ids {
-  return unique(at(index.tracksBy, artist).flatMap((t) => at(index.albumsOf, t)))
-}
-
-/** The artists an artist links to: the bands they're in, a band's members,
- * and their guests (featured on their tracks, sharing a track with them, or
- * having them as a guest), bands first. */
-function linkedArtists(index: GraphIndex, artist: number): { bands: Ids; guests: Ids } {
-  const tracks = at(index.tracksBy, artist)
-  const bands = unique([...at(index.bandsOf, artist), ...at(index.membersOf, artist)])
-  const guests = byCount([
-    ...tracks.flatMap((t) => at(index.guestsOf, t)),
-    ...tracks.flatMap((t) => at(index.performersOf, t)),
-    ...at(index.guestOn, artist).flatMap((t) => at(index.performersOf, t)),
-  ]).filter((id) => id !== artist && !bands.includes(id))
-  return { bands: bands.filter((id) => id !== artist), guests }
-}
-
-/** The people credited on some tracks, the most credited first. */
-function peopleOn(index: GraphIndex, tracks: Ids): Ids {
-  return byCount(tracks.flatMap((t) => at(index.creditsOf, t)))
-}
-
-/** The artists and people a node is one link from, for the walk's fourth
- * step on: an artist's bands, guests and the people credited on their
- * tracks; a person's artists; an album's artist. */
-function linkedTo(index: GraphIndex, id: number): Ids {
-  const type = index.typeOf.get(id)
-  if (type === 'artist') {
-    const { bands, guests } = linkedArtists(index, id)
-    return unique([...bands, ...guests, ...peopleOn(index, at(index.tracksBy, id))])
-  }
-  if (type === 'credit') return byCount(at(index.creditedOn, id).flatMap((t) => at(index.performersOf, t)))
-  if (type === 'release') {
-    const artist = albumArtist(index, id)
-    return artist != null ? [artist] : NONE
-  }
-  return NONE
-}
-
 /* ---- The walk ------------------------------------------------------------------------- */
 
+/** One of the circles around the start, as the map draws it. */
 export type OutwardStep = {
-  /** 1 on: the number its badge and its header carry. */
+  /** 1 to 3: the number its badge carries. */
   step: number
-  /** What up next's header says it is: "this album", "more from Bob Dylan". */
+  /** What it is: "this album", "more from Bob Dylan". */
   words: string
-  /** The node its numbered badge sits on, for steps 1 to 3. */
+  /** The node its numbered badge sits on. */
   anchor: number | null
-  /** The nodes ringed on the map, for steps 1 to 3. */
+  /** The nodes ringed on the map. */
   ringed: Ids
-  /** Its tracks, in the order they play. */
-  tracks: Ids
 }
 
+/** What the map draws of a station: the circles inside its reach, and the
+ * links taken between their anchors. */
 export type OutwardWalk = {
   origin: number
-  /** A track started from plays first, ahead of its album. */
+  /** A track started from plays first. */
   lead: number | null
   steps: OutwardStep[]
   /** The links taken between the anchors, 1 to 2 (`from` 1) and 2 to 3
@@ -260,136 +215,30 @@ export type OutwardWalk = {
   links: { from: number; nodes: Ids }[]
 }
 
-export type WalkOptions = {
-  /** Tracks played in the last hour. */
-  recent?: ReadonlySet<number>
-  random?: () => number
+/** What POST /outward answers. */
+export type OutwardAnswer = {
+  origin: number
+  name: string
+  reach: OutwardReach
+  lead: number | null
+  circles: OutwardStep[]
+  tracks: { id: number; title: string; circle: number; score: number }[]
+  more: boolean
 }
 
-/** A shuffle, anything recent moved to the back, still shuffled. */
-export function shuffleStep(tracks: Ids, recent: ReadonlySet<number>, random: () => number): Ids {
-  const list = [...tracks]
-  for (let i = list.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1))
-    ;[list[i], list[j]] = [list[j]!, list[i]!]
-  }
-  return [...list.filter((t) => !recent.has(t)), ...list.filter((t) => recent.has(t))]
-}
-
-/** The walk from a node, or null for a node it can't start from (a label,
- * a year, or one the graph doesn't have). `reach` doesn't shape it: every
- * step is worked out, and the station plays as far as its reach says. */
-export function outwardWalk(
-  index: GraphIndex,
-  origin: number,
-  { recent = new Set(), random = Math.random }: WalkOptions = {},
-): OutwardWalk | null {
-  const type = index.typeOf.get(origin)
-  if (type !== 'recording' && type !== 'release' && type !== 'artist' && type !== 'credit') return null
-
-  const seen = new Set<number>()
-  const visited = new Set<number>([origin])
-  const steps: OutwardStep[] = []
-  const add = (step: number, words: string, anchor: number | null, ringed: Ids, candidates: Iterable<number>) => {
-    const fresh: Ids = []
-    for (const t of candidates) {
-      if (seen.has(t)) continue
-      seen.add(t)
-      fresh.push(t)
-    }
-    steps.push({ step, words, anchor, ringed, tracks: shuffleStep(fresh, recent, random) })
-  }
-  const tracksOfAll = (ids: Ids) => ids.flatMap((id) => tracksOf(index, id))
-  const name = (id: number | null) => (id != null ? index.titleOf(id) : '')
-
-  let lead: number | null = null
-  let frontier: Ids
-  const anchors: (number | null)[] = []
-
-  if (type === 'recording' || type === 'release') {
-    const album = type === 'release' ? origin : (at(index.albumsOf, origin)[0] ?? null)
-    if (type === 'recording') {
-      lead = origin
-      seen.add(origin)
-    }
-    const artist = type === 'recording' ? (at(index.performersOf, origin)[0] ?? null) : albumArtist(index, origin)
-    const albumTracks = album != null ? at(index.tracksOn, album) : type === 'recording' ? [origin] : NONE
-    if (album != null) visited.add(album)
-    add(1, 'this album', origin, albumTracks, albumTracks)
-    if (artist != null) {
-      visited.add(artist)
-      add(
-        2,
-        `more from ${name(artist)}`,
-        artist,
-        albumsBy(index, artist).filter((a) => a !== album),
-        at(index.tracksBy, artist),
-      )
-    } else {
-      add(2, 'more from the artist', null, NONE, NONE)
-    }
-    const { bands, guests } = artist != null ? linkedArtists(index, artist) : { bands: NONE, guests: NONE }
-    const people = peopleOn(index, albumTracks)
-    const third = unique([...bands, ...guests, ...people]).filter((id) => !visited.has(id))
-    for (const id of third) visited.add(id)
-    add(3, 'the bands and people they link to', third[0] ?? null, third, tracksOfAll(third))
-    anchors.push(origin, artist, third[0] ?? null)
-  } else if (type === 'artist') {
-    const own = at(index.tracksBy, origin)
-    add(1, 'their own tracks', origin, own, own)
-    const { bands, guests } = linkedArtists(index, origin)
-    const second = unique([...bands, ...guests]).filter((id) => !visited.has(id))
-    for (const id of second) visited.add(id)
-    add(2, 'their bands and guests', second[0] ?? null, second, tracksOfAll(second))
-    const third = unique([...peopleOn(index, own), ...second.flatMap((id) => linkedTo(index, id))]).filter((id) => !visited.has(id))
-    for (const id of third) visited.add(id)
-    add(3, 'the people they worked with', third[0] ?? null, third, tracksOfAll(third))
-    anchors.push(origin, second[0] ?? null, third[0] ?? null)
-  } else {
-    const credited = at(index.creditedOn, origin)
-    add(1, "tracks they're credited on", origin, credited, credited)
-    const artists = byCount(credited.flatMap((t) => at(index.performersOf, t))).filter((id) => id !== origin)
-    for (const id of artists) visited.add(id)
-    const records = unique(credited.flatMap((t) => at(index.albumsOf, t)))
-    // The rest of the records they worked on, by those artists.
-    const onRecords = records
-      .flatMap((album) => at(index.tracksOn, album))
-      .filter((t) => at(index.performersOf, t).some((a) => artists.includes(a)))
-    add(2, 'the artists they worked with', artists[0] ?? null, records, onRecords)
-    const otherRecords = unique(artists.flatMap((id) => albumsBy(index, id))).filter((album) => !records.includes(album))
-    add(
-      3,
-      "those artists' other records",
-      otherRecords[0] ?? null,
-      otherRecords,
-      artists.flatMap((id) => at(index.tracksBy, id)),
-    )
-    anchors.push(origin, artists[0] ?? null, otherRecords[0] ?? null)
-  }
-
-  // Step 4 on: one more link out each time, from everything the first
-  // three reached (the people on the artist's other records are a link
-  // from the artist). A step with nothing new to play takes no number, but
-  // the walk goes on through it.
-  frontier = [...visited]
-  let number = 4
-  while (frontier.length > 0) {
-    const next = unique(frontier.flatMap((id) => linkedTo(index, id))).filter((id) => !visited.has(id))
-    for (const id of next) visited.add(id)
-    const tracks = tracksOfAll(next).filter((t) => !seen.has(t))
-    if (tracks.length > 0) add(number++, 'further out', null, NONE, tracks)
-    frontier = next
-  }
-
+/** The circles a reach takes in, and the links between their anchors
+ * along the map's own lines. */
+export function walkOf(answer: Pick<OutwardAnswer, 'origin' | 'lead' | 'circles'>, reach: OutwardReach, index: GraphIndex): OutwardWalk {
+  const steps = answer.circles.filter((c) => c.step <= REACH_STEPS[reach])
   const links: OutwardWalk['links'] = []
-  for (let i = 0; i < 2; i++) {
-    const a = anchors[i]
-    const b = anchors[i + 1]
+  for (let i = 0; i + 1 < steps.length; i++) {
+    const a = steps[i]!.anchor
+    const b = steps[i + 1]!.anchor
     if (a == null || b == null || a === b) continue
     const route = linkRoute(index, a, b)
-    if (route) links.push({ from: i + 1, nodes: route })
+    if (route) links.push({ from: steps[i]!.step, nodes: route })
   }
-  return { origin, lead, steps, links }
+  return { origin: answer.origin, lead: answer.lead, steps, links }
 }
 
 /** The map's own lines from one node to another, at most two of them: a
@@ -405,23 +254,6 @@ export function linkRoute(index: GraphIndex, a: number, b: number): Ids | null {
   const [small, large] = near.size <= far.size ? [near, far] : [far, near]
   for (const middle of small) if (large.has(middle) && index.typeOf.get(middle) === 'recording') return [a, middle, b]
   return null
-}
-
-/** The tracks a walk plays at a reach, in order: a track it started from
- * first, then each step's. */
-export function walkPlan(walk: OutwardWalk, reach: OutwardReach): Ids {
-  const last = REACH_STEPS[reach]
-  // Steps 1 to 3 keep their numbers; past them, a reach of everything
-  // plays them all.
-  const steps = walk.steps.filter((s) => (s.step <= 3 ? s.step <= last : last === Infinity))
-  return [...(walk.lead != null ? [walk.lead] : []), ...steps.flatMap((s) => s.tracks)]
-}
-
-/** Which step each track of a walk is in. */
-export function stepsByTrack(walk: OutwardWalk): Map<number, OutwardStep> {
-  const map = new Map<number, OutwardStep>()
-  for (const step of walk.steps) for (const t of step.tracks) map.set(t, step)
-  return map
 }
 
 /* ---- On the map ------------------------------------------------------------------------ */
@@ -518,11 +350,17 @@ export type OutwardStation = {
   origin: number
   name: string
   reach: OutwardReach
+  /** What the map draws: the circles inside the reach. */
   walk: OutwardWalk
-  stepOf: ReadonlyMap<number, OutwardStep>
   /** What's still to queue, in order, and how far it's been queued. */
   plan: Ids
   queuedTo: number
+  /** Whether the server has more after the plan. */
+  more: boolean
+  /** Fixes the server's order across the station's pages. */
+  seed: number
+  /** The plan's titles, as the server named them. */
+  titles: ReadonlyMap<number, string>
   /** The close on its pill: the queue stays and stops growing, and the
    * map stops drawing it. */
   stopped: boolean
@@ -539,7 +377,8 @@ type Runner = {
 let station: OutwardStation | null = null
 let runner: Runner | null = null
 let generation = 0
-/** A queue change of the station's own in flight: nothing else tops up. */
+/** A queue change or a page of the station's own in flight: nothing else
+ * tops up. */
 let busy = false
 const listeners = new Set<() => void>()
 
@@ -557,28 +396,34 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener)
 }
 
-/** The station, kept current: the map's pill and rings, up next's headers. */
+/** The station, kept current: the map's pill and rings, up next's line. */
 export function useOutward(): OutwardStation | null {
   return useSyncExternalStore(subscribe, getOutwardStation, getOutwardStation)
 }
 
-/** The tracks played in the last hour, as the server's history has them. */
-async function recentlyPlayed(now = Date.now()): Promise<Set<number>> {
+/** A page of a station from the server, or null when it couldn't say: a
+ * node it can't start from, or no answer. */
+async function fetchOutward(body: { nodeId: number; reach: OutwardReach; seed: number; exclude?: Ids }): Promise<OutwardAnswer | null> {
   try {
-    const history = (await fetch(`${API}/plays/history?scope=all&limit=100`).then((r) => r.json())) as {
-      sessions?: { plays?: { recordingNodeId: number; startedAt: string }[] }[]
-    }
-    const recent = new Set<number>()
-    for (const session of history.sessions ?? []) {
-      for (const play of session.plays ?? []) if (now - Date.parse(play.startedAt) < RECENT_MS) recent.add(play.recordingNodeId)
-    }
-    return recent
+    const res = await fetch(`${API}/outward`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, limit: PAGE }),
+    })
+    if (!res.ok) return null
+    return (await res.json()) as OutwardAnswer
   } catch {
-    return new Set()
+    return null
   }
 }
 
-const asTracks = (index: GraphIndex, ids: Ids): TrackToPlay[] => ids.map((id) => ({ id, title: index.titleOf(id) }))
+function titlesWith(titles: ReadonlyMap<number, string>, answer: OutwardAnswer): Map<number, string> {
+  const out = new Map(titles)
+  for (const track of answer.tracks) out.set(track.id, track.title)
+  return out
+}
+
+const asTracks = (titles: ReadonlyMap<number, string>, ids: Ids): TrackToPlay[] => ids.map((id) => ({ id, title: titles.get(id) ?? '' }))
 
 /** Whether a node is one play outward can start from. */
 export function canPlayOutward(node: { type: string } | null | undefined): boolean {
@@ -591,19 +436,31 @@ export async function startOutward(nodeId: number, reach: OutwardReach = DEFAULT
   const run = runner
   if (!run) return false
   const mine = ++generation
-  const recent = await recentlyPlayed()
+  const seed = Math.floor(Math.random() * 2 ** 31)
+  const answer = await fetchOutward({ nodeId, reach, seed })
+  // A stop, or another start, while the server was answering (#670).
   if (mine !== generation) return false
-  const walk = outwardWalk(run.index, nodeId, { recent })
-  if (!walk) return false
-  const plan = walkPlan(walk, reach)
-  if (plan.length === 0) return false
-  const name = run.index.titleOf(nodeId)
+  if (!answer || answer.tracks.length === 0) return false
+  const plan = answer.tracks.map((t) => t.id)
+  const titles = titlesWith(new Map(), answer)
   const first = plan.slice(0, QUEUE_AHEAD + 1)
-  set({ origin: nodeId, name, reach, walk, stepOf: stepsByTrack(walk), plan, queuedTo: first.length, stopped: false, generation: mine })
-  const source: QueueSource = { kind: 'outward', nodeId, name, reach }
+  set({
+    origin: nodeId,
+    name: answer.name,
+    reach,
+    walk: walkOf(answer, reach, run.index),
+    plan,
+    queuedTo: first.length,
+    more: answer.more,
+    seed,
+    titles,
+    stopped: false,
+    generation: mine,
+  })
+  const source: QueueSource = { kind: 'outward', nodeId, name: answer.name, reach }
   busy = true
   try {
-    await run.playback.playTracks(asTracks(run.index, first), 0, source)
+    await run.playback.playTracks(asTracks(titles, first), 0, source)
   } finally {
     busy = false
   }
@@ -611,7 +468,7 @@ export async function startOutward(nodeId: number, reach: OutwardReach = DEFAULT
 }
 
 /** The reach's control on the pill: what's queued past the playing track
- * is queued again from the same walk, as far as the new reach goes. */
+ * is asked for again at the new reach, leaving out what's been heard. */
 export async function setOutwardReach(reach: OutwardReach): Promise<void> {
   const run = runner
   const now = station
@@ -621,17 +478,30 @@ export async function setOutwardReach(reach: OutwardReach): Promise<void> {
   // to come, and the playing track.
   const ahead = new Set(run.playback.upNext.map((e) => e.recordingNodeId))
   const heard = now.plan.slice(0, now.queuedTo).filter((t) => !ahead.has(t) || t === playing)
-  const heardSet = new Set(heard)
-  if (playing != null) heardSet.add(playing)
-  const rest = walkPlan(now.walk, reach).filter((t) => !heardSet.has(t))
-  const first = rest.slice(0, QUEUE_AHEAD)
-  set({ ...now, reach, plan: [...heard, ...rest], queuedTo: heard.length + first.length, stopped: false })
+  if (playing != null && !heard.includes(playing)) heard.push(playing)
   busy = true
   try {
+    const answer = await fetchOutward({ nodeId: now.origin, reach, seed: now.seed, exclude: heard })
+    // A stop, or a new start, while the server answered (#670).
+    const still = station
+    if (!answer || still?.generation !== now.generation) return
+    const rest = answer.tracks.map((t) => t.id)
+    const first = rest.slice(0, QUEUE_AHEAD)
+    const titles = titlesWith(still.titles, answer)
+    set({
+      ...still,
+      reach,
+      walk: walkOf(answer, reach, run.index),
+      plan: [...heard, ...rest],
+      queuedTo: heard.length + first.length,
+      more: answer.more,
+      titles,
+      stopped: false,
+    })
     await run.playback.clearUpNext()
     // A stop while up next was clearing ended the station (#670): queueing
     // now would start the music again from an empty queue.
-    if (first.length > 0 && station?.generation === now.generation) await run.playback.queueTracks(asTracks(run.index, first), 'end')
+    if (first.length > 0 && station?.generation === now.generation) await run.playback.queueTracks(asTracks(titles, first), 'end')
   } finally {
     busy = false
   }
@@ -644,8 +514,8 @@ export function stopOutward(): void {
 }
 
 /** A stop (#670): the station ends with the queue it was filling, and the
- * map stops drawing it. A start still waiting on the play history gives up,
- * so it doesn't start the music again after the stop. */
+ * map stops drawing it. A start still waiting on the server gives up, so it
+ * doesn't start the music again after the stop. */
 export function endOutward(): void {
   generation += 1
   if (station) set(null)
@@ -665,11 +535,29 @@ export function resetOutwardForTest(): void {
   for (const listener of listeners) listener()
 }
 
+/** The next page, once the plan's been queued to its end: added to the
+ * plan, naming everything the station already has so nothing comes twice. */
+async function nextPage(now: OutwardStation): Promise<void> {
+  busy = true
+  try {
+    const answer = await fetchOutward({ nodeId: now.origin, reach: now.reach, seed: now.seed, exclude: now.plan })
+    const still = station
+    if (still?.generation !== now.generation || still.reach !== now.reach) return
+    // No answer: it stops asking, and plays out what it has.
+    if (!answer) return set({ ...still, more: false })
+    const known = new Set(still.plan)
+    const fresh = answer.tracks.map((t) => t.id).filter((id) => !known.has(id))
+    set({ ...still, plan: [...still.plan, ...fresh], more: answer.more && fresh.length > 0, titles: titlesWith(still.titles, answer) })
+  } finally {
+    busy = false
+  }
+}
+
 /** The station's own part of the app: it holds what startOutward needs,
- * tops the queue back up to 20 ahead once fewer than 10 are left, and ends
- * the station once
- * the queue comes from somewhere else. App.tsx mounts it once, for the
- * desktop and the phone alike. */
+ * tops the queue back up to 20 ahead once fewer than 10 are left, asks the
+ * server for the next page once the plan's been queued to its end, and ends
+ * the station once the queue comes from somewhere else. App.tsx mounts it
+ * once, for the desktop and the phone alike. */
 export function useOutwardStation(playback: Playback): void {
   const graph = useGraph()
   const index = indexGraph(graph.nodes, graph.edges)
@@ -700,7 +588,11 @@ export function useOutwardStation(playback: Playback): void {
     // A station a stop has ended since this render isn't topped up (#670).
     if (!ours || current.stopped || busy || station !== current) return
     const ahead = upNext.length
-    if (ahead >= REFILL_BELOW || current.queuedTo >= current.plan.length) return
+    if (ahead >= REFILL_BELOW) return
+    if (current.queuedTo >= current.plan.length) {
+      if (current.more) void nextPage(current)
+      return
+    }
     const queued = new Set(upNext.map((e) => e.recordingNodeId))
     const more: Ids = []
     let to = current.queuedTo
@@ -711,10 +603,10 @@ export function useOutwardStation(playback: Playback): void {
     set({ ...current, queuedTo: to })
     if (more.length === 0) return
     busy = true
-    void playback.queueTracks(asTracks(index, more), 'end').finally(() => {
+    void playback.queueTracks(asTracks(current.titles, more), 'end').finally(() => {
       busy = false
     })
-  }, [current, source, upNext, playback, index])
+  }, [current, source, upNext, playback])
 }
 
 /* ---- Search's command (#641) ------------------------------------------------------------- */

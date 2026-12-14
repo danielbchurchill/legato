@@ -62,8 +62,8 @@ function makeTrack(id: number) {
   }
 }
 
-// Holds GET /plays/history until released, for a start still waiting on it.
-let historyHeld: Promise<void> | null = null
+// Holds POST /outward until released, for a start still waiting on it.
+let serverHeld: Promise<void> | null = null
 let play: ReturnType<typeof vi.spyOn>
 let root: Root
 const result: { current: ReturnType<typeof usePlayback> | null } = { current: null }
@@ -76,14 +76,29 @@ function Harness() {
 }
 
 beforeEach(() => {
-  historyHeld = null
+  serverHeld = null
   resetOutwardForTest()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.includes('/plays/history')) {
-        if (historyHeld) await historyHeld
-        return { json: async () => ({ sessions: [] }) } as Response
+      // The server's station: the album's 30 tracks, less what's named.
+      if (url.endsWith('/outward')) {
+        if (serverHeld) await serverHeld
+        const body = JSON.parse((init?.body as string) ?? '{}') as { nodeId: number; reach: string; exclude?: number[] }
+        const exclude = new Set(body.exclude ?? [])
+        const tracks = Array.from({ length: 30 }, (_, i) => 100 + i).filter((id) => !exclude.has(id))
+        return {
+          ok: true,
+          json: async () => ({
+            origin: body.nodeId,
+            name: 'The Bootleg Series',
+            reach: body.reach,
+            lead: null,
+            circles: [],
+            tracks: tracks.map((id) => ({ id, title: `Take ${id}`, circle: 1, score: 0.5 })),
+            more: false,
+          }),
+        } as Response
       }
       if (url.includes('/queue/resolve')) {
         const body = JSON.parse((init?.body as string) ?? '{}') as { recordingNodeIds: number[] }
@@ -149,9 +164,9 @@ describe('Stop during play outward', () => {
     expect(play.mock.calls.length).toBe(plays)
   })
 
-  it('stops a start still waiting on the play history from starting afterwards', async () => {
+  it('stops a start still waiting on the server from starting afterwards', async () => {
     let release!: () => void
-    historyHeld = new Promise((resolve) => {
+    serverHeld = new Promise((resolve) => {
       release = resolve
     })
     let started: Promise<boolean> = Promise.resolve(true)

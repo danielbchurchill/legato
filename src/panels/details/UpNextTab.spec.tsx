@@ -10,7 +10,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GraphDataContext, type GraphData } from '../../canvas/graphContext'
 import { getRouteHover, setRouteHover, setRouteShown } from '../../canvas/MapRoute'
-import { setOutwardForTest, type OutwardStep } from '../../canvas/outward'
+import { setOutwardForTest, type OutwardStation } from '../../canvas/outward'
 import type { GraphNode } from '../../canvas/useGraphData'
 import type { usePlayback } from '../../playback/usePlayback'
 import { NUMBER_COLUMN, UpNextTab } from './UpNextTab'
@@ -108,25 +108,25 @@ describe('up next and the route', () => {
   })
 })
 
-describe('up next while playing outward (#640)', () => {
-  const step = (n: number, words: string): OutwardStep => ({ step: n, words, anchor: null, ringed: [], tracks: [] })
-  const album = step(1, 'this album')
-  const more = step(2, 'more from Bob Dylan')
-  const station = (origin: number) => ({
+describe('up next while playing outward (#640, #677)', () => {
+  const station = (origin: number): OutwardStation => ({
     origin,
     name: 'Highway 61 Revisited',
-    reach: 'links' as const,
-    walk: { origin, lead: null, steps: [album, more], links: [] },
-    // 103 was queued by hand among them.
-    stepOf: new Map([
-      [100, album],
-      [101, album],
-      [102, more],
-      [104, more],
-      [105, more],
-    ]),
-    plan: [],
-    queuedTo: 0,
+    reach: 'links',
+    walk: {
+      origin,
+      lead: null,
+      steps: [
+        { step: 1, words: 'this album', anchor: origin, ringed: [] },
+        { step: 2, words: 'more from Bob Dylan', anchor: null, ringed: [] },
+      ],
+      links: [],
+    },
+    plan: [100, 101, 102, 104, 105],
+    queuedTo: 5,
+    more: false,
+    seed: 1,
+    titles: new Map(),
     stopped: false,
     generation: 1,
   })
@@ -136,42 +136,32 @@ describe('up next while playing outward (#640)', () => {
     >
   afterEach(() => act(() => setOutwardForTest(null)))
 
-  it('says where it walks from, how many so far, and heads each step with its number', () => {
+  it('says where it plays from and how many so far, and lists the tracks as one list, with no step headers', () => {
     act(() => setOutwardForTest(station(7)))
     const container = render(outward())
     expect(container.textContent).toContain('outward from Highway 61 Revisited')
     expect(container.textContent).toContain('11 so far')
-    const heads = [...container.querySelectorAll('li[aria-label^="Step"]')]
-    expect(heads.map((h) => h.textContent)).toEqual(['1this album', '2more from Bob Dylan'])
-    // Each header comes right before its step's first row, and a track
-    // queued by hand among a step doesn't start it again.
+    // Since #677 the station plays what's alike, best first, so the steps
+    // come mixed and nothing heads them: every item is a track's row.
     const items = [...container.querySelector('ol')!.children]
-    expect(items.indexOf(heads[0]!)).toBe(0)
-    expect(items[items.indexOf(heads[1]!) + 1]!.textContent).toContain('Track 3')
+    expect(items).toHaveLength(11)
+    expect(container.querySelectorAll('li[aria-label^="Step"]')).toHaveLength(0)
+    expect(container.textContent).not.toContain('this album')
   })
 
-  it('puts each step’s badge in the rows’ number column (#669)', () => {
-    act(() => setOutwardForTest(station(7)))
-    const container = render(outward())
-    const head = container.querySelector('li[aria-label^="Step"]')!
-    expect((head.firstElementChild as HTMLElement).style.width).toBe(`${NUMBER_COLUMN}px`)
-    expect(head.querySelector('.bg-\\[image\\:var\\(--accent-fill\\)\\]')).not.toBeNull()
-  })
-
-  it('keeps its rows’ numbers plain while the route is on, and the steps’ badges lit (#669)', () => {
+  it('keeps its rows’ numbers plain while the route is on (#669)', () => {
     act(() => setOutwardForTest(station(7)))
     const container = render(outward())
     act(() => setRouteShown([0, 1, 2, 3]))
     const trackRows = rows(container).filter((row) => row.querySelector('[data-position]'))
     expect(trackRows.map((row) => row.querySelector('[data-position]')!.hasAttribute('data-lit')).every((l) => !l)).toBe(true)
     expect(trackRows[0]!.querySelector('[data-position]')!.className).toContain('bg-[var(--color-wash-2)]')
-    expect(container.querySelector('li[aria-label^="Step"] .bg-\\[image\\:var\\(--accent-fill\\)\\]')).not.toBeNull()
+    expect(container.querySelector('.bg-\\[image\\:var\\(--accent-fill\\)\\]')).toBeNull()
   })
 
-  it('heads nothing once the queue comes from somewhere else', () => {
+  it('counts and times the queue again once it comes from somewhere else', () => {
     act(() => setOutwardForTest(station(8)))
     const container = render(outward())
-    expect(container.querySelectorAll('li[aria-label^="Step"]')).toHaveLength(0)
     expect(container.textContent).toContain('11 · 36:40')
   })
 })

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, type DragEvent } from 'react'
+import { useEffect, useState, type DragEvent } from 'react'
 import { Button } from '../../ui/Button'
 import { CoverArt } from '../../ui/CoverArt'
 import { Icon } from '../../ui/Icon'
@@ -7,7 +7,7 @@ import { MOD_KEY_LABEL } from '../../shell/keys'
 import { formatClock, formatDuration, NO_VALUE } from '../../ui/format'
 import { useGraph } from '../../canvas/graphContext'
 import { getRouteHover, playUpNext, routeNumbered, rowLit, setRouteHover, useRouteHover, useRouteShown } from '../../canvas/MapRoute'
-import { useOutward, type OutwardStep } from '../../canvas/outward'
+import { useOutward } from '../../canvas/outward'
 import type { QueueEntry, usePlayback } from '../../playback/usePlayback'
 import { sourceLine, usePlaylistName } from '../queueSource'
 import { Empty } from './Empty'
@@ -30,11 +30,11 @@ import { Empty } from './Empty'
  * row.
  *
  * While play outward fills the queue (#640), the line reads "outward from
- * …" with "N so far" at the right, and a 30px header starts each step: an
- * accent badge with the step's number, in the rows' number column, and what
- * it is ("this album", "more from Bob Dylan"). Its rows' numbers stay
- * plain, route or no route, so the steps' are the only accent numbers
- * (#669). */
+ * …" with "N so far" at the right. Its rows are one list, in the order
+ * they'll play, their numbers plain, route or no route (#669). Since #677
+ * the station plays what's alike, best first, so the album, the artist and
+ * their links come mixed rather than a step at a time, and nothing heads
+ * them. */
 
 /** The number column: as wide as a three-digit badge in mono 11 with its
  * 5px sides. */
@@ -60,7 +60,8 @@ export function UpNextTab({
   const [dropAt, setDropAt] = useState<number | null>(null)
   const routeShown = useRouteShown()
   const routeHover = useRouteHover()
-  // Play outward's queue has the steps' numbers; the route numbers none.
+  // While play outward fills the queue, the map's numbers are its circles';
+  // the route numbers none.
   const numbered = routeNumbered(playback.queueSource)
   // #640: the station filling this queue, while it's the queue's source.
   const station = useOutward()
@@ -104,16 +105,6 @@ export function UpNextTab({
   }
 
   const total = playback.upNext.reduce((n, entry) => n + (entry.durationMs ?? 0), 0)
-  // Which rows start a step: the first of each, in the order they'll
-  // play. A track queued by hand among them has no step, and the step
-  // around it goes on without a second header.
-  const stepHeads: (OutwardStep | null)[] = []
-  let lastStep = 0
-  for (const entry of playback.upNext) {
-    const step = outward?.stepOf.get(entry.recordingNodeId)
-    stepHeads.push(step && step.step !== lastStep ? step : null)
-    if (step) lastStep = step.step
-  }
 
   return (
     <>
@@ -132,55 +123,33 @@ export function UpNextTab({
       </div>
       <ol className="flex flex-col">
         {playback.upNext.map((entry, i) => (
-          <Fragment key={`${entry.recordingNodeId}-${i}`}>
-            {outward && stepHeads[i] && <StepHeader step={stepHeads[i]} />}
-            <UpNextRow
-              entry={entry}
-              index={i}
-              count={playback.upNext.length}
-              artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
-              busy={playback.queueBusy}
-              lit={rowLit(i, routeShown, numbered)}
-              pointed={routeHover?.from === 'map' && routeHover.index === i}
-              dropTarget={dropAt === i && dragFrom !== i}
-              onPlay={() => void jumpTo(i)}
-              onMove={(to) => void playback.moveUpNext(i, to)}
-              onRemove={() => void playback.removeUpNext(i)}
-              onDragStart={() => setDragFrom(i)}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setDropAt(i)
-              }}
-              onDrop={(e) => onDrop(e, i)}
-              onDragEnd={() => {
-                setDragFrom(null)
-                setDropAt(null)
-              }}
-            />
-          </Fragment>
+          <UpNextRow
+            key={`${entry.recordingNodeId}-${i}`}
+            entry={entry}
+            index={i}
+            count={playback.upNext.length}
+            artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
+            busy={playback.queueBusy}
+            lit={rowLit(i, routeShown, numbered)}
+            pointed={routeHover?.from === 'map' && routeHover.index === i}
+            dropTarget={dropAt === i && dragFrom !== i}
+            onPlay={() => void jumpTo(i)}
+            onMove={(to) => void playback.moveUpNext(i, to)}
+            onRemove={() => void playback.removeUpNext(i)}
+            onDragStart={() => setDragFrom(i)}
+            onDragOver={(e) => {
+              e.preventDefault()
+              setDropAt(i)
+            }}
+            onDrop={(e) => onDrop(e, i)}
+            onDragEnd={() => {
+              setDragFrom(null)
+              setDropAt(null)
+            }}
+          />
         ))}
       </ol>
     </>
-  )
-}
-
-/** Play outward's step: its number in the accent badge, in the rows'
- * number column, then what it is, where the rows' covers start. */
-function StepHeader({ step }: { step: OutwardStep }) {
-  return (
-    <li
-      aria-label={`Step ${step.step}: ${step.words}`}
-      className="flex h-[30px] items-center gap-[10px] px-[8px] text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]"
-    >
-      <span aria-hidden="true" className="flex shrink-0 justify-end" style={{ width: NUMBER_COLUMN }}>
-        <span className="mono inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]">
-          {step.step}
-        </span>
-      </span>
-      <span aria-hidden="true" className="truncate">
-        {step.words}
-      </span>
-    </li>
   )
 }
 

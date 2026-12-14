@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '../ui/Button'
 import { CoverArt } from '../ui/CoverArt'
 import { IconButton } from '../ui/IconButton'
@@ -6,7 +6,7 @@ import { formatClock, formatDuration, NO_VALUE } from '../ui/format'
 import { usePrefersReducedMotion } from '../ui/usePrefersReducedMotion'
 import { useGraph } from '../canvas/graphContext'
 import { routeNumbered, rowLit, useRouteShown } from '../canvas/MapRoute'
-import { setOutwardReach, stopOutward, useOutward, type OutwardReach, type OutwardStep } from '../canvas/outward'
+import { setOutwardReach, stopOutward, useOutward, type OutwardReach } from '../canvas/outward'
 import { Tabs } from '../ui/Tabs'
 import { Empty } from '../panels/details/Empty'
 import { NUMBER_COLUMN } from '../panels/details/UpNextTab'
@@ -22,7 +22,7 @@ import {
   swipeRelease,
 } from './queueGestures'
 import { DRAG_SLOP, VELOCITY_WINDOW_MS, releaseVelocity, type Sample } from './sheetGeometry'
-import { slotShift, stepHeads, targetAt } from './upNextSteps'
+import { slotShift, targetAt } from './upNextSteps'
 
 /* Up next on the phone: the playing track's page's first tab (Legato v4,
  * #644). A 36px line names where the queue came from as the desktop's does
@@ -39,10 +39,8 @@ import { slotShift, stepHeads, targetAt } from './upNextSteps'
  * …" with "N so far" at the right; under it, its reach as an xs segmented
  * control (album, artist, their links, everything) with a close that stops
  * it topping up, the desktop's pill's controls, since a phone draws no pill
- * over its map; and a 30px header starts each step, its number in the
- * accent badge in the rows' number column and what it is ("this album",
- * "more from Bob Dylan"), as the desktop's up next has them
- * (upNextSteps.ts).
+ * over its map. Its rows are one list, as the desktop's are: since #677 the
+ * station plays what's alike, best first, so nothing heads its steps.
  *
  * It does what the desktop's up next does. A tap on a row plays it,
  * stepping forward to it. A row held still lifts and drags to a new place,
@@ -417,7 +415,6 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
 
   const keys = rowKeys(entries)
   const total = entries.reduce((n, entry) => n + (entry.durationMs ?? 0), 0)
-  const heads = stepHeads(entries, outward?.stepOf ?? null)
 
   return (
     <>
@@ -448,22 +445,20 @@ export function UpNextList({ playback, albumTitle, onShuffleLibrary }: UpNextLis
       ) : (
         <ol ref={listRef} aria-label="Up next" className="flex flex-col [-webkit-touch-callout:none]">
           {entries.map((entry, i) => (
-            <Fragment key={keys[i]}>
-              {heads[i] && <StepHeader step={heads[i]} />}
-              <UpNextRow
-                entry={entry}
-                index={i}
-                count={entries.length}
-                artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
-                busy={queueBusy}
-                lit={rowLit(i, routeShown, numbered)}
-                lifted={lifted === i}
-                open={open === i}
-                onPlay={() => void jumpTo(i)}
-                onMove={(to) => handlers.current.move(i, to)}
-                onRemove={() => handlers.current.remove(i)}
-              />
-            </Fragment>
+            <UpNextRow
+              key={keys[i]}
+              entry={entry}
+              index={i}
+              count={entries.length}
+              artist={graph.byId.get(entry.recordingNodeId)?.subtitle ?? null}
+              busy={queueBusy}
+              lit={rowLit(i, routeShown, numbered)}
+              lifted={lifted === i}
+              open={open === i}
+              onPlay={() => void jumpTo(i)}
+              onMove={(to) => handlers.current.move(i, to)}
+              onRemove={() => handlers.current.remove(i)}
+            />
           ))}
         </ol>
       )}
@@ -488,26 +483,6 @@ function OutwardReach({ reach }: { reach: OutwardReach }) {
       <span className="flex-1" />
       <IconButton icon="cancel" label="Stop playing outward" size={44} iconSize={20} tone="ink-2" tooltip={false} onClick={stopOutward} />
     </div>
-  )
-}
-
-/** A step's header: its number in the accent badge, in the rows' number
- * column, then what it is, where the rows' covers start. */
-function StepHeader({ step }: { step: OutwardStep }) {
-  return (
-    <li
-      aria-label={`Step ${step.step}: ${step.words}`}
-      className="flex h-[30px] items-center gap-[12px] px-[8px] text-[12px] leading-[16px] font-medium tracking-[0.02em] text-[var(--color-ink-2)]"
-    >
-      <span aria-hidden="true" className="flex shrink-0 justify-end" style={{ width: NUMBER_COLUMN }}>
-        <span className="mono inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[image:var(--accent-fill)] px-[5px] text-[11px] leading-none text-[var(--color-on-accent)]">
-          {step.step}
-        </span>
-      </span>
-      <span aria-hidden="true" className="truncate">
-        {step.words}
-      </span>
-    </li>
   )
 }
 
