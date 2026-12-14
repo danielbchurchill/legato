@@ -1,5 +1,6 @@
 import type { Database } from "../sqlite.js";
 import { writeInChunks } from "../writeInChunks.js";
+import { readMusicBrainzGenres } from "../enrich/genres.js";
 import { computeLinks, libraryArtistIds, readLibraryEdges } from "./links.js";
 import { computeSimilarArtists, readTrackFeatures } from "./similar.js";
 
@@ -12,7 +13,7 @@ import { computeSimilarArtists, readTrackFeatures } from "./similar.js";
 export function recomputeInsights(db: Database): void {
   const edges = readLibraryEdges(db);
   const links = computeLinks(db, edges);
-  const similar = computeSimilarArtists(readTrackFeatures(db, libraryArtistIds(db), edges));
+  const similar = computeSimilarArtists(readTrackFeatures(db, libraryArtistIds(db), edges), readMusicBrainzGenres(db));
   const watermark = edges.watermark;
 
   // Links: keyed by their primary key, compared on what they hold.

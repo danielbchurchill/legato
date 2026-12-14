@@ -23,7 +23,6 @@ import { computeLinks } from "./links.js";
 import { careers, decades, listening } from "./listening.js";
 import { loadModel } from "./model.js";
 import { insightsComputed, recomputeInsights } from "./recompute.js";
-import { computeSimilarArtists, MIN_SCORE, NEIGHBOURS, type TrackFeatures } from "./similar.js";
 import { TestLibrary, wilburysLibrary } from "./testLibrary.js";
 
 let db: Database;
@@ -400,14 +399,18 @@ describe("Recorded together", () => {
 });
 
 describe("Sounds alike", () => {
-  it("pairs artists the similarity features put close, with nothing between them, and says what they share", () => {
+  it("pairs artists who share a less common genre, with nothing between them, and says why", () => {
     ready();
     const rows = soundsAlike(db, loadModel(db));
-    expect(rows[0]).toMatchObject({ shared: ["folk", "1970s"] });
     expect(titles(rows[0]!.artists).sort()).toEqual(["Nick Drake", "Vashti Bunyan"]);
+    expect(rows[0]).toMatchObject({ genres: ["folk"], years: [1970, 1972] });
+    // An app from before #678 reads the reason as one list of words.
+    expect(rows[0]!.shared).toEqual(["folk", "1970–72"]);
+    // Rock is half these artists', and pairs none of them.
+    expect(rows.every((r) => !r.genres.includes("rock"))).toBe(true);
   });
 
-  it("says the decade a reissue first came out (#672)", () => {
+  it("says the years a reissue first came out (#672)", () => {
     const lib = new TestLibrary(db);
     lib.album("Nick Drake", "Pink Moon", { year: 2013, originalYear: 1972, genre: ["folk"], tracks: 3 });
     lib.album("Vashti Bunyan", "Just Another Diamond Day", {
@@ -420,7 +423,24 @@ describe("Sounds alike", () => {
     recomputeInsights(db);
     libraryChanged();
     const rows = soundsAlike(db, loadModel(db));
-    expect(rows.map((r) => r.shared)).toEqual([["folk", "1970s"]]);
+    expect(rows.map((r) => r.years)).toEqual([[1970, 1972]]);
+  });
+
+  it("goes by MusicBrainz's genres for an artist and its albums, by their names, over the files' tags", () => {
+    const lib = new TestLibrary(db);
+    const unknown = lib.album("Joy Division", "Unknown Pleasures", { year: 1979, genre: ["Rock"], tracks: 3 });
+    lib.album("Bauhaus", "In the Flat Field", { year: 1980, genre: ["Gothic"], tracks: 3 });
+    lib.album("Tom Petty", "Damn the Torpedoes", { year: 1979, genre: ["Rock"], tracks: 3 });
+    for (let i = 0; i < 6; i++) lib.album(`Filler ${i}`, `Filler album ${i}`, { year: 2000, genre: [`filler ${i}`] });
+    lib.aggregate();
+    lib.musicBrainzGenres(lib.artist("Joy Division"), "jd-mbid", [["post-punk", 24], ["gothic rock", 5]]);
+    lib.musicBrainzGenres(unknown.id, "up-rg-mbid", [["post-punk", 19], ["gothic rock", 5]]);
+    lib.musicBrainzGenres(lib.artist("Bauhaus"), "bauhaus-mbid", [["gothic rock", 15], ["post-punk", 10]]);
+    recomputeInsights(db);
+    libraryChanged();
+    const rows = soundsAlike(db, loadModel(db));
+    expect(rows.map((r) => titles(r.artists).sort())).toEqual([["Bauhaus", "Joy Division"]]);
+    expect(rows[0]).toMatchObject({ genres: ["post-punk", "gothic rock"], years: [1979, 1980] });
   });
 
   it("never pairs artists who are already connected", () => {
@@ -430,28 +450,21 @@ describe("Sounds alike", () => {
     for (const row of soundsAlike(db, model)) expect(row.artists.every((a) => connected.has(`${a.id}`))).toBe(false);
   });
 
-  it("needs a shared genre", () => {
-    const tracks: TrackFeatures[] = [
-      { artist: 1, genres: [], label: null, releaseType: null, year: 1970, durationMs: 200_000, bpm: null },
-      { artist: 2, genres: [], label: null, releaseType: null, year: 1970, durationMs: 200_000, bpm: null },
-    ];
-    expect(computeSimilarArtists(tracks)).toEqual([]);
-  });
-
-  it("keeps each artist's closest few, at the threshold or above", () => {
-    const tracks: TrackFeatures[] = Array.from({ length: 10 }, (_, i) => ({
-      artist: i + 1,
-      genres: ["folk"],
-      label: null,
-      releaseType: null,
-      year: 1970,
-      durationMs: null,
-      bpm: null,
-    }));
-    const pairs = computeSimilarArtists(tracks);
-    for (let artist = 1; artist <= 10; artist++)
-      expect(pairs.filter((p) => p.artist === artist).length).toBe(NEIGHBOURS);
-    expect(pairs.every((p) => p.score >= MIN_SCORE)).toBe(true);
+  it("leaves out two artists on one label, or with a producer in common", () => {
+    const lib = new TestLibrary(db);
+    lib.album("Nick Drake", "Pink Moon", { year: 1972, label: "Island", genre: ["folk"] });
+    lib.album("John Martyn", "Solid Air", { year: 1973, label: "Island", genre: ["folk"] });
+    lib.album("Vashti Bunyan", "Just Another Diamond Day", { year: 1970, genre: ["folk"], credits: { produced_by: ["Joe Boyd"] } });
+    lib.album("Bert Jansch", "Rosemary Lane", { year: 1971, genre: ["folk"], credits: { produced_by: ["Joe Boyd"] } });
+    // Four folk singers among forty artists: folk is a tenth of theirs.
+    for (let i = 0; i < 36; i++) lib.album(`Filler ${i}`, `Filler album ${i}`, { year: 2000, genre: [`filler ${i}`] });
+    lib.aggregate();
+    recomputeInsights(db);
+    libraryChanged();
+    const pairs = soundsAlike(db, loadModel(db)).map((r) => titles(r.artists).sort().join(" + "));
+    expect(pairs.length).toBeGreaterThan(0);
+    expect(pairs).not.toContain("John Martyn + Nick Drake");
+    expect(pairs).not.toContain("Bert Jansch + Vashti Bunyan");
   });
 });
 

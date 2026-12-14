@@ -1,200 +1,254 @@
 import type { Database } from "../sqlite.js";
-import { WEIGHTS } from "../similarity/features.js";
+import { genreKey, splitGenreTag, type Genre, type MusicBrainzGenres } from "../enrich/genres.js";
 import type { LibraryEdges } from "./links.js";
 
-/* #468's "Sounds alike": artists the similarity features put close together.
+/* #468's "Sounds alike", rebuilt on MusicBrainz's genres and original years
+ * (#678): two artists who share the genres few of your other artists have,
+ * from about the same years, with nothing between them (cards.ts leaves out
+ * a pair tied by a person, a label or a band). Each pair says why.
  *
- * The similarity vectors (similarity/features.ts) are per recording and per
- * album, not per artist. So each artist gets a profile built from the same
- * feature groups with the same weights, kept sparse: its tracks' genres,
- * labels and release types as shares, and the mean of their decade, length
- * and tempo, each group scaled to unit length and weighted as features.ts
- * weights it.
+ * An artist's genres are MusicBrainz's: its own list, and its albums', each
+ * album counted by how many of the artist's tracks are on it, the two
+ * averaged. Each list counts a genre by its share of the list's votes.
+ * MusicBrainz is the one place a genre has one name for everyone; file tags
+ * are whatever whoever tagged them wrote. So an artist's file tags count
+ * only when MusicBrainz has nothing for it, as a share of its tracks, and
+ * every name, MusicBrainz's and the tags', goes through the same fold
+ * (enrich/genres.ts's genreKey): "Post-Punk" meets "post-punk", "Alt-Rock"
+ * meets "alternative rock".
  *
- * Two groups are left out. The artist group is the artist's own identity,
- * the same for none of a pair. The artist-cluster group is made from
- * collaborated_with ties, which are connections, and this card is about
- * artists with none between them.
- *
- * A pair has to share a genre to count. Genre is the one feature that says
- * anything about how a record sounds, and a pair that shares only a decade
- * and a typical track length would come out identical without it. A library
- * with no genre tags has no "Sounds alike" card. */
+ * A pair scores by the genres it shares, each by the smaller of its two
+ * shares, weighted by how rare it is among your artists: one only these two
+ * have counts fully, one a quarter of them have counts for nothing. Rock is
+ * everywhere in most libraries, and joined unrelated artists when every
+ * shared genre counted the same. Then how close the two
+ * artists' years are, as years apart rather than where each sits in the
+ * library: a track's year is when it first came out (#672). Mean length
+ * and tempo don't count; they said nothing about how a record sounds. */
 
 /** How many neighbours each artist keeps. */
 export const NEIGHBOURS = 5;
-/** The lowest cosine a pair can have and still count as alike. */
-export const MIN_SCORE = 0.6;
+/** A genre this share of your artists have says nothing about two of
+ *  them, and counts for nothing. */
+export const COMMON_SHARE = 0.25;
+/** The least a pair's shared genres must add up to for it to count as
+ *  alike: about a sixth of a genre only the two of them have, or, among a
+ *  thousand artists, all of one 120 of them have. */
+export const MIN_GENRE_SCORE = 0.15;
+/** What years count at most, beside the genres' score: a pair sharing
+ *  their genres is ranked by how close their years are as well. */
+export const YEAR_WEIGHT = 0.3;
+/** Years apart at which two artists' years stop counting. */
+export const YEARS_APART = 20;
+/** The widest span a row names as years, "1979–84". Wider, within one
+ *  decade, it names the decade. */
+export const YEARS_NAMED = 6;
 
 export type TrackFeatures = {
   artist: number;
+  /** The album it's on, for the album's MusicBrainz genres. */
+  album: number | null;
+  /** Its file's genre tags, as written. */
   genres: string[];
-  label: number | null;
-  releaseType: string | null;
+  /** When it first came out. */
   year: number | null;
-  durationMs: number | null;
-  bpm: number | null;
 };
 
-export type SimilarArtist = { artist: number; other: number; score: number; shared: string[] };
+/** Why two artists sound alike: up to two genres they share, most telling
+ *  first, by MusicBrainz's name for each when it has one; and the span of
+ *  years both are from, when it's narrow enough to say. */
+export type AlikeReason = { genres: string[]; years: [number, number] | null };
+
+export type SimilarArtist = { artist: number; other: number; score: number; shared: AlikeReason };
 
 type Profile = {
   artist: number;
-  index: Int32Array;
-  value: Float64Array;
-  norm: number;
-  genres: Map<string, number>;
-  decade: number | null;
+  /** Genre key to share, summing to 1. */
+  shares: Map<string, number>;
+  /** The middle of its tracks' years, and the span most of them are in. */
+  middle: number | null;
+  span: [number, number] | null;
 };
 
-function shares<K>(counts: Map<K, number>): Map<K, number> {
-  const norm = Math.hypot(...counts.values());
-  return new Map([...counts].map(([key, count]) => [key, norm > 0 ? count / norm : 0]));
+/** A list's genres as shares of its votes, by key. */
+function voteShares(genres: Genre[], names: Names): Map<string, number> {
+  const shares = new Map<string, number>();
+  const total = genres.reduce((n, g) => n + g.count, 0);
+  if (total <= 0) return shares;
+  for (const g of genres) {
+    const key = genreKey(g.name);
+    if (!key) continue;
+    names.musicBrainz(key, g.name);
+    shares.set(key, (shares.get(key) ?? 0) + g.count / total);
+  }
+  return shares;
 }
 
-function mean(values: number[]): number | null {
-  return values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : null;
+/** The lists' shares averaged, each list counting `weight` times. */
+function average(lists: { shares: Map<string, number>; weight: number }[]): Map<string, number> {
+  const total = lists.reduce((n, l) => n + l.weight, 0);
+  const out = new Map<string, number>();
+  for (const { shares, weight } of lists) {
+    for (const [key, share] of shares) out.set(key, (out.get(key) ?? 0) + (share * weight) / total);
+  }
+  return out;
 }
 
-function range(values: (number | null)[]): [number, number] {
-  const present = values.filter((v): v is number => v != null);
-  return present.length > 0 ? [Math.min(...present), Math.max(...present)] : [0, 0];
+/** What each genre key is called in a row: MusicBrainz's name when any
+ *  list of theirs has it, else the spelling the most tags use, the longer
+ *  of two as common ("alternative rock" over "alt-rock"). */
+class Names {
+  private mb = new Map<string, string>();
+  private tags = new Map<string, Map<string, number>>();
+  musicBrainz(key: string, name: string): void {
+    if (!this.mb.has(key)) this.mb.set(key, name.toLowerCase());
+  }
+  tag(key: string, name: string): void {
+    const spellings = this.tags.get(key) ?? new Map<string, number>();
+    const spelling = name.toLowerCase();
+    spellings.set(spelling, (spellings.get(spelling) ?? 0) + 1);
+    this.tags.set(key, spellings);
+  }
+  of(key: string): string {
+    const mb = this.mb.get(key);
+    if (mb) return mb;
+    const spellings = [...(this.tags.get(key) ?? [])].sort(
+      (a, b) => b[1] - a[1] || b[0].length - a[0].length || a[0].localeCompare(b[0]),
+    );
+    return spellings[0]?.[0] ?? key;
+  }
 }
 
-// The same mapping as features.ts's scaledScalar: [-1, 1] across the range.
-function scaled(value: number | null, [min, max]: [number, number]): number {
-  if (value == null || max === min) return 0;
-  return ((value - min) / (max - min)) * 2 - 1;
-}
+/** The year at quantile `q` of sorted `years`, by nearest rank. */
+const quantile = (years: number[], q: number) => years[Math.round(q * (years.length - 1))]!;
 
-export function buildProfiles(tracks: TrackFeatures[]): Profile[] {
-  type Gathered = {
-    genres: Map<string, number>;
-    labels: Map<number, number>;
-    types: Map<string, number>;
-    years: number[];
-    durations: number[];
-    bpms: number[];
-  };
+function buildProfiles(tracks: TrackFeatures[], mb: MusicBrainzGenres, names: Names): Profile[] {
+  type Gathered = { tags: Map<string, number>; tagged: number; albums: Map<number, number>; years: number[] };
   const byArtist = new Map<number, Gathered>();
   for (const t of tracks) {
     let g = byArtist.get(t.artist);
-    if (!g)
-      byArtist.set(
-        t.artist,
-        (g = { genres: new Map(), labels: new Map(), types: new Map(), years: [], durations: [], bpms: [] }),
-      );
-    for (const genre of t.genres) g.genres.set(genre, (g.genres.get(genre) ?? 0) + 1);
-    if (t.label != null) g.labels.set(t.label, (g.labels.get(t.label) ?? 0) + 1);
-    if (t.releaseType != null) g.types.set(t.releaseType, (g.types.get(t.releaseType) ?? 0) + 1);
+    if (!g) byArtist.set(t.artist, (g = { tags: new Map(), tagged: 0, albums: new Map(), years: [] }));
+    const keys = new Set<string>();
+    for (const value of t.genres) {
+      for (const name of splitGenreTag(value)) {
+        const key = genreKey(name);
+        if (!key) continue;
+        names.tag(key, name);
+        keys.add(key);
+      }
+    }
+    if (keys.size > 0) g.tagged++;
+    // A track's tags share it: two genres on one track are half each.
+    for (const key of keys) g.tags.set(key, (g.tags.get(key) ?? 0) + 1 / keys.size);
+    if (t.album != null) g.albums.set(t.album, (g.albums.get(t.album) ?? 0) + 1);
     if (t.year != null) g.years.push(t.year);
-    if (t.durationMs != null) g.durations.push(t.durationMs);
-    if (t.bpm != null) g.bpms.push(t.bpm);
   }
 
-  const means = [...byArtist].map(([artist, g]) => ({
-    artist,
-    g,
-    decade: mean(g.years.map((y) => Math.floor(y / 10) * 10)),
-    duration: mean(g.durations),
-    bpm: mean(g.bpms),
-  }));
-  const decadeRange = range(means.map((m) => m.decade));
-  const durationRange = range(means.map((m) => m.duration));
-  const bpmRange = range(means.map((m) => m.bpm));
-
-  // Dimensions 0-2 are the scalars; every genre, label and release type
-  // gets one after them as it's first seen.
-  const dims = new Map<string, number>();
-  const dim = (key: string) => {
-    let d = dims.get(key);
-    if (d == null) dims.set(key, (d = dims.size + 3));
-    return d;
+  const albumShares = new Map<number, Map<string, number>>();
+  const sharesOfAlbum = (album: number, genres: Genre[]) => {
+    let shares = albumShares.get(album);
+    if (!shares) albumShares.set(album, (shares = voteShares(genres, names)));
+    return shares;
   };
 
-  return means.map(({ artist, g, decade, duration, bpm }) => {
-    const entries: [number, number][] = [];
-    const scalar = (d: number, v: number) => v !== 0 && entries.push([d, v]);
-    scalar(0, scaled(decade, decadeRange) * WEIGHTS.decade);
-    scalar(1, scaled(duration, durationRange) * WEIGHTS.duration);
-    scalar(2, scaled(bpm, bpmRange) * WEIGHTS.bpm);
-    for (const [genre, share] of shares(g.genres)) entries.push([dim(`g:${genre}`), share * WEIGHTS.genre]);
-    for (const [label, share] of shares(g.labels)) entries.push([dim(`l:${label}`), share * WEIGHTS.label]);
-    for (const [type, share] of shares(g.types)) entries.push([dim(`t:${type}`), share * WEIGHTS.releaseType]);
-    entries.sort((a, b) => a[0] - b[0]);
-    const value = Float64Array.from(entries, ([, v]) => v);
-    // The decade most of its tracks are from, for "both 1970s".
-    const decades = new Map<number, number>();
-    for (const y of g.years) decades.set(Math.floor(y / 10) * 10, (decades.get(Math.floor(y / 10) * 10) ?? 0) + 1);
-    const topDecade = [...decades].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? null;
-    return {
+  const profiles: Profile[] = [];
+  for (const [artist, g] of byArtist) {
+    const lists: { shares: Map<string, number>; weight: number }[] = [];
+    const own = mb.artists.get(artist);
+    if (own) lists.push({ shares: voteShares(own, names), weight: 1 });
+    // Its albums', each by how many of its tracks are on it.
+    const albums: { shares: Map<string, number>; weight: number }[] = [];
+    for (const [album, count] of g.albums) {
+      const genres = mb.albums.get(album);
+      if (genres) albums.push({ shares: sharesOfAlbum(album, genres), weight: count });
+    }
+    if (albums.length > 0) lists.push({ shares: average(albums), weight: 1 });
+    const fromMusicBrainz = lists.filter((l) => l.shares.size > 0);
+    let shares: Map<string, number>;
+    if (fromMusicBrainz.length > 0) shares = average(fromMusicBrainz);
+    else if (g.tagged > 0) shares = new Map([...g.tags].map(([key, n]) => [key, n / g.tagged]));
+    else continue;
+
+    const years = g.years.sort((a, b) => a - b);
+    profiles.push({
       artist,
-      index: Int32Array.from(entries, ([d]) => d),
-      value,
-      norm: Math.hypot(...value),
-      genres: g.genres,
-      decade: topDecade,
-    };
-  });
-}
-
-function cosine(a: Profile, b: Profile): number {
-  if (a.norm === 0 || b.norm === 0) return 0;
-  let dot = 0;
-  let i = 0;
-  let j = 0;
-  while (i < a.index.length && j < b.index.length) {
-    const da = a.index[i]!;
-    const db = b.index[j]!;
-    if (da === db) dot += a.value[i++]! * b.value[j++]!;
-    else if (da < db) i++;
-    else j++;
+      shares,
+      middle: years.length > 0 ? quantile(years, 0.5) : null,
+      // The middle 80%, so one late live album doesn't stretch it.
+      span: years.length > 0 ? [quantile(years, 0.1), quantile(years, 0.9)] : null,
+    });
   }
-  return dot / (a.norm * b.norm);
+  return profiles;
 }
 
-/** What a pair has in common, in words: up to two genres, most shared
- *  first, and the decade if most of both's tracks are from the same one. */
-function sharedWords(a: Profile, b: Profile): string[] {
-  const genres = [...a.genres.keys()]
-    .filter((genre) => b.genres.has(genre))
-    .sort(
-      (x, y) =>
-        Math.min(b.genres.get(y)!, a.genres.get(y)!) - Math.min(b.genres.get(x)!, a.genres.get(x)!) ||
-        x.localeCompare(y),
-    )
-    .slice(0, 2);
-  return a.decade != null && a.decade === b.decade ? [...genres, `${a.decade}s`] : genres;
+/** How rare each genre is among the artists: 1 for one only two of them
+ *  have, falling with the log of how many do, to 0 at COMMON_SHARE of them. */
+export function rarity(holders: number, artists: number): number {
+  if (holders <= 2) return 1;
+  const common = artists * COMMON_SHARE;
+  if (common <= 2) return 0;
+  return Math.min(1, Math.max(0, Math.log(common / holders) / Math.log(common / 2)));
 }
 
-/** Each artist's closest NEIGHBOURS among those sharing a genre with it,
- *  at MIN_SCORE or more. A pair close to each other comes out twice, once
- *  each way. */
-export function computeSimilarArtists(tracks: TrackFeatures[]): SimilarArtist[] {
-  const profiles = buildProfiles(tracks);
+function rarities(profiles: Profile[]): Map<string, number> {
+  const holders = new Map<string, number>();
+  for (const p of profiles) for (const key of p.shares.keys()) holders.set(key, (holders.get(key) ?? 0) + 1);
+  return new Map([...holders].map(([key, count]) => [key, rarity(count, profiles.length)]));
+}
+
+/** The span both artists' years are in, when it can be said: the two
+ *  spans together if they cover YEARS_NAMED years or fewer, else their
+ *  decade if they're in one. */
+export function sharedYears(a: [number, number] | null, b: [number, number] | null): [number, number] | null {
+  if (!a || !b) return null;
+  const from = Math.min(a[0], b[0]);
+  const to = Math.max(a[1], b[1]);
+  if (to - from <= YEARS_NAMED) return [from, to];
+  const decade = Math.floor(from / 10) * 10;
+  return Math.floor(to / 10) * 10 === decade ? [decade, decade + 9] : null;
+}
+
+/** Each artist's closest NEIGHBOURS among those it shares a telling genre
+ *  with, whose shared genres reach MIN_GENRE_SCORE. A pair close to each
+ *  other comes out twice, once each way. `mb` is MusicBrainz's genres
+ *  (enrich/genres.ts's readMusicBrainzGenres). */
+export function computeSimilarArtists(
+  tracks: TrackFeatures[],
+  mb: MusicBrainzGenres = { artists: new Map(), albums: new Map() },
+): SimilarArtist[] {
+  const names = new Names();
+  const profiles = buildProfiles(tracks, mb, names);
+  const rarity = rarities(profiles);
+
+  // Only a genre at least as rare as the least score a pair needs can be
+  // what makes one: a pair whose shared genres are all commoner scores
+  // under it, since its shares add up to 1 at most. So only those genres
+  // put two artists up against each other.
   const byGenre = new Map<string, number[]>();
   profiles.forEach((p, i) => {
-    for (const genre of p.genres.keys()) {
-      const list = byGenre.get(genre) ?? [];
+    for (const key of p.shares.keys()) {
+      if (rarity.get(key)! < MIN_GENRE_SCORE) continue;
+      const list = byGenre.get(key) ?? [];
       list.push(i);
-      byGenre.set(genre, list);
+      byGenre.set(key, list);
     }
   });
 
-  const best: { other: number; score: number }[][] = profiles.map(() => []);
-  const keep = (i: number, other: number, score: number) => {
+  const best: { other: number; score: number; genres: number }[][] = profiles.map(() => []);
+  const keep = (i: number, other: number, score: number, genres: number) => {
     const list = best[i]!;
     if (list.length === NEIGHBOURS && score <= list[NEIGHBOURS - 1]!.score) return;
-    list.push({ other, score });
+    list.push({ other, score, genres });
     list.sort((x, y) => y.score - x.score || profiles[x.other]!.artist - profiles[y.other]!.artist);
     if (list.length > NEIGHBOURS) list.pop();
   };
 
   const seen = new Uint8Array(profiles.length);
   for (let i = 0; i < profiles.length; i++) {
+    const a = profiles[i]!;
     const candidates: number[] = [];
-    for (const genre of profiles[i]!.genres.keys()) {
-      for (const j of byGenre.get(genre)!) {
+    for (const key of a.shares.keys()) {
+      for (const j of byGenre.get(key) ?? []) {
         if (j <= i || seen[j]) continue;
         seen[j] = 1;
         candidates.push(j);
@@ -202,10 +256,18 @@ export function computeSimilarArtists(tracks: TrackFeatures[]): SimilarArtist[] 
     }
     for (const j of candidates) {
       seen[j] = 0;
-      const score = cosine(profiles[i]!, profiles[j]!);
-      if (score < MIN_SCORE) continue;
-      keep(i, j, score);
-      keep(j, i, score);
+      const b = profiles[j]!;
+      let genres = 0;
+      for (const [key, share] of a.shares) {
+        const other = b.shares.get(key);
+        if (other != null) genres += rarity.get(key)! * Math.min(share, other);
+      }
+      if (genres < MIN_GENRE_SCORE) continue;
+      const close =
+        a.middle != null && b.middle != null ? Math.max(0, 1 - Math.abs(a.middle - b.middle) / YEARS_APART) : 0;
+      const score = genres + YEAR_WEIGHT * close;
+      keep(i, j, score, genres);
+      keep(j, i, score, genres);
     }
   }
 
@@ -214,24 +276,41 @@ export function computeSimilarArtists(tracks: TrackFeatures[]): SimilarArtist[] 
     const a = profiles[i]!;
     for (const { other, score } of list) {
       const b = profiles[other]!;
-      out.push({ artist: a.artist, other: b.artist, score: Math.round(score * 1e4) / 1e4, shared: sharedWords(a, b) });
+      out.push({
+        artist: a.artist,
+        other: b.artist,
+        score: Math.round(score * 1e4) / 1e4,
+        shared: reason(a, b, rarity, names),
+      });
     }
   });
   return out;
 }
 
+/** Why a pair matches: the shared genres that tell most, the first and a
+ *  second if it tells at least a third as much, and their years. */
+function reason(a: Profile, b: Profile, rarity: Map<string, number>, names: Names): AlikeReason {
+  const telling = [...a.shares]
+    .flatMap(([key, share]) => {
+      const other = b.shares.get(key);
+      return other == null ? [] : [{ key, weight: rarity.get(key)! * Math.min(share, other) }];
+    })
+    .sort((x, y) => y.weight - x.weight || x.key.localeCompare(y.key));
+  const top = telling[0]?.weight ?? 0;
+  const genres = telling
+    .filter((g, i) => i === 0 || g.weight >= top / 3)
+    .slice(0, 2)
+    .map((g) => names.of(g.key));
+  return { genres, years: sharedYears(a.span, b.span) };
+}
+
 /** The features of every track with a file by one of `yours`, filed under
  *  its first credited artist, as the similarity vectors file it. */
 export function readTrackFeatures(db: Database, yours: Set<number>, edges: LibraryEdges): TrackFeatures[] {
-  const label = new Map<number, number>();
-  for (const [rec, l] of edges.labels) if (!label.has(rec)) label.set(rec, l);
   // One file per recording, the lowest id, as similarity.ts picks it.
   const rows = db
-    .prepare(
-      `SELECT f.recording_node_id, f.genre, f.release_type, f.duration_ms, f.bpm, MIN(f.id)
-         FROM files f GROUP BY f.recording_node_id`,
-    )
-    .values() as [number, string | null, string | null, number | null, number | null][];
+    .prepare("SELECT f.recording_node_id, f.genre, MIN(f.id) FROM files f GROUP BY f.recording_node_id")
+    .values() as [number, string | null][];
   const tracks: TrackFeatures[] = [];
   // Most of a library's tracks share a handful of genre tags, so each is
   // parsed once.
@@ -241,7 +320,8 @@ export function readTrackFeatures(db: Database, yours: Set<number>, edges: Libra
     let genres = parsed.get(genre);
     if (!genres) {
       try {
-        genres = (JSON.parse(genre) as string[]).map((g) => String(g).trim().toLowerCase()).filter(Boolean);
+        const value = JSON.parse(genre) as unknown;
+        genres = Array.isArray(value) ? value.map((g) => String(g).trim()).filter(Boolean) : [];
       } catch {
         genres = [];
       }
@@ -249,18 +329,14 @@ export function readTrackFeatures(db: Database, yours: Set<number>, edges: Libra
     }
     return genres;
   };
-  for (const [rec, genre, releaseType, durationMs, bpm] of rows) {
+  for (const [rec, genre] of rows) {
     const artist = edges.firstPerformer.get(rec);
     if (artist == null || !yours.has(artist)) continue;
-    const genres = genresOf(genre);
     tracks.push({
       artist,
-      genres,
-      label: label.get(rec) ?? null,
-      releaseType,
+      album: edges.albumOf.get(rec) ?? null,
+      genres: genresOf(genre),
       year: edges.yearOf.get(rec) ?? null,
-      durationMs,
-      bpm,
     });
   }
   return tracks;
