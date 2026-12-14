@@ -2,13 +2,16 @@ import {
   ByteVector,
   Id3v2FrameClassType,
   Id3v2FrameIdentifiers,
+  Id3v2Tag,
+  Id3v2TagHeaderFlags,
   Id3v2TextInformationFrame,
   Id3v2UniqueFileIdentifierFrame,
   Id3v2UserTextInformationFrame,
   StringType,
   TagTypes,
+  WaveFileSettings,
 } from "node-taglib-sharp";
-import type { CombinedTag, FlacTag, Id3v2Tag, Mpeg4AppleTag, Tag } from "node-taglib-sharp";
+import type { CombinedTag, FlacTag, InfoTag, Mpeg4AppleTag, Tag } from "node-taglib-sharp";
 import path from "node:path";
 
 // The write-back API's field vocabulary, mapped onto TagLib#'s tag-agnostic
@@ -57,7 +60,7 @@ export type TagFields = {
   mbAlbumArtistIds?: string[];
 };
 
-export type AudioFormat = "flac" | "mp3" | "mp4";
+export type AudioFormat = "flac" | "mp3" | "mp4" | "wav";
 
 // Matches scan/walk.ts's AUDIO_EXTENSIONS for the extensions this actually
 // recognizes as MP3/MP4 containers (.m4a is the real-world extension for
@@ -68,12 +71,13 @@ export function detectFormat(filePath: string): AudioFormat {
   if (lower.endsWith(".flac")) return "flac";
   if (lower.endsWith(".mp3")) return "mp3";
   if (lower.endsWith(".m4a") || lower.endsWith(".mp4")) return "mp4";
-  throw new Error(`tag write-back only supports FLAC, MP3, and MP4/M4A files, got: ${filePath}`);
+  if (lower.endsWith(".wav")) return "wav";
+  throw new Error(`tag write-back only supports FLAC, MP3, MP4/M4A and WAV files, got: ${filePath}`);
 }
 
 // The containers scan/walk.ts picks up that detectFormat refuses, by the
 // name a person knows them by. Ogg covers Vorbis and Opus alike.
-const UNWRITABLE_NAMES: Record<string, string> = { ".ogg": "Ogg", ".oga": "Ogg", ".opus": "Opus", ".wav": "WAV", ".ape": "APE" };
+const UNWRITABLE_NAMES: Record<string, string> = { ".ogg": "Ogg", ".oga": "Ogg", ".opus": "Opus", ".ape": "APE" };
 
 /** Why a file can't take a tag write, in words the review shows beside its
  *  name, or null when it can (issue #464). */
@@ -84,7 +88,7 @@ export function unwritableReason(filePath: string): string | null {
   } catch {
     const ext = path.extname(filePath).toLowerCase();
     const name = UNWRITABLE_NAMES[ext] ?? (ext ? ext.slice(1).toUpperCase() : "these");
-    return `Legato can't write tags to ${name} files yet, only FLAC, MP3 and M4A`;
+    return `Legato can't write tags to ${name} files yet, only FLAC, MP3, M4A and WAV`;
   }
 }
 
@@ -100,12 +104,15 @@ function xiphComment(tag: Tag): FlacTag["xiphComment"] {
 // block yet has no Id3v2Tag until one is created. getTag() only looks;
 // createTag() is the (also public) TagLib# entry point that actually adds
 // one. Read paths must never create a block just by looking at a file, so
-// the two are kept separate rather than always-create.
+// the two are kept separate rather than always-create. A WAV's ID3v2 tag is
+// handed to the MP3 code below on its own (#682), so a bare tag is its own.
 function existingId3v2Tag(tag: Tag): Id3v2Tag | undefined {
+  if (tag instanceof Id3v2Tag) return tag;
   return (tag as unknown as CombinedTag).getTag<Id3v2Tag>(TagTypes.Id3v2);
 }
 
 function getOrCreateId3v2Tag(tag: Tag): Id3v2Tag {
+  if (tag instanceof Id3v2Tag) return tag;
   const combined = tag as unknown as CombinedTag;
   return combined.getTag<Id3v2Tag>(TagTypes.Id3v2) ?? (combined.createTag(TagTypes.Id3v2, false) as Id3v2Tag);
 }
@@ -264,6 +271,119 @@ function writeMbIds(tag: Tag, changes: TagFields, format: AudioFormat): void {
   }
 }
 
+// Issue #682: WAV. TagLib#'s RiffFile holds an `id3 ` chunk, a LIST/INFO
+// chunk and two video tags (DivX, MovieID) as one combined tag, and on
+// saving rewrites only those chunks, leaving every other one (bext, fmt,
+// data, a DAW's own) as it was. Picard, foobar2000, Mp3tag and
+// music-metadata all read the `id3 ` chunk, and music-metadata prefers it to
+// INFO field by field, so it carries everything, in the frames an MP3 gets.
+// INFO is written beside it for the players that read nothing else.
+//
+// INFO isn't written through TagLib#'s named properties: its InfoTag puts
+// the artist in ISTR, the album artist in IART, the album in DIRC and the
+// track in IPRT, while music-metadata, Windows and most players read the
+// artist from IART, the album from IPRD and the track from ITRK. So the six
+// fields are set by their IDs, as music-metadata's RiffInfoTagMap reads them.
+const INFO_IDS = { title: "INAM", artist: "IART", album: "IPRD", trackNo: "ITRK", year: "ICRD", genre: "IGNR" } as const;
+
+// By default RiffFile gives a WAV a tag of every kind it lacks as it opens
+// it, each a copy of the tags it has (INFO's NUL-ended text in the ID3v2
+// tag, say), and saves them all, DivX and MovieID chunks included. So a WAV
+// opens with only the tags it has, and the ID3v2 and INFO tags are made
+// here when there's something to put in them. Only tagwrite opens WAVs
+// through TagLib#, and every path that does imports this module.
+WaveFileSettings.defaultTagTypes = TagTypes.None;
+
+function infoTagOf(tag: Tag): InfoTag | undefined {
+  return (tag as unknown as CombinedTag).getTag<InfoTag>(TagTypes.RiffInfo);
+}
+
+// INFO text says nothing of its encoding. It's written in UTF-8, as ffmpeg
+// writes it: ffmpeg, and every player built on it, reads INFO as UTF-8 and
+// takes it over the `id3 ` chunk's value, so Latin-1 would turn "Björk" into
+// "Bj�rk" there. music-metadata, TagLib and Picard read the `id3 ` chunk
+// first, so they have it right whatever INFO says; a reader of INFO alone
+// that takes it as Latin-1 sees "BjÃ¶rk", and plain ASCII is the same
+// either way. Each value ends in a NUL, as the RIFF spec's ZSTR does.
+//
+// Read, it's taken as Latin-1, which is what music-metadata does without a
+// CSET chunk, so a field only INFO has reads here as the scan read it.
+function infoBytes(value: string): ByteVector {
+  return ByteVector.concatenate(ByteVector.fromString(value, StringType.UTF8), 0);
+}
+
+function infoText(info: InfoTag, id: string): string {
+  const value = info.getValues(id)[0];
+  if (!value) return "";
+  return Buffer.from(value.toByteArray()).toString("latin1").replace(/\0+$/, "").trim();
+}
+
+function infoNumber(info: InfoTag, ...ids: string[]): number {
+  for (const id of ids) {
+    const value = Number.parseInt(infoText(info, id), 10);
+    if (value > 0) return value;
+  }
+  return 0;
+}
+
+// What music-metadata reads from a WAV: each field from the `id3 ` chunk,
+// or from INFO where the ID3v2 tag hasn't got it. A revert writes these
+// back, so a WAV whose title was only in INFO gets that title back.
+function readWavFields(tag: Tag): Required<TagFields> {
+  const own = readFields(existingId3v2Tag(tag) ?? Id3v2Tag.fromEmpty(), "mp3");
+  const info = infoTagOf(tag);
+  if (!info) return own;
+  const artist = infoText(info, INFO_IDS.artist);
+  const genre = infoText(info, INFO_IDS.genre);
+  return {
+    ...own,
+    title: own.title || infoText(info, INFO_IDS.title),
+    artist: own.artist || artist,
+    performers: own.performers.length > 0 ? own.performers : artist ? [artist] : [],
+    album: own.album || infoText(info, INFO_IDS.album),
+    trackNo: own.trackNo || infoNumber(info, INFO_IDS.trackNo, "IPRT"),
+    year: own.year || Math.max(0, Number.parseInt(infoText(info, INFO_IDS.year).slice(0, 4), 10) || 0),
+    genre: own.genre.length > 0 ? own.genre : genre ? [genre] : [],
+  };
+}
+
+// A tag Legato adds is ID3v2.4. TagLib# gives a new one a footer, which
+// belongs to a tag at the end of a file rather than one in a chunk, so it's
+// left off. A WAV that already has a tag keeps its version, as an MP3 does.
+function writeWavFields(tag: Tag, changes: TagFields): void {
+  const id3 = getOrCreateId3v2Tag(tag);
+  id3.flags &= ~Id3v2TagHeaderFlags.FooterPresent;
+  writeFields(id3, changes, "mp3");
+
+  // Only the INFO fields an edit touched, each as the ID3v2 tag now has it,
+  // so INFO a DAW or another tagger wrote is otherwise left as it was. An
+  // empty value takes the field out.
+  const now = readFields(id3, "mp3");
+  const values: [string, string][] = [];
+  if (changes.title !== undefined) values.push([INFO_IDS.title, now.title]);
+  if (changes.artist !== undefined || changes.performers !== undefined) values.push([INFO_IDS.artist, now.artist]);
+  if (changes.album !== undefined) values.push([INFO_IDS.album, now.album]);
+  if (changes.trackNo !== undefined) values.push([INFO_IDS.trackNo, now.trackNo > 0 ? String(now.trackNo) : ""]);
+  if (changes.year !== undefined) values.push([INFO_IDS.year, now.year > 0 ? String(now.year) : ""]);
+  if (changes.genre !== undefined) values.push([INFO_IDS.genre, now.genre.join("; ")]);
+
+  const combined = tag as unknown as CombinedTag;
+  let info = infoTagOf(tag);
+  for (const [id, value] of values) {
+    if (!info && value === "") continue;
+    info ??= combined.createTag(TagTypes.RiffInfo, false) as InfoTag;
+    // IPRT is the track to TagLib and music-metadata alike; one a file
+    // already has follows ITRK rather than contradicting it.
+    for (const field of id === INFO_IDS.trackNo && info.getValues("IPRT").length > 0 ? [id, "IPRT"] : [id]) {
+      if (value === "") info.removeValue(field);
+      else info.setValues(field, [infoBytes(value)]);
+    }
+  }
+
+  // INFO with nothing left in it goes, rather than staying an empty chunk.
+  if (info?.isEmpty) combined.removeTags(TagTypes.RiffInfo);
+}
+
 // bpm/label/releaseType are handled per format below rather than through a
 // single shared code path — verified against what music-metadata (this
 // app's own tag reader) actually reads back for each container, not
@@ -304,7 +424,12 @@ function writeMbIds(tag: Tag, changes: TagFields, format: AudioFormat): void {
 // they're the raw fields music-metadata maps: Vorbis ARTISTS, PRODUCER and
 // ENGINEER; ID3v2's TXXX:ARTISTS and its involved-people list (above); and
 // MP4's ----:com.apple.iTunes:ARTISTS, PRODUCER and ENGINEER atoms.
+//
+// Issue #682: a WAV carries the MP3's ID3v2 tag in an `id3 ` chunk, so it
+// reads and writes through the MP3 code above with that tag on its own, and
+// RIFF INFO beside it (below).
 export function readFields(tag: Tag, format: AudioFormat): Required<TagFields> {
+  if (format === "wav") return readWavFields(tag);
   const base = {
     title: tag.title ?? "",
     artist: performerLines(tag, format)[0] ?? "",
@@ -364,6 +489,10 @@ export function readFields(tag: Tag, format: AudioFormat): Required<TagFields> {
 }
 
 export function writeFields(tag: Tag, changes: TagFields, format: AudioFormat): void {
+  if (format === "wav") {
+    writeWavFields(tag, changes);
+    return;
+  }
   if (changes.title !== undefined) tag.title = changes.title;
   if (changes.performers !== undefined) tag.performers = changes.performers;
   if (changes.artist !== undefined) tag.performers = withFirstPerformer(tag, format, changes.artist);
@@ -414,13 +543,14 @@ export function writeFields(tag: Tag, changes: TagFields, format: AudioFormat): 
 // "----" atoms namespaced under a mean/name pair (same mechanism LABEL
 // uses above), and ID3v2 has no free-form text frame of its own — TXXX is
 // the standard mechanism for exactly this, a text frame keyed by a
-// caller-chosen description rather than a fixed 4-character ID.
+// caller-chosen description rather than a fixed 4-character ID. A WAV's
+// marker is in its ID3v2 tag, as an MP3's is.
 export function getWriteMarker(tag: Tag, format: AudioFormat): string | null {
   if (format === "flac") {
     return xiphComment(tag).getFieldFirstValue(WRITE_MARKER_FIELD) || null;
   }
 
-  if (format === "mp3") {
+  if (format === "mp3" || format === "wav") {
     const id3 = existingId3v2Tag(tag);
     if (!id3) return null;
     const frame = findUserTextFrame(id3, WRITE_MARKER_FIELD);
@@ -436,7 +566,7 @@ export function setWriteMarker(tag: Tag, format: AudioFormat, writeId: string): 
     return;
   }
 
-  if (format === "mp3") {
+  if (format === "mp3" || format === "wav") {
     const id3 = getOrCreateId3v2Tag(tag);
     let frame = findUserTextFrame(id3, WRITE_MARKER_FIELD);
     if (!frame) {

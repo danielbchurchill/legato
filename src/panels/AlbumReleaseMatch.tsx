@@ -335,7 +335,7 @@ function TrackList({ label, count, status, children }: { label: string; count: n
 
 const KEPT_SHOWN = 8
 
-/* The files the writer can't write (a WAV, an Ogg), whose matches are kept
+/* The files the writer can't write (an Ogg, an APE), whose matches are kept
  * in Legato alone, by why. */
 function KeptInLegato({ files }: { files: ReleaseReview['writes']['skipped'] }) {
   if (files.length === 0) return null

@@ -55,9 +55,10 @@ describe("computeDiff", () => {
   });
 
   it("rejects an unsupported format rather than silently doing nothing", () => {
-    // .wav, not .mp3 — MP3 is a supported format now (see writer.mp3.spec.ts),
-    // so this needs a genuinely unsupported extension to still prove the point.
-    expect(() => computeDiff("/fake/path.wav", { title: "x" })).toThrow(/FLAC/);
+    // .ogg, not .mp3 or .wav — both are supported formats now (see
+    // writer.mp3.spec.ts and writer.wav.spec.ts), so this needs a genuinely
+    // unsupported extension to still prove the point.
+    expect(() => computeDiff("/fake/path.ogg", { title: "x" })).toThrow(/FLAC/);
   });
 });
 
@@ -89,7 +90,7 @@ describe("applyTagWrite", () => {
   });
 
   it("rejects an unsupported format without touching anything", async () => {
-    await expect(applyTagWrite("/fake/path.wav", { title: "x" })).rejects.toThrow(/FLAC/);
+    await expect(applyTagWrite("/fake/path.ogg", { title: "x" })).rejects.toThrow(/FLAC/);
   });
 });
 

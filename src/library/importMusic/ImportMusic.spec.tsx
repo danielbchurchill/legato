@@ -368,12 +368,12 @@ describe('ImportMusic', () => {
     }
 
     it('says how many before anything is copied, and copies anyway once asked to', async () => {
-      daysHolds(['01.flac', '02.flac', '03.wav', 'cover.jpg'])
+      daysHolds(['01.flac', '02.flac', '03.ape', 'cover.jpg'])
       await openWith(['/Users/someone/Downloads'])
       expect(text()).not.toContain('new names')
       await renameDays('All Hail West Texas')
       expect(text()).toContain(
-        "1 of its 3 tracks is a WAV file, and Legato can't write new names into that yet, so the library would file it under the old names, apart from the rest.",
+        "1 of its 3 tracks is an APE file, and Legato can't write new names into that yet, so the library would file it under the old names, apart from the rest.",
       )
       expect(text()).toContain("A renamed album holds tracks that can't take its new names.")
       expect(text()).not.toContain("renamed: the copies' tags will carry these names")
@@ -409,12 +409,12 @@ describe('ImportMusic', () => {
     })
 
     it('asks again after a second rename, and not for an album that was unticked', async () => {
-      daysHolds(['01.flac', '02.wav'])
+      daysHolds(['01.flac', '02.ogg'])
       await openWith(['/Users/someone/Downloads'])
       await renameDays('All Hail West Texas')
       await act(async () => button('copy anyway').click())
       await renameDays('Tallahassee')
-      expect(text()).toContain('1 of its 2 tracks is a WAV file')
+      expect(text()).toContain('1 of its 2 tracks is an Ogg file')
       expect(button('copy 2 albums').disabled).toBe(true)
 
       const box = document.querySelector('[aria-label="Add The Mountain Goats – Tallahassee"]') as HTMLElement
@@ -474,15 +474,17 @@ describe('the helpers', () => {
     const files = (...names: [string, boolean][]) =>
       names.map(([path, onServer]) => ({ path, target: `A/B/${path}`, size: 1, onServer }))
     const renamed = (list: ReturnType<typeof files>) => ({ ...album('B', 'A', 'B', 1), retag: { album: 'C' }, files: list })
-    expect(keepingOldNames(renamed(files(['01.FLAC', false], ['02.Wav', false], ['03.ape', false], ['04.ogg', true])))).toEqual({
+    expect(keepingOldNames(renamed(files(['01.FLAC', false], ['02.Ogg', false], ['03.ape', false], ['04.ogg', true])))).toEqual({
       tracks: 2,
       of: 3,
-      formats: ['APE', 'WAV'],
+      formats: ['APE', 'Ogg'],
     })
+    // A WAV takes the new names now (#682), as FLAC, MP3 and M4A do.
+    expect(keepingOldNames(renamed(files(['01.flac', false], ['02.wav', false], ['03.WAV', false])))).toBeNull()
     // Not a track (.opus, .aiff, art) or not renamed: nothing to say.
     expect(keepingOldNames(renamed(files(['01.flac', false], ['02.opus', false], ['cover.jpg', false])))).toBeNull()
-    expect(keepingOldNames({ ...album('B', 'A', 'B', 1), files: files(['01.wav', false]) })).toBeNull()
-    expect(keepingOldNames({ ...renamed(files(['01.wav', false])), retag: null })).toBeNull()
+    expect(keepingOldNames({ ...album('B', 'A', 'B', 1), files: files(['01.ogg', false]) })).toBeNull()
+    expect(keepingOldNames({ ...renamed(files(['01.ogg', false])), retag: null })).toBeNull()
   })
 
   it('sizes in decimal units', () => {

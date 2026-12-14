@@ -23,7 +23,7 @@ const { recompute } = await import("../recompute.js");
 // Issue #464, end to end: real files scanned into a database, edited
 // through the routes the details panel uses, written, and read back.
 
-let templates: { flac: string; wav: string };
+let templates: { flac: string; wav: string; ogg: string };
 // Set before ffmpeg makes the templates in it, so afterAll removes it even
 // when that fails, and doesn't fail again itself (#509).
 let templateDir: string | undefined;
@@ -40,7 +40,7 @@ beforeAll(() => {
     runFfmpeg(["-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", ...extra, out]);
     return out;
   };
-  templates = { flac: make("t.flac"), wav: make("t.wav") };
+  templates = { flac: make("t.flac"), wav: make("t.wav"), ogg: make("t.ogg", ["-c:a", "libopus"]) };
 });
 
 afterAll(() => {
@@ -80,10 +80,11 @@ async function addTracks(count: number, tags: (n: number) => TagFields): Promise
   return tracks;
 }
 
-// A WAV the writer can't take, tagged through ffmpeg's RIFF INFO chunk.
-async function addWav(name: string, tags: { title: string; artist: string; album: string }): Promise<Track> {
-  const file = path.join(dir, `${name}.wav`);
-  runFfmpeg(["-i", templates.wav, ...Object.entries(tags).flatMap(([k, v]) => ["-metadata", `${k}=${v}`]), "-c", "copy", file]);
+// A file tagged by ffmpeg rather than the writer: a WAV in its RIFF INFO
+// chunk alone, or an Opus file in an Ogg, which the writer can't take.
+async function addTagged(format: "wav" | "ogg", name: string, tags: { title: string; artist: string; album: string }): Promise<Track> {
+  const file = path.join(dir, `${name}.${format}`);
+  runFfmpeg(["-i", templates[format], ...Object.entries(tags).flatMap(([k, v]) => ["-metadata", `${k}=${v}`]), "-c", "copy", file]);
   await scanFile(db, rootId, file);
   return trackAt(file);
 }
@@ -386,21 +387,35 @@ describe("editing an album", () => {
 
   it("skips the files the writer can't write, names them, and writes the rest", async () => {
     const flac = await addTrack("a", { title: "One", artist: "Low", album: "Things We Lost" });
-    const wav = await addWav("b", { title: "Two", artist: "Low", album: "Things We Lost" });
+    const ogg = await addTagged("ogg", "b", { title: "Two", artist: "Low", album: "Things We Lost" });
     const albumId = linked(flac.recordingId, "appears_on")[0]!.id;
-    expect(linked(wav.recordingId, "appears_on")[0]!.id).toBe(albumId);
+    expect(linked(ogg.recordingId, "appears_on")[0]!.id).toBe(albumId);
 
     const { review: r, approved } = await edit(albumId, { album: "Things We Lost in the Fire" });
     expect(r.fileCount).toBe(1);
     expect(r.skipped).toEqual([
-      { fileId: wav.fileId, path: wav.path, reason: "Legato can't write tags to WAV files yet, only FLAC, MP3 and M4A" },
+      { fileId: ogg.fileId, path: ogg.path, reason: "Legato can't write tags to Ogg files yet, only FLAC, MP3, M4A and WAV" },
     ]);
     expect(approved.written).toBe(1);
 
     expect((await parseFile(flac.path)).common.album).toBe("Things We Lost in the Fire");
     expect(linked(flac.recordingId, "appears_on")).toEqual([{ id: albumId, title: "Things We Lost in the Fire" }]);
-    // The WAV still says the old title, and its old keys (#465's
+    // The Ogg still says the old title, and its old keys (#465's
     // release_keys) still lead to the album, so it stays on it.
+    expect(linked(ogg.recordingId, "appears_on")).toEqual([{ id: albumId, title: "Things We Lost in the Fire" }]);
+  });
+
+  // Issue #682: a WAV takes an edit like the rest, its other tags kept.
+  it("writes a WAV tagged in RIFF INFO alone, with the album's other files", async () => {
+    const flac = await addTrack("a", { title: "One", artist: "Low", album: "Things We Lost" });
+    const wav = await addTagged("wav", "b", { title: "Two", artist: "Low", album: "Things We Lost" });
+    const albumId = linked(flac.recordingId, "appears_on")[0]!.id;
+    expect(linked(wav.recordingId, "appears_on")[0]!.id).toBe(albumId);
+
+    const { review: r, approved } = await edit(albumId, { album: "Things We Lost in the Fire" });
+    expect(r).toMatchObject({ fileCount: 2, skipped: [] });
+    expect(approved.written).toBe(2);
+    expect((await parseFile(wav.path)).common).toMatchObject({ title: "Two", artist: "Low", album: "Things We Lost in the Fire" });
     expect(linked(wav.recordingId, "appears_on")).toEqual([{ id: albumId, title: "Things We Lost in the Fire" }]);
   });
 });
@@ -546,6 +561,26 @@ describe("reviewing and reverting", () => {
     await app.inject({ method: "POST", url: `/api/v1/tag-writes/${id}/revert` });
     expect(db.prepare("SELECT label FROM files WHERE id = ?").get(track.fileId)).toEqual({ label: null });
     expect(linked(track.recordingId, "released_on")).toEqual([]);
+  });
+
+  it("fills a WAV's gap the same way, and reverts it", async () => {
+    const wav = await addTagged("wav", "w", { title: "T", artist: "Low", album: "A" });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/tag-writes",
+      payload: { fileId: wav.fileId, changes: { label: "Apple", releaseDate: "1970" } },
+    });
+    const id = created.json().id as number;
+    await app.inject({ method: "POST", url: `/api/v1/tag-writes/${id}/approve` });
+    expect(db.prepare("SELECT label, release_date FROM files WHERE id = ?").get(wav.fileId)).toEqual({
+      label: "Apple",
+      release_date: "1970",
+    });
+    expect((await parseFile(wav.path)).common).toMatchObject({ title: "T", labels: ["Apple"], originalDate: "1970" });
+
+    await app.inject({ method: "POST", url: `/api/v1/tag-writes/${id}/revert` });
+    expect(db.prepare("SELECT label FROM files WHERE id = ?").get(wav.fileId)).toEqual({ label: null });
+    expect((await parseFile(wav.path)).common.labels).toBeUndefined();
   });
 
   it("carries the node over when Library health approves an edit's writes one at a time", async () => {

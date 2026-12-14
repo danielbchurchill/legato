@@ -67,6 +67,7 @@ beforeAll(() => {
     flac3: make("3.flac", 3),
     mp3: make("2.mp3", 2),
     m4a: make("3.m4a", 3, ["-c:a", "aac"]),
+    wav: make("4.wav", 2),
   };
 });
 
@@ -105,11 +106,11 @@ async function scanned(file: string): Promise<Track> {
   return { fileId: row.id, recordingId: row.recording_node_id, path: file };
 }
 
-// A WAV, which tag write-back leaves out. ffmpeg writes its RIFF INFO
-// title, album and artist, which is what music-metadata reads; it has no
+// An Opus file in an Ogg, which tag write-back leaves out. ffmpeg writes
+// its title, album and artist, which is what music-metadata reads; it has no
 // track number, so it's placed by its title.
-async function addWav(title: string, seconds: number): Promise<Track> {
-  const file = path.join(dir, "Abbey Road", `${title}.wav`);
+async function addOgg(title: string, seconds: number): Promise<Track> {
+  const file = path.join(dir, "Abbey Road", `${title}.ogg`);
   mkdirSync(path.dirname(file), { recursive: true });
   runFfmpeg([
     "-f",
@@ -117,6 +118,7 @@ async function addWav(title: string, seconds: number): Promise<Track> {
     "-i",
     `sine=frequency=440:duration=${seconds}`,
     ...["-metadata", `title=${title}`, "-metadata", "album=Abbey Road", "-metadata", "artist=The Beatles"],
+    ...["-c:a", "libopus"],
     file,
   ]);
   return scanned(file);
@@ -387,20 +389,22 @@ describe("applying a release set by hand", () => {
     });
   });
 
-  it("writes and reads back the IDs on MP3 and M4A as well as FLAC", async () => {
+  it("writes and reads back the IDs on MP3, M4A and WAV as well as FLAC", async () => {
     const tracks = [
       await addTrack("01", templates.flac1!, { title: "Come Together", trackNo: 1 }),
       await addTrack("02", templates.mp3!, { title: "Something", trackNo: 2 }),
       await addTrack("03", templates.m4a!, { title: "Maxwell's Silver Hammer", trackNo: 3 }),
+      await addTrack("04", templates.wav!, { title: "Oh! Darling", trackNo: 4 }),
     ];
-    const detail = release(RELEASE, [THREE]);
+    const detail = release(RELEASE, [[...THREE, ["Oh! Darling", 2]]]);
     mocked(mbClient.fetchReleaseDetail).mockResolvedValueOnce(detail);
     const reviewed = (await review(RELEASE)).json();
-    expect(reviewed.writes.formats.sort()).toEqual(["FLAC", "M4A", "MP3"]);
+    expect(reviewed.writes.formats.sort()).toEqual(["FLAC", "M4A", "MP3", "WAV"]);
+    expect(reviewed.writes.skipped).toEqual([]);
 
     const applied = (await apply(reviewed.token)).json();
 
-    expect(applied).toEqual({ placed: 3, written: 3, failed: [], notReadBack: [] });
+    expect(applied).toEqual({ placed: 4, written: 4, failed: [], notReadBack: [] });
     for (const [i, track] of tracks.entries()) {
       const { common } = await parseFile(track.path);
       expect([common.mbRecordingId, common.mbReleaseId, common.mbReleaseGroupId, common.mbAlbumArtistId]).toEqual([
@@ -414,7 +418,7 @@ describe("applying a release set by hand", () => {
 
   it("keeps the match of a file in a format it can't write in the database alone, and the review names it", async () => {
     await addTrack("01", templates.flac1!, { title: "Come Together", trackNo: 1 });
-    const wav = await addWav("Something", 2);
+    const ogg = await addOgg("Something", 2);
     const detail = release(RELEASE, [THREE]);
     mocked(mbClient.fetchReleaseDetail).mockResolvedValueOnce(detail);
 
@@ -423,46 +427,46 @@ describe("applying a release set by hand", () => {
     expect(reviewed.writes.fileCount).toBe(1);
     expect(reviewed.writes.skipped).toEqual([
       {
-        fileId: wav.fileId,
-        path: wav.path,
-        reason: "Legato can't write tags to WAV files yet, only FLAC, MP3 and M4A, so its match is kept in Legato alone",
+        fileId: ogg.fileId,
+        path: ogg.path,
+        reason: "Legato can't write tags to Ogg files yet, only FLAC, MP3, M4A and WAV, so its match is kept in Legato alone",
       },
     ]);
     const applied = (await apply(reviewed.token)).json();
     expect(applied).toMatchObject({ placed: 2, written: 1 });
-    expect(recordingOf(wav).mbid).toBe(detail.tracks[1]!.recordingMbid);
-    expect(db.prepare("SELECT recording_mbid FROM matches_by_hand WHERE file_id = ?").get(wav.fileId)).toEqual({
+    expect(recordingOf(ogg).mbid).toBe(detail.tracks[1]!.recordingMbid);
+    expect(db.prepare("SELECT recording_mbid FROM matches_by_hand WHERE file_id = ?").get(ogg.fileId)).toEqual({
       recording_mbid: detail.tracks[1]!.recordingMbid,
     });
-    expect(db.prepare("SELECT COUNT(*) AS n FROM tag_writes WHERE file_id = ?").get(wav.fileId)).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM tag_writes WHERE file_id = ?").get(ogg.fileId)).toEqual({ n: 0 });
   });
 
   it("survives a rescan, and no automatic match replaces it", async () => {
     const tracks = await addAlbum();
-    const wav = await addWav("Oh! Darling", 2);
+    const ogg = await addOgg("Oh! Darling", 2);
     const detail = release(RELEASE, [[...THREE, ["Oh! Darling", 2]]]);
     await reviewAndApply(detail);
-    const chosen = [...tracks, wav].map((t) => recordingOf(t).mbid);
+    const chosen = [...tracks, ogg].map((t) => recordingOf(t).mbid);
     expect(chosen).toEqual(detail.tracks.map((t) => t.recordingMbid));
 
     // Another tagger writes a different recording ID into one file, and the
-    // WAV is touched: both are read again.
+    // Ogg is touched: both are read again.
     await applyTagWrite(tracks[0]!.path, { mbRecordingId: "5b11f4ce-a62d-471e-81fc-a69a8278c7da" });
     const later = new Date(Date.now() + 60_000);
-    utimesSync(wav.path, later, later);
+    utimesSync(ogg.path, later, later);
     expect(await scanFile(db, rootId, tracks[0]!.path)).toBe("updated");
-    expect(await scanFile(db, rootId, wav.path)).toBe("updated");
-    expect([...tracks, wav].map((t) => recordingOf(t).mbid)).toEqual(chosen);
+    expect(await scanFile(db, rootId, ogg.path)).toBe("updated");
+    expect([...tracks, ogg].map((t) => recordingOf(t).mbid)).toEqual(chosen);
 
     // An automatic match, from a lookup queued before the decision or a
     // candidate MusicBrainz offers now, changes nothing.
     applyMatch(db, recordingOf(tracks[1]!).id, "6c22a5d0-0000-4000-8000-000000000000", 0.95);
-    db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status) VALUES (?, 'recording_lookup', 'queued')").run(recordingOf(wav).id);
+    db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status) VALUES (?, 'recording_lookup', 'queued')").run(recordingOf(ogg).id);
     mocked(mbClient.searchRecording).mockResolvedValue([
       { mbid: "7d33b6e1-0000-4000-8000-000000000000", score: 100, title: "Oh! Darling", artist: "The Beatles", durationMs: 2000, releases: [] },
     ]);
     await runDueJobs(db);
-    expect([...tracks, wav].map((t) => recordingOf(t).mbid)).toEqual(chosen);
+    expect([...tracks, ogg].map((t) => recordingOf(t).mbid)).toEqual(chosen);
     expect(mbClient.searchRecording).not.toHaveBeenCalled();
   });
 

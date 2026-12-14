@@ -1,5 +1,6 @@
 import type { Database } from "./sqlite.js";
 import { deriveChangedLocalEdges } from "./match/localEdgesQueue.js";
+import { applyPathTagsIfOwed } from "./scan/pathTagsPass.js";
 import { mergeDuplicatePeople } from "./match/people.js";
 import { enqueueEnrichmentIfNeeded, enqueueLookupsInBound } from "./enrich/queue.js";
 import { enqueueArtistCreditLookups } from "./enrich/artistCreditQueue.js";
@@ -36,6 +37,10 @@ import { refreshPlannerStatistics, reloadPlannerStatistics } from "./db.js";
 // Issue #281: callers run this through recomputeOffThread() below, never
 // directly, so that the request loop keeps answering while it works.
 export function recompute(db: Database): void {
+  // Issue #682: rows stored before the path's fields (scan/pathTags.ts) get
+  // them, once per version of its rules. First, so the local edges its
+  // changes queue are derived just below.
+  applyPathTagsIfOwed(db);
   deriveChangedLocalEdges(db);
 
   // Issue #273: one node per person. New credits already land on the artist

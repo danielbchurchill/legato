@@ -126,6 +126,7 @@ describe("retagCopy", () => {
     ["01.flac", []],
     ["02.mp3", []],
     ["03.m4a", ["-c:a", "aac"]],
+    ["04.wav", []],
   ] as const) {
     it(`writes the new names into ${name.split(".")[1]!.toUpperCase()} and reads them back`, async () => {
       const temp = fixture(name, "Old Artist feat. Guest", [...extra]);
@@ -140,11 +141,11 @@ describe("retagCopy", () => {
     });
   }
 
-  it("leaves a WAV file as it is, and says why", async () => {
-    const temp = fixture("04.wav", "Old Artist");
+  it("leaves an Ogg file as it is, and says why", async () => {
+    const temp = fixture("05.ogg", "Old Artist", ["-c:a", "libopus"]);
     const before = readFileSync(temp);
-    expect(await retagCopy(temp, "New Artist/New Album/04.wav", rename)).toBe(
-      "Legato can't write tags to WAV files yet, only FLAC, MP3 and M4A",
+    expect(await retagCopy(temp, "New Artist/New Album/05.ogg", rename)).toBe(
+      "Legato can't write tags to Ogg files yet, only FLAC, MP3, M4A and WAV",
     );
     expect(readFileSync(temp).equals(before)).toBe(true);
   });
@@ -152,8 +153,8 @@ describe("retagCopy", () => {
   it("names Ogg and Opus files by the name people know them by", async () => {
     const temp = path.join(dir, ".legato-part-ogg");
     writeFileSync(temp, "not opened");
-    expect(await retagCopy(temp, "A/B/01.ogg", rename)).toBe("Legato can't write tags to Ogg files yet, only FLAC, MP3 and M4A");
-    expect(await retagCopy(temp, "A/B/01.opus", rename)).toBe("Legato can't write tags to Opus files yet, only FLAC, MP3 and M4A");
+    expect(await retagCopy(temp, "A/B/01.ogg", rename)).toBe("Legato can't write tags to Ogg files yet, only FLAC, MP3, M4A and WAV");
+    expect(await retagCopy(temp, "A/B/01.opus", rename)).toBe("Legato can't write tags to Opus files yet, only FLAC, MP3, M4A and WAV");
   });
 
   it("says so, rather than throwing, when a file's tags can't be read", async () => {

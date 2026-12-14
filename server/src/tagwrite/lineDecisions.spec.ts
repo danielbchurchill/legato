@@ -24,7 +24,7 @@ const { recordMusicBrainzArtist } = await import("../match/musicBrainzArtists.js
 // read back, and reverted from Library health. Nothing asks MusicBrainz:
 // its search's answers are recorded straight into the database.
 
-type Format = "flac" | "mp3" | "m4a" | "wav";
+type Format = "flac" | "mp3" | "m4a" | "wav" | "ogg";
 
 let templates: Record<Format, string>;
 let templateDir: string | undefined;
@@ -38,10 +38,11 @@ beforeAll(() => {
   templateDir = made;
   const make = (format: Format) => {
     const out = path.join(made, `t.${format}`);
-    runFfmpeg(["-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", out]);
+    // An Ogg is Opus, the writer's example of a format it can't write.
+    runFfmpeg(["-f", "lavfi", "-i", "sine=frequency=440:duration=0.2", ...(format === "ogg" ? ["-c:a", "libopus"] : []), out]);
     return out;
   };
-  templates = { flac: make("flac"), mp3: make("mp3"), m4a: make("m4a"), wav: make("wav") };
+  templates = { flac: make("flac"), mp3: make("mp3"), m4a: make("m4a"), wav: make("wav"), ogg: make("ogg") };
 });
 
 afterAll(() => {
@@ -143,9 +144,9 @@ function writeFor(r: Review, track: Track): number {
   return id;
 }
 
-const FORMAT_WORD: Record<Format, string> = { flac: "FLAC", mp3: "MP3", m4a: "M4A", wav: "WAV" };
+const FORMAT_WORD: Record<Format, string> = { flac: "FLAC", mp3: "MP3", m4a: "M4A", wav: "WAV", ogg: "OGG" };
 
-describe.each(["flac", "mp3", "m4a"] as const)("renaming an artist a joined line names (%s)", (format) => {
+describe.each(["flac", "mp3", "m4a", "wav"] as const)("renaming an artist a joined line names (%s)", (format) => {
   // The issue's first case: the review found nothing to write, and the
   // file kept the old line.
   it("writes their part of a line the owner split, and the split follows the rename and comes back on revert", async () => {
@@ -284,15 +285,15 @@ describe.each(["flac", "mp3", "m4a"] as const)("renaming an artist a joined line
 describe("a decision a rename moved, while some files still carry the old line", () => {
   it("keeps the old decision for a file the writer can't write", async () => {
     const flac = await addFile("flac", "Duets/01", { artist: "Willie Nelson & Somebody Unheard Of", title: "Duet", album: "Duets" });
-    const wav = await addFile("wav", "Live/01", { artist: "Willie Nelson & Somebody Unheard Of", title: "Duet (Live)", album: "Live" });
+    const ogg = await addFile("ogg", "Live/01", { artist: "Willie Nelson & Somebody Unheard Of", title: "Duet (Live)", album: "Live" });
     const before = await decide("Willie Nelson & Somebody Unheard Of", "split", ["Willie Nelson", "Somebody Unheard Of"]);
     const somebody = artistNamed("Somebody Unheard Of")!;
 
     const r = await review(somebody, "Somebody Else");
-    expect(r).toMatchObject({ fileCount: 1, skipped: [{ fileId: wav.fileId }] });
+    expect(r).toMatchObject({ fileCount: 1, skipped: [{ fileId: ogg.fileId }] });
     await approveEdit(r.editId);
 
-    // The WAV still says the old line, and the owner's split of it still
+    // The Ogg still says the old line, and the owner's split of it still
     // holds there, on a node of the old name, as any file a rename can't
     // write lands on.
     expect((await decisions()).map((d) => [d.line, d.names])).toEqual([
@@ -300,11 +301,11 @@ describe("a decision a rename moved, while some files still carry the old line",
       ["Willie Nelson & Somebody Unheard Of", ["Willie Nelson", "Somebody Unheard Of"]],
     ]);
     expect(credited(flac).map((n) => n.title)).toEqual(["Willie Nelson", "Somebody Else"]);
-    expect(credited(wav).map((n) => n.title)).toEqual(["Willie Nelson", "Somebody Unheard Of"]);
+    expect(credited(ogg).map((n) => n.title)).toEqual(["Willie Nelson", "Somebody Unheard Of"]);
 
     await revert(r.writeIds[0]!);
     expect(await decisions()).toEqual([before]);
-    expect(credited(flac).map((n) => n.id)).toEqual(credited(wav).map((n) => n.id));
+    expect(credited(flac).map((n) => n.id)).toEqual(credited(ogg).map((n) => n.id));
   });
 
   it("follows Library health's writes one at a time, and their reverts", async () => {
