@@ -1719,7 +1719,9 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       return linePoints(p, q, edgeRouter.curvature(edge), graph.source(edge) === from)
     }
     // Where the camera goes to show a whole route, its middle at the middle
-    // of the free space; null when it's in view already.
+    // of the free space; null when it's in view already. The free space is
+    // freeArea's, clear of the map's toolbar and mini-map (#675), so a route
+    // never ends under them.
     const frameTravel = (route: TravelLeg[]): FollowTarget | null => {
       const path = routePath(route, travelLine)
       if (!path) return null
