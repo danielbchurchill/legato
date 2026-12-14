@@ -25,7 +25,6 @@ import { MapPills, MapToolbar } from './MapChrome'
 import { createFollowAlong, followAfter, type FollowTarget } from './followAlong'
 import { badgeAt, createOverlayCanvas, drawRouteLine, drawRouteMarks, getRouteHover, playUpNext, routeNumbered, routeStops, setRouteHover, setRouteShown, subscribeRouteHover, type DrawnStop } from './MapRoute'
 import { LINES_UNDER_TRAIL, drawTrailLine, drawTrailRings, trailNodes, trailSummary, useTrailSessions, type TrailPoint } from './MapTrail'
-import { MiniMap } from './MiniMap'
 import { drawOutwardLinks, drawOutwardMarks, indexGraph, outwardMarks, useOutward, type OutwardMarks } from './outward'
 import {
   cancelPathPick,
@@ -57,7 +56,16 @@ import {
 } from './lasso'
 import { LassoOutline, SelectionBar } from './MapSelection'
 import { OutwardPill, PathPill } from './MapPath'
-import { sigmaMiniMapSource } from './mapChromeGeometry'
+import {
+  clearOf,
+  mapChromeGroup,
+  miniMapShown,
+  sigmaMiniMapSource,
+  useMiniMapFits,
+  type Box,
+  type ChromeParts,
+  type PlayerRow,
+} from './mapChromeGeometry'
 import { FirstScanCard, MapNotice } from './MapStates'
 import { averageColors, hashCoverUrl, sampleCoverColor } from '../ui/coverColor'
 import { ErrorBoundary, RenderError } from '../ui/ErrorBoundary'
@@ -435,19 +443,23 @@ export type MapInsets = { top: number; bottom: number }
 
 /* The rectangle of the window the shell leaves uncovered, in viewport px:
  * between the left and right occupancy, below the capsule, above the
- * player's row. The camera has to know it — sigma has no idea the glass is
- * there, and a node fitted under a panel is visible but unreachable.
+ * player's row, and clear of the map's toolbar and mini-map (#675). The
+ * camera has to know it — sigma has no idea the glass is there, and a node
+ * fitted under a panel is visible but unreachable.
  *
  * Read from the live shell layout (through a ref), so opening a panel moves
  * where the next fit or fly lands without rebuilding the renderer. */
-function freeArea(renderer: Sigma, layout: ShellLayout): Area {
+function freeArea(renderer: Sigma, layout: ShellLayout, chrome: ChromeParts | null): Area {
   const dims = renderer.getDimensions()
-  return {
+  const area = {
     left: layout.leftOccupancy,
     right: dims.width - layout.rightOccupancy,
     top: INSET + CAPSULE_HEIGHT + INSET,
     bottom: dims.height - layout.floatingBottom,
   }
+  if (!chrome) return area
+  const group = mapChromeGroup(layout, chrome)
+  return clearOf(area, [group.toolbar, group.miniMap].filter((part): part is Box => part != null))
 }
 
 /* A phone's map runs edge to edge, under the status bar, the floating
@@ -750,6 +762,10 @@ type Props = {
   onMapModeChange?: (mode: MapMode) => void
   /** Settings' "show the mini-map" (#639). */
   miniMap?: boolean
+  /** What the player's row draws right now: the player, the idle pill or
+   * nothing. The toolbar and the mini-map lift clear of it only when it's
+   * there and reaches them (#675). */
+  playerRow?: PlayerRow
 }
 
 export type CanvasHandle = {
@@ -860,6 +876,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     mapMode,
     onMapModeChange,
     miniMap = true,
+    playerRow = 'player',
   },
   ref,
 ) {
@@ -881,6 +898,9 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   const followBuildRef = useRef<{ camera: CameraState } | null>(null)
   const layout = useShellLayout()
   const layoutRef = useRef(layout)
+  // What the map's toolbar and mini-map are drawn with, for freeArea: null
+  // while they aren't (#675). Set below, where they're worked out.
+  const chromeRef = useRef<ChromeParts | null>(null)
   const phoneLayout = usePhoneLayout()
   const phone = phoneProp ?? phoneLayout
   const phoneRef = useRef(phone)
@@ -904,7 +924,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
   // The part of the map the shell leaves uncovered, by layout.
   const visibleArea = useCallback((renderer: Sigma): Area => {
     const layout = layoutRef.current
-    if (!phoneRef.current) return freeArea(renderer, layout)
+    if (!phoneRef.current) return freeArea(renderer, layout, chromeRef.current)
     return phoneArea(renderer, mapInsetsRef.current ?? phoneInsets(layout))
   }, [])
 
@@ -2941,6 +2961,15 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         : null,
     [activeRenderer, visibleArea],
   )
+  // #675: the toolbar and the mini-map are one group at the bottom right of
+  // the free space. The mini-map shows while the whole map doesn't fit, with
+  // room for it; fits and flights keep clear of where it can be.
+  const chromeDrawn = !showEmptyState && toolbar && !phone
+  const miniMapAllowed = chromeDrawn && mapMode != null && miniMapShown({ enabled: miniMap, phone, free: layout.free, fits: false })
+  const miniMapFits = useMiniMapFits(miniMapSource, miniMapAllowed, layout, playerRow)
+  const chromeParts: ChromeParts = { miniMap: miniMapAllowed && !miniMapFits, row: playerRow, modes: mapMode != null && onMapModeChange != null }
+  const chromeGroup = mapChromeGroup(layout, chromeParts)
+  chromeRef.current = chromeDrawn ? { ...chromeParts, miniMap: miniMapAllowed } : null
   const trail = mapMode?.trail != null ? trailSummary(mapMode.trail, trailSessions) : null
 
   // On a phone, the map's cards centre in the map the shell leaves showing.
@@ -3021,6 +3050,18 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           onOpenChange={setMapOptionsOpen}
           mode={mapMode}
           onModeChange={onMapModeChange}
+          group={chromeGroup}
+          miniMap={
+            mapMode
+              ? {
+                  source: miniMapSource,
+                  shown: chromeParts.miniMap,
+                  playingKey: playingNodeId != null ? nodeKey(playingNodeId) : null,
+                  theme,
+                  onUserMove: userMoved,
+                }
+              : undefined
+          }
         />
       )}
       {!showEmptyState && toolbar && mapMode && onMapModeChange && (
@@ -3049,18 +3090,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       )}
       {/* #640: the selection's bar, at the player's row's top. */}
       {!showEmptyState && toolbar && selection.length > 0 && (
-        <SelectionBar ids={selection} playback={playback} onClear={leaveSelection} />
-      )}
-      {!showEmptyState && toolbar && mapMode && (
-        <MiniMap
-          source={miniMapSource}
-          layout={layout}
-          enabled={miniMap}
-          phone={phone}
-          playingKey={playingNodeId != null ? nodeKey(playingNodeId) : null}
-          theme={theme}
-          onUserMove={userMoved}
-        />
+        <SelectionBar ids={selection} playback={playback} onClear={leaveSelection} group={chromeGroup} />
       )}
 
       {building ? (

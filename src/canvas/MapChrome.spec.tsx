@@ -8,8 +8,8 @@ import { act, createElement, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MapPills, MapToolbar } from './MapChrome'
-import { PILL_TOP, playerGaps, toolbarBottom } from './mapChromeGeometry'
-import { ShellLayoutContext, computeShellLayout } from '../shell/layout'
+import { PILL_TOP, mapChromeGroup, type ChromeGroup, type MiniMapSource } from './mapChromeGeometry'
+import { ShellLayoutContext, computeShellLayout, type ShellLayout } from '../shell/layout'
 import type { MapMode } from '../shell/panels'
 import { GraphDataContext, type GraphData } from './graphContext'
 import { resetPlacementsForTest } from './placed'
@@ -49,6 +49,10 @@ afterEach(() => {
 
 const onOpenChange = vi.fn()
 
+const groupAt = (layout: ShellLayout, miniMap = false, row: 'player' | 'idle' | 'none' = 'player') =>
+  mapChromeGroup(layout, { miniMap, row, modes: true })
+const fallbackGroup = groupAt(computeShellLayout(1440, 1024, { leftOpen: false, rightOpen: false }))
+
 function Toolbar() {
   const [open, setOpen] = useState(true)
   return createElement(MapToolbar, {
@@ -56,6 +60,7 @@ function Toolbar() {
     onZoomOut: () => undefined,
     onFit: () => undefined,
     options: createElement(TidyMapButton),
+    group: fallbackGroup,
     open,
     onOpenChange: (next: boolean) => {
       onOpenChange(next)
@@ -99,6 +104,18 @@ describe('the map options popover', () => {
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/layout\/tidy$/), expect.objectContaining({ method: 'POST' }))
   })
 
+  it('closes on Escape and hands the focus back to "Map options" (#675)', () => {
+    const container = render()
+    const slider = popover()!.querySelector<HTMLElement>('button') ?? popover()! as HTMLElement
+    slider.focus()
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(popover()).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('button[aria-label="Map options"]'))
+  })
+
   it('still closes on a press anywhere else', () => {
     render()
     press(document.body)
@@ -123,16 +140,22 @@ function renderChrome(element: ReturnType<typeof createElement>, layout = comput
   return container
 }
 
-const toolbarOf = (current: MapMode, onModeChange = vi.fn()) =>
+const toolbarOf = (
+  current: MapMode,
+  onModeChange = vi.fn(),
+  { group = fallbackGroup, open = false, miniMap }: { group?: ChromeGroup; open?: boolean; miniMap?: { source: MiniMapSource; shown: boolean } } = {},
+) =>
   createElement(MapToolbar, {
     onZoomIn: () => undefined,
     onZoomOut: () => undefined,
     onFit: () => undefined,
     options: null,
-    open: false,
+    open,
     onOpenChange: () => undefined,
     mode: current,
     onModeChange,
+    group,
+    miniMap: miniMap && { ...miniMap, playingKey: null, theme: 'dark', onUserMove: () => undefined },
   })
 
 const byLabel = (scope: ParentNode, label: string) => scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
@@ -195,16 +218,93 @@ describe('the toolbar', () => {
     expect(select.className).toContain('bg-[var(--color-wash-2)]')
     expect(select.className).not.toContain('color-accent')
   })
+})
 
-  it('sits 12px in, and lifts clear of the player when the gap beside it is under 68px', () => {
-    const roomy = computeShellLayout(1440, 900, { leftOpen: false, rightOpen: true })
-    expect(playerGaps(roomy).right).toBeGreaterThanOrEqual(68)
-    expect(toolbarBottom(roomy)).toBe(12)
-    const tight = computeShellLayout(1440, 900, { leftOpen: true, rightOpen: true })
-    expect(playerGaps(tight).right).toBeLessThan(68)
-    expect(toolbarBottom(tight)).toBe(tight.floatingBottom)
-    const container = renderChrome(toolbarOf(mode()), tight)
-    expect(container.querySelector<HTMLElement>('[role="toolbar"]')!.style.bottom).toBe(`${tight.floatingBottom}px`)
+/* ---- One group with the mini-map (#675) ------------------------------------------------ */
+
+const miniSource = {
+  forEachDot: () => undefined,
+  glows: () => [],
+  bounds: () => ({ x: [0, 160], y: [0, 100] }),
+  view: () => ({ x: [0, 80], y: [0, 100] }),
+  flipY: () => false,
+  playing: () => null,
+  fits: () => false,
+  centreOn: () => undefined,
+  zoomAbout: () => undefined,
+  onRest: () => () => undefined,
+} as MiniMapSource
+
+describe('the group', () => {
+  beforeEach(() => {
+    const ctx = new Proxy({}, { get: () => () => undefined, set: () => true })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never)
+    vi.stubGlobal(
+      'Path2D',
+      class {
+        moveTo() {}
+        arc() {}
+      },
+    )
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const chrome = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-map-chrome]')!
+
+  it('puts the mini-map immediately left of the toolbar, bottoms aligned, where the group says', () => {
+    // The details panel open at 1440, a track playing: lifted 12px over it.
+    const layout = computeShellLayout(1440, 1024, { leftOpen: false, rightOpen: true })
+    const group = groupAt(layout, true)
+    const container = renderChrome(toolbarOf(mode(), vi.fn(), { group, miniMap: { source: miniSource, shown: true } }), layout)
+    const box = chrome(container)
+    expect([box.style.right, box.style.bottom]).toEqual([`${group.right}px`, '96px'])
+    expect(box.className).toContain('items-end')
+    expect(box.style.gap).toBe('8px')
+    const [mini, toolbar] = [...box.children] as HTMLElement[]
+    expect(mini.hasAttribute('data-mini-map')).toBe(true)
+    // The group lets the map have the pointer; its parts take it back.
+    expect(box.className).toContain('pointer-events-none')
+    expect(mini.style.pointerEvents).toBe('auto')
+    expect(toolbar.className).toContain('pointer-events-auto')
+    expect(toolbar.getAttribute('role')).toBe('toolbar')
+    expect((toolbar as HTMLElement).style.width).toBe('46px')
+  })
+
+  it('opens the map options beside the toolbar, its bottom on the group’s baseline, over the player', () => {
+    const layout = computeShellLayout(1440, 1024, { leftOpen: false, rightOpen: false })
+    const group = groupAt(layout, true)
+    const container = renderChrome(toolbarOf(mode(), vi.fn(), { group, open: true }), layout)
+    const popover = container.querySelector<HTMLElement>('[role="dialog"][aria-label="Map options"]')!
+    expect(popover.style.bottom).toBe(`${group.bottom}px`)
+    expect(popover.style.right).toBe(`${group.right + 46 + 8}px`)
+    // Up to 12px under the capsule.
+    expect(popover.style.maxHeight).toBe(`calc(${-(group.bottom + 72)}px + 100vh)`)
+    expect(popover.className).toContain('z-40')
+  })
+
+  it('moves over --motion-slow on --ease-out, but follows the details panel’s edge as it’s resized', () => {
+    const narrow = computeShellLayout(1440, 1024, { leftOpen: false, rightOpen: true })
+    const container = renderChrome(toolbarOf(mode(), vi.fn(), { group: groupAt(narrow) }), narrow)
+    expect(chrome(container).style.transition).toBe('right var(--motion-slow) var(--ease-out), bottom var(--motion-slow) var(--ease-out)')
+    // The grip dragged: the panel's drawn width changes and the group keeps to its edge.
+    const wider = computeShellLayout(1440, 1024, { leftOpen: false, rightOpen: true, panelWidths: { left: 320, right: 420 } })
+    act(() =>
+      root!.render(
+        createElement(
+          ShellLayoutContext.Provider,
+          { value: wider },
+          createElement(GraphDataContext.Provider, { value: graph }, toolbarOf(mode(), vi.fn(), { group: groupAt(wider) })),
+        ),
+      ),
+    )
+    expect(chrome(container).style.right).toBe(`${12 + 420 + 12}px`)
+    expect(chrome(container).style.transition).toBe('bottom var(--motion-slow) var(--ease-out)')
+  })
+
+  it('jumps under reduced motion', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }))
+    const container = renderChrome(toolbarOf(mode()))
+    expect(chrome(container).style.transition).toBe('none')
   })
 })
 

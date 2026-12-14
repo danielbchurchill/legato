@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ShellLayout } from '../shell/layout'
 import {
+  MINI_MAP_CARD_HEIGHT,
+  MINI_MAP_CARD_WIDTH,
   MINI_MAP_HEIGHT,
   MINI_MAP_WIDTH,
   miniFrame,
-  miniMapPlacement,
-  miniMapShown,
   miniViewRect,
   wheelFactor,
   type MiniFrame,
@@ -17,11 +17,12 @@ import {
 /* The mini-map (Legato v4, #639): the whole library, the view, and where the
  * music is. DESIGN.md, "Legato v4" › The mini-map.
  *
- * A 176 × 124 glass card at the left of the free space, 12px in from its
- * edge and from the bottom, lifted to 96px when the gap beside the player
- * is under 200px. It isn't drawn when the whole map already fits in the
+ * A glass card with the map's 176 × 124 inside its border, immediately
+ * left of the toolbar with their bottoms aligned (#675): MapChrome.tsx's
+ * group places both. It isn't drawn when the whole map already fits in the
  * view, when the free space is under 520px, or when "show the mini-map" is
- * off, and never on a phone.
+ * off, and never on a phone (miniMapShown, which the group asks). It fades
+ * in and out where it stands, over --motion-slow.
  *
  * It draws each artist's cluster glow; artists as 1.7px ink dots, records as
  * 1px ink-2, tracks as 0.6px ink-3 at 55%; the view as a 1px ink rectangle
@@ -122,9 +123,10 @@ function inside(p: Point, r: Rect): boolean {
 
 type MiniMapProps = {
   source: MiniMapSource | null
+  /** Whether it's drawn (miniMapShown). Hidden, it fades out and takes no
+   * pointer, and keeps its last picture for the next fade in. */
+  shown: boolean
   layout: ShellLayout
-  enabled: boolean
-  phone: boolean
   /** Redraws when the track changes or the theme does. */
   playingKey: string | null
   theme: string
@@ -132,24 +134,13 @@ type MiniMapProps = {
   onUserMove: () => void
 }
 
-export function MiniMap({ source, layout, enabled, phone, playingKey, theme, onUserMove }: MiniMapProps) {
+export function MiniMap({ source, shown, layout, playingKey, theme, onUserMove }: MiniMapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [fits, setFits] = useState(false)
-  const shown = source != null && miniMapShown({ enabled, phone, free: layout.free, fits })
   // The last picture of the map without the view, and the frame it was
   // drawn in, for the view to be drawn over as the card is dragged.
   const baseRef = useRef<{ image: HTMLCanvasElement; frame: MiniFrame; colors: Colors } | null>(null)
   const onUserMoveRef = useRef(onUserMove)
   onUserMoveRef.current = onUserMove
-
-  // Whether the whole map fits, checked each time the map rests, so the
-  // card can come and go even while it isn't drawn.
-  useEffect(() => {
-    if (!source || !enabled || phone) return
-    const check = () => setFits(source.fits())
-    check()
-    return source.onRest(check)
-  }, [source, layout, enabled, phone])
 
   const composeRef = useRef<() => void>(() => {})
   composeRef.current = () => {
@@ -264,12 +255,24 @@ export function MiniMap({ source, layout, enabled, phone, playingKey, theme, onU
     }
   }, [shown, source])
 
-  if (!shown) return null
-  const { left, bottom } = miniMapPlacement(layout)
+  if (!source) return null
   return (
+    // The map's full 176 × 124 inside glass's 1px border: the card is 178 ×
+    // 126, so nothing of the view's rectangle is cut off at its edges.
+    // Opacity, not movement, so reduced motion keeps the fade (DESIGN.md,
+    // Motion); visibility follows it out and takes the card off the page.
     <div
-      className="glass absolute z-10 overflow-hidden rounded-[var(--radius-card)]"
-      style={{ left, bottom, width: 'var(--minimap-width)', height: 'var(--minimap-height)' }}
+      data-mini-map=""
+      aria-hidden={shown ? undefined : true}
+      className="glass shrink-0 overflow-hidden rounded-[var(--radius-card)]"
+      style={{
+        width: MINI_MAP_CARD_WIDTH,
+        height: MINI_MAP_CARD_HEIGHT,
+        opacity: shown ? 1 : 0,
+        visibility: shown ? 'visible' : 'hidden',
+        pointerEvents: shown ? 'auto' : 'none',
+        transition: 'opacity var(--motion-slow) var(--ease-out), visibility var(--motion-slow)',
+      }}
     >
       <canvas
         ref={canvasRef}

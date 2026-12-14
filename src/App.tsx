@@ -13,6 +13,7 @@ import { useGraph } from './canvas/graphContext'
 import { resolveEdgeColorOverrides } from './canvas/edgeTypes'
 import { resolveNodeSizeMultipliers } from './canvas/nodeTypes'
 import { resolveEdgeWidthScale } from './canvas/edgeWidth'
+import type { PlayerRow } from './canvas/mapChromeGeometry'
 import { NEXT_REPEAT_MODE, usePlayback } from './playback/usePlayback'
 import { useNativeMediaControls } from './playback/nativeMediaControls'
 import { AppShell } from './shell/AppShell'
@@ -613,6 +614,13 @@ function Workspace({
     />
   )
 
+  // What the player's row draws: the player, the idle pill, or nothing.
+  // The idle pill is hidden while the map is still empty, and while the
+  // server's unreachable (below). The map's toolbar and mini-map lift clear
+  // of whichever it is, only where it reaches them (#675).
+  const idleShown = !unreachable && graph.nodes.some((n) => n.type === 'recording')
+  const playerRow: PlayerRow = playerVisible ? 'player' : idleShown ? 'idle' : 'none'
+
   // The map, for either shell. The phone's has no toolbar: pinch and double
   // tap zoom it.
   const renderMap = (toolbar: boolean) => (
@@ -649,6 +657,7 @@ function Workspace({
       mapMode={mapMode}
       onMapModeChange={setMapMode}
       miniMap={mapModes.prefs.miniMap}
+      playerRow={playerRow}
     />
   )
 
@@ -824,8 +833,7 @@ function Workspace({
           // shuffle yet, and the first-scan card owns the bottom of the
           // screen's attention. Hidden while the server's unreachable too,
           // since nothing could start.
-          !unreachable &&
-          graph.nodes.some((n) => n.type === 'recording') && <IdlePlayer onShuffleLibrary={shuffleLibrary} busy={playback.queueBusy} />
+          idleShown && <IdlePlayer onShuffleLibrary={shuffleLibrary} busy={playback.queueBusy} />
         )}
 
         {searchOpen && (
