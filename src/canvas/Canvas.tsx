@@ -3075,7 +3075,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       )}
       {/* #640: the selection's bar, at the player's row's top. */}
       {!showEmptyState && toolbar && selection.length > 0 && (
-        <SelectionBar ids={selection} playback={playback} onClear={leaveSelection} />
+        <SelectionBar ids={selection} playback={playback} onClear={leaveSelection} group={chromeGroup} />
       )}
 
       {building ? (

@@ -124,6 +124,33 @@ export function clearOf(area: Box, boxes: readonly Box[]): Box {
   return best ?? area
 }
 
+/** Where the selection bar goes (#640, MapSelection.tsx): the lowest row,
+ * from the player's row's top up, where it fits beside every part of the
+ * group beside it, 24px in from the free space's left and 12px from the
+ * group, as `left` and `right` edges in window px it centres between as
+ * nearly as it can; else above the whole group, across the free space.
+ * `height` is the bar's, `least` the narrowest it can be. */
+export function selectionBarRoom(
+  layout: ShellLayout,
+  group: ChromeGroup | null,
+  { height, least }: { height: number; least: number },
+): { bottom: number; left: number; right: number } {
+  const left = layout.leftOccupancy + 24
+  const freeRight = layout.width - layout.rightOccupancy - 24
+  const parts = group ? [group.toolbar, group.miniMap].filter((b): b is Box => b != null) : []
+  // Its own row, then 12px over each part's top in turn.
+  const rows = [layout.floatingBottom, ...parts.map((b) => layout.height - b.top + EDGE)]
+    .filter((bottom) => bottom >= layout.floatingBottom)
+    .sort((a, b) => a - b)
+  for (const bottom of rows) {
+    const barBottom = layout.height - bottom
+    const beside = parts.filter((b) => b.top < barBottom + EDGE && b.bottom > barBottom - height - EDGE)
+    const right = Math.min(freeRight, ...beside.map((b) => b.left - EDGE))
+    if (right - left >= least) return { bottom, left, right }
+  }
+  return { bottom: rows[rows.length - 1], left, right: freeRight }
+}
+
 /* ---- The mini-map ------------------------------------------------------------------------ */
 
 /** The map it draws: the board's 176 × 124, all of it inside the card's

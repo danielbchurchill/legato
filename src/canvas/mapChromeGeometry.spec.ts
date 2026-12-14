@@ -1,7 +1,7 @@
 // Where the map's toolbar and mini-map sit (#675): one group at the bottom
 // right of the free space, on one baseline, lifting only for what the
 // player's row draws, and only where it reaches them; the part of the map a
-// fit or a flight frames clear of them.
+// fit or a flight frames clear of them; and where the selection bar goes.
 import { describe, expect, it } from 'vitest'
 import { computeShellLayout, idleContentWidth } from '../shell/layout'
 import {
@@ -15,6 +15,7 @@ import {
   clearOf,
   mapChromeGroup,
   playerRowBox,
+  selectionBarRoom,
   toolbarHeight,
   type ChromeParts,
 } from './mapChromeGeometry'
@@ -132,5 +133,40 @@ describe('the map framed clear of it', () => {
     const tall = { left: 1300, right: 1400, top: 100, bottom: 1000 }
     const short = { left: 1200, right: 1290, top: 800, bottom: 1000 }
     expect(clearOf(area, [tall, short])).toEqual({ ...area, right: 1188 })
+  })
+})
+
+describe('the selection bar beside it', () => {
+  const bar = { height: 44, least: 450 }
+
+  it('keeps its own row, left of the group, where there’s room', () => {
+    const layout = at(1440, false, true)
+    const group = mapChromeGroup(layout, parts())
+    expect(selectionBarRoom(layout, group, bar)).toEqual({ bottom: 96, left: layout.leftOccupancy + 24, right: group.miniMap!.left - 12 })
+  })
+
+  it('steps up over the mini-map, beside the toolbar, where its row is too narrow', () => {
+    // Both panels open at 1440: 664 free, the group 232 of it.
+    const layout = at(1440, true, true)
+    const group = mapChromeGroup(layout, parts())
+    const room = selectionBarRoom(layout, group, bar)
+    expect(room.bottom).toBe(1024 - group.miniMap!.top + 12)
+    expect(room.right).toBe(group.toolbar.left - 12)
+  })
+
+  it('goes over the whole group, across the free space, where nothing else fits', () => {
+    // Both panels open at 1100: 324 free.
+    const layout = at(1100, true, true)
+    const group = mapChromeGroup(layout, parts({ miniMap: false }))
+    expect(selectionBarRoom(layout, group, bar)).toEqual({
+      bottom: 1024 - group.toolbar.top + 12,
+      left: layout.leftOccupancy + 24,
+      right: 1100 - layout.rightOccupancy - 24,
+    })
+  })
+
+  it('never goes under the player’s row, and spans the free space without a group', () => {
+    const layout = at(1440, false, false)
+    expect(selectionBarRoom(layout, null, bar)).toEqual({ bottom: layout.floatingBottom, left: 68 + 24, right: 1440 - 24 })
   })
 })
