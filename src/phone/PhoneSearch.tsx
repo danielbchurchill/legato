@@ -9,6 +9,7 @@ import { PhoneCommandList } from '../search/CommandRow'
 import { runCommand, useCommandRows, type CommandContext, type CommandRow } from '../search/commands'
 import { addRecentSearch, useRecentSearches } from '../search/recents'
 import { playItem, useReleaseYears, useSearchRelations, type Group, type Item, type SearchRelations } from '../search/searchData'
+import { labelTotals, labelTotalsLine } from '../panels/details/labelTotals'
 import type { usePlayback } from '../playback/usePlayback'
 import { holdAlbumProps, holdRowProps, useTrackHoldMenu } from './useTrackHoldMenu'
 import { PageScroller, TabHeader } from './PhonePage'
@@ -41,6 +42,7 @@ const GROUP_LABEL: Record<Group['type'], string> = {
   release: 'albums',
   recording: 'tracks',
   credit: 'credits',
+  label: 'labels',
   playlist: 'playlists',
 }
 
@@ -216,6 +218,10 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
         const facts = people.credit(item.id)
         return [facts.role, facts.with ? `worked with ${facts.with}` : null].filter(Boolean).join(' · ')
       }
+      case 'label': {
+        // #679: what it put out, as an artist's row says what they made.
+        return ['label', labelTotalsLine(people.label(item.id))].join(' · ')
+      }
       case 'release':
         return [node?.subtitle, years.get(item.id)].filter(Boolean).join(' · ') || 'album'
       case 'recording':
@@ -299,8 +305,8 @@ export function SearchResultsList({ search, playback, onOpenNode, onOpenPlaylist
                 <span className="truncate text-secondary text-[var(--color-ink-2)]">{subtitle(top)}</span>
               </span>
             </button>
-            {/* A producer has no one thing to play. */}
-            {top.kind !== 'credit' && (
+            {/* A producer or a record label has no one thing to play. */}
+            {top.kind !== 'credit' && top.kind !== 'label' && (
               <PlayCircle
                 size={44}
                 label={`Play ${top.title}`}
@@ -366,6 +372,8 @@ function ResultRow({
 }) {
   const track = item.kind === 'recording'
   const person = item.kind === 'credit'
+  // A record label's name leads its row too, with no picture (#679).
+  const nameLeads = person || item.kind === 'label'
   return (
     <button
       type="button"
@@ -375,7 +383,7 @@ function ResultRow({
     >
       {/* Legato v4 (#633): a person's name leads the row, so people's names
        * line up whether or not they have a picture. */}
-      {!person && <Artwork item={item} size={track ? 40 : 48} />}
+      {!nameLeads && <Artwork item={item} size={track ? 40 : 48} />}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={`truncate text-[15px] leading-[20px] text-[var(--color-ink)] ${track ? '' : 'font-medium'}`}>{item.title}</span>
         <span className="truncate text-secondary text-[var(--color-ink-2)]">{subtitle}</span>
@@ -396,6 +404,8 @@ function ResultRow({
  * is round. A person is round too, and only when they have a picture: no
  * circle stands in for one (Legato v4, #633). */
 function Artwork({ item, size }: { item: Item; size: number }) {
+  // A record label has no picture, and no slot is kept for one (#679).
+  if (item.kind === 'label') return null
   if (item.kind === 'playlist') {
     return (
       <span
@@ -445,6 +455,8 @@ function usePeopleFacts(graph: GraphData, relations: SearchRelations) {
     }
     return {
       tracksOf: (artistId: number) => artistTracks.get(artistId) ?? 0,
+      /** What a record label put out (#679, labelTotals.ts). */
+      label: (labelId: number) => labelTotals(graph.edges, labelId),
       credit: (creditId: number): CreditFacts => {
         const entry = credits.get(creditId)
         if (!entry) return { role: 'credit', with: null, tracks: 0 }

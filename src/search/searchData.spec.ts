@@ -8,8 +8,8 @@ const item = (kind: Item['kind'], id: number): Item => ({
   title: `${kind} ${id}`,
 })
 
-// In the server's rank order (#463): artists, albums, tracks, producers;
-// then the playlists matched by name.
+// In the server's rank order (#463): artists, albums, tracks, producers,
+// record labels (#679); then the playlists matched by name.
 const ranked: Item[] = [
   item('artist', 1),
   item('artist', 2),
@@ -19,12 +19,13 @@ const ranked: Item[] = [
   item('recording', 6),
   item('credit', 7),
   item('credit', 8),
+  item('label', 10),
   item('playlist', 9),
 ]
 
 describe('search results, for the palette and the phone alike', () => {
-  it('groups artists, albums, tracks, producers, then playlists, on both', () => {
-    expect(GROUP_ORDER).toEqual(['artist', 'release', 'recording', 'credit', 'playlist'])
+  it('groups artists, albums, tracks, producers, labels, then playlists, on both', () => {
+    expect(GROUP_ORDER).toEqual(['artist', 'release', 'recording', 'credit', 'label', 'playlist'])
   })
 
   it('takes the first row as the top result and groups the rest, producers apart from the artists', () => {
@@ -35,6 +36,7 @@ describe('search results, for the palette and the phone alike', () => {
       ['release', [3, 4]],
       ['recording', [5, 6]],
       ['credit', [7, 8]],
+      ['label', [10]],
       ['playlist', [9]],
     ])
   })

@@ -54,6 +54,7 @@ const nodes = [
   node(9, 'artist', 'Dylan Sands'),
   node(10, 'artist', 'Dylan Tate'),
   node(11, 'artist', 'Dylan Vale'),
+  node(12, 'label', 'Dylan Records'),
 ]
 const edges = [
   edge(1, 3, 1, 'performed_by'),
@@ -63,6 +64,8 @@ const edges = [
   edge(5, 3, 5, 'mixed_by'),
   edge(6, 4, 6, 'engineered_by'),
   edge(7, 3, 6, 'produced_by'),
+  edge(8, 3, 12, 'released_on'),
+  edge(9, 4, 12, 'released_on'),
 ]
 const ARTIST_AND_ALBUM = [
   { id: 1, type: 'artist', title: 'Dylan Moss' },
@@ -259,6 +262,35 @@ describe('credits in the search palette', () => {
     const { container } = await search('dyl', fakePlayback())
     expect(document.getElementById('search-n6')!.textContent).toBe('Dylan Deskproducer · engineer · mostly with Dylan Moss2 tracks')
     expect(container.textContent).toContain('artist · 1 album · 2 tracks')
+  })
+})
+
+// #679: record labels, after credits, named first like a person, and with
+// nothing to play.
+describe('labels in the search palette', () => {
+  it('groups labels after credits and says what each put out', async () => {
+    searchHits = [
+      { id: 1, type: 'artist', title: 'Dylan Moss' },
+      { id: 6, type: 'credit', title: 'Dylan Desk' },
+      { id: 12, type: 'label', title: 'Dylan Records' },
+    ]
+    const { container } = await search('dyl', fakePlayback())
+    expect([...container.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['credits', 'labels', 'commands'])
+    const row = document.getElementById('search-n12')!
+    expect(row.textContent).toBe('Dylan Recordslabel · 1 album · 2 tracks')
+    // The name leads the row: no cover, and no picture after it.
+    expect(row.querySelector('img, [data-cover]')).toBeNull()
+    expect(row.firstElementChild?.tagName).toBe('SPAN')
+  })
+
+  it('has no play circle when a label is the top result', async () => {
+    searchHits = [{ id: 12, type: 'label', title: 'Dylan Records' }]
+    const onOpen = vi.fn()
+    const { container } = await search('dyl', fakePlayback(), vi.fn(), { onOpen })
+    expect(container.textContent).toContain('Dylan Recordslabel · 1 album · 2 tracks')
+    expect(container.querySelector('button[aria-label="Play Dylan Records"]')).toBeNull()
+    act(() => document.getElementById('search-n12')!.click())
+    expect(onOpen).toHaveBeenCalledWith(12)
   })
 })
 
