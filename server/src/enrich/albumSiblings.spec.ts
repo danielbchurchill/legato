@@ -10,6 +10,8 @@ import type { MbReleaseDetail } from "./mbClient.js";
 // disc of a set, and never another artist's album of the same title.
 
 mock.module("./mbClient.js", () => ({
+  // #678: never the real one, which would ask MusicBrainz.
+  fetchGenres: mock().mockResolvedValue(null),
   searchRecording: mock().mockResolvedValue([]),
   searchRelease: mock(),
   fetchReleaseDetail: mock(),
@@ -220,5 +222,42 @@ describe("the album lookup's siblings", () => {
     });
     expect(queen.map(mbidOf)).toEqual(["rec-q1", "rec-q2"]);
     expect(abba.map(mbidOf)).toEqual([null, null]);
+  });
+
+  // #678: the one release request brings the album's genres and its
+  // artists', and the album lookup keeps them.
+  it("keep the release group's genres and its artists', from the same request", async () => {
+    const track = addFile("/m/JD/UP/01.flac", {
+      title: "Disorder",
+      artist: "Joy Division",
+      albumartist: "Joy Division",
+      album: "Unknown Pleasures",
+      trackNo: 1,
+    });
+    mocked(mbClient.searchRelease).mockResolvedValue([
+      {
+        mbid: "rel-up",
+        score: 100,
+        title: "Unknown Pleasures",
+        artist: "Joy Division",
+        releaseType: "album",
+        date: null,
+        totalTracks: 1,
+      },
+    ]);
+    mocked(mbClient.fetchReleaseDetail).mockResolvedValue({
+      ...release("rel-up", [["rec-disorder"]]),
+      releaseGroupMbid: "rg-up",
+      genres: [{ name: "post-punk", count: 19 }],
+      artistGenres: [{ mbid: "jd", genres: [{ name: "gothic rock", count: 5 }] }],
+    });
+
+    await lookUp(track);
+
+    expect(mbidOf(track)).toBe("rec-disorder");
+    expect(db.prepare("SELECT mbid, genres FROM musicbrainz_genres ORDER BY mbid").all()).toEqual([
+      { mbid: "jd", genres: '[["gothic rock",5]]' },
+      { mbid: "rg-up", genres: '[["post-punk",19]]' },
+    ]);
   });
 });

@@ -14,6 +14,9 @@ mock.module("./mbClient.js", () => ({
   searchArtist: mock(),
   fetchArtistMemberRelations: mock(),
   fetchUrlRelations: mock(),
+  // #678: a recompute queues genre lookups for the artists these specs
+  // give ids, and the real one would ask MusicBrainz.
+  fetchGenres: mock(),
 }));
 mock.module("./coverArchive.js", () => ({ fetchCaaFrontImage: mock() }));
 mock.module("./deezer.js", () => ({ fetchArtistImage: mock() }));
@@ -489,7 +492,7 @@ describe("processArtistMemberLookup — issue #61", () => {
 
     await runDueJobs(db);
 
-    expect(mbClient.fetchArtistMemberRelations).toHaveBeenCalledWith("beatles-mbid");
+    expect(mbClient.fetchArtistMemberRelations).toHaveBeenCalledWith("beatles-mbid", expect.any(Function));
     expect(memberOfEdges()).toEqual([{ member: "George Harrison", group_title: "The Beatles" }]);
     const job = db.prepare("SELECT status FROM enrich_jobs WHERE node_id = ?").get(beatles) as { status: string };
     expect(job.status).toBe("done");
@@ -748,5 +751,106 @@ describe("photo and description lookups past the bound", () => {
       { job_type: "description_lookup", status: "done" },
     ]);
     expect(db.prepare("SELECT id FROM enrich_jobs WHERE node_id = ?").all(past)).toEqual([]);
+  });
+});
+
+// #678: MusicBrainz's genres, from the lookups that already ask about an
+// artist or an album, and for a library looked up before they were kept.
+describe("genres", () => {
+  const kept = () => db.prepare("SELECT mbid, genres FROM musicbrainz_genres ORDER BY mbid").all();
+
+  it("keeps an artist's genres from its description lookup, in the same request", async () => {
+    const artist = insertPerformer("Joy Division");
+    enqueueLookup(artist, "description_lookup");
+    mocked(mbClient.searchArtist).mockResolvedValue([
+      { mbid: "jd-mbid", name: "Joy Division", score: 100, disambiguation: null },
+    ]);
+    mocked(mbClient.fetchUrlRelations).mockImplementation(async (_entity, _mbid, onGenres) => {
+      onGenres?.([{ name: "post-punk", count: 24 }]);
+      return [];
+    });
+
+    await runDueJobs(db);
+
+    expect(mocked(mbClient.fetchUrlRelations).mock.calls.map((c) => c.slice(0, 2))).toEqual([["artist", "jd-mbid"]]);
+    expect(kept()).toEqual([{ mbid: "jd-mbid", genres: '[["post-punk",24]]' }]);
+  });
+
+  it("keeps an album's release group's genres from its description lookup", async () => {
+    const album = (db.prepare("INSERT INTO nodes (type, title) VALUES ('release', 'Unknown Pleasures') RETURNING id").get() as {
+      id: number;
+    }).id;
+    db.prepare(
+      "INSERT INTO field_provenance (node_id, field, value, source, confidence) VALUES (?, 'release_group_mbid', 'up-rg', 'musicbrainz', 1)",
+    ).run(album);
+    enqueueLookup(album, "description_lookup");
+    mocked(mbClient.fetchUrlRelations).mockImplementation(async (_entity, _mbid, onGenres) => {
+      onGenres?.([{ name: "gothic rock", count: 5 }]);
+      return [];
+    });
+
+    await runDueJobs(db);
+
+    expect(mocked(mbClient.fetchUrlRelations).mock.calls.map((c) => c.slice(0, 2))).toEqual([["release-group", "up-rg"]]);
+    expect(kept()).toEqual([{ mbid: "up-rg", genres: '[["gothic rock",5]]' }]);
+  });
+
+  it("keeps an artist's genres from its member lookup", async () => {
+    const can = insertPerformer("Can");
+    enqueueLookup(can, "artist_member_lookup");
+    mocked(mbClient.searchArtist).mockResolvedValue([{ mbid: "can-mbid", name: "Can", score: 100, disambiguation: null }]);
+    mocked(mbClient.fetchArtistMemberRelations).mockImplementation(async (_mbid, onGenres) => {
+      onGenres?.([{ name: "krautrock", count: 9 }]);
+      return [];
+    });
+
+    await runDueJobs(db);
+
+    expect(kept()).toEqual([{ mbid: "can-mbid", genres: '[["krautrock",9]]' }]);
+  });
+
+  it("runs a genre lookup, and one recompute when the drain that kept genres ends", async () => {
+    const artist = insertPerformer("Joy Division");
+    db.prepare(
+      "INSERT INTO field_provenance (node_id, field, value, source, confidence) VALUES (?, 'artist_mbid', 'jd-mbid', 'musicbrainz', 0.8)",
+    ).run(artist);
+    enqueueLookup(artist, "genre_lookup");
+    mocked(mbClient.fetchGenres).mockResolvedValue([{ name: "post-punk", count: 24 }]);
+    const before = libraryRevision();
+
+    await runDueJobs(db);
+
+    expect(mocked(mbClient.fetchGenres).mock.calls).toEqual([["artist", "jd-mbid"]]);
+    expect(kept()).toEqual([{ mbid: "jd-mbid", genres: '[["post-punk",24]]' }]);
+    // The recompute worked Insights out, and the library changed with it.
+    expect(db.prepare("SELECT 1 AS done FROM insight_state").get()).toEqual({ done: 1 });
+    await Promise.resolve();
+    expect(libraryRevision()).toBeGreaterThan(before);
+  });
+
+  it("leaves the recompute to a scan that's running", async () => {
+    const artist = insertPerformer("Joy Division");
+    db.prepare(
+      "INSERT INTO field_provenance (node_id, field, value, source, confidence) VALUES (?, 'artist_mbid', 'jd-mbid', 'musicbrainz', 0.8)",
+    ).run(artist);
+    const root = db.prepare("INSERT INTO library_roots (path) VALUES ('/scanning') RETURNING id").get() as { id: number };
+    db.prepare("INSERT INTO scan_jobs (library_root_id, status) VALUES (?, 'running')").run(root.id);
+    enqueueLookup(artist, "genre_lookup");
+    mocked(mbClient.fetchGenres).mockResolvedValue([{ name: "post-punk", count: 24 }]);
+
+    await runDueJobs(db);
+
+    expect(kept()).toHaveLength(1);
+    expect(db.prepare("SELECT 1 FROM insight_state").get()).toBeUndefined();
+  });
+
+  it("runs no recompute after a drain that kept nothing new", async () => {
+    const artist = insertPerformer("Joy Division");
+    enqueueLookup(artist, "genre_lookup");
+
+    await runDueJobs(db);
+
+    expect(mbClient.fetchGenres).not.toHaveBeenCalled();
+    expect(db.prepare("SELECT 1 FROM insight_state").get()).toBeUndefined();
   });
 });

@@ -1,4 +1,5 @@
 import type { Database } from "../sqlite.js";
+import { writeInChunks } from "../writeInChunks.js";
 
 // Auto-queues on scan, gated by one global switch — no per-node consent
 // prompts. Missing the setting entirely means enabled: a new library
@@ -260,6 +261,44 @@ export function enqueueLookupsInBound(db: Database): void {
       "SELECT id FROM nodes WHERE type = 'release' OR id IN (SELECT id FROM temp.artists_in_bound)",
     );
   });
+  enqueueGenreLookups(db);
+}
+
+/** The priority of a genre lookup: behind every other lookup, since the
+ *  queue drains highest first and a new album's own lookups shouldn't wait
+ *  out a library's worth of these. */
+export const GENRE_LOOKUP_PRIORITY = -1;
+
+/** #678: a genre lookup for each of Insights' artists (an album of their
+ *  own) and each album whose MusicBrainz id is known and whose genres
+ *  aren't kept, once per node, as enqueueOnce queues. Most arrive with the
+ *  lookup that found the id (enrich/genres.ts); this is for an id found by
+ *  a path that doesn't ask for them, such as a release set by hand.
+ *  Migration 0069 queued the same for a library looked up before genres
+ *  were kept. Read first, then written in pieces (writeInChunks.ts): an
+ *  INSERT … SELECT would hold the write lock through a read of every
+ *  album's provenance. */
+export function enqueueGenreLookups(db: Database): number {
+  if (!isEnrichmentEnabled(db)) return 0;
+  const owed = db
+    .prepare(
+      `SELECT DISTINCT n.id AS id
+         FROM field_provenance fp
+         JOIN nodes n ON n.id = fp.node_id
+        WHERE fp.field IN ('artist_mbid', 'release_group_mbid') AND fp.value IS NOT NULL
+          AND (
+            (fp.field = 'artist_mbid' AND n.type = 'artist'
+              AND EXISTS (SELECT 1 FROM albums al WHERE al.primary_artist_node_id = n.id))
+            OR (fp.field = 'release_group_mbid' AND n.type = 'release')
+          )
+          AND NOT EXISTS (SELECT 1 FROM musicbrainz_genres g WHERE g.mbid = fp.value)
+          AND NOT EXISTS (SELECT 1 FROM enrich_jobs ej WHERE ej.node_id = n.id AND ej.job_type = 'genre_lookup')
+        ORDER BY n.id`,
+    )
+    .all() as { id: number }[];
+  const insert = db.prepare("INSERT INTO enrich_jobs (node_id, job_type, status, priority) VALUES (?, 'genre_lookup', 'queued', ?)");
+  writeInChunks(db, owed, ({ id }) => insert.run(id, GENRE_LOOKUP_PRIORITY));
+  return owed.length;
 }
 
 // Queued once a 'recording_lookup' job resolves a real MusicBrainz mbid —

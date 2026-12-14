@@ -1,15 +1,20 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import {
   buildArtistNameQuery,
   buildRecordingQuery,
+  fetchArtistMemberRelations,
+  fetchGenres,
+  fetchUrlRelations,
   parseArtistCredit,
   parseArtistNameSearch,
   parseArtistMemberRelations,
+  parseGenres,
   parseGroupReleases,
   parseReleaseDetail,
   parseReleaseGroupSearch,
+  type MbGenre,
   type RawReleaseDetail,
 } from "./mbClient.js";
 
@@ -442,5 +447,95 @@ describe("parseArtistNameSearch (#607)", () => {
     expect(buildArtistNameQuery("Hall & Oates")).toBe(
       'artist:"Hall \\& Oates" OR alias:"Hall \\& Oates" OR sortname:"Hall \\& Oates"',
     );
+  });
+});
+
+// #678: real answers, captured with inc=genres and trimmed to what the
+// parsers read (fixtures/release-genres-*.json, artist-genres-*.json).
+function genreFixture(name: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(path.join(import.meta.dir, "fixtures", `${name}.json`), "utf8"));
+}
+
+describe("parseGenres (#678)", () => {
+  it("keeps each genre's name and votes, most votes first", () => {
+    expect(parseGenres(genreFixture("artist-genres-joy-division").genres as never)).toEqual([
+      { name: "post-punk", count: 24 },
+      { name: "new wave", count: 7 },
+      { name: "gothic rock", count: 5 },
+      { name: "rock", count: 1 },
+    ]);
+  });
+
+  it("tells a list of none from no list at all", () => {
+    expect(parseGenres([])).toEqual([]);
+    expect(parseGenres(undefined)).toBeUndefined();
+    expect(parseGenres([{ name: "" }, { count: 3 }, { name: "jazz" }] as never)).toEqual([{ name: "jazz", count: 1 }]);
+  });
+});
+
+describe("parseReleaseDetail's genres (#678)", () => {
+  it("reads the release group's genres and each credited artist's from a release lookup", () => {
+    const detail = parseReleaseDetail(genreFixture("release-genres-unknown-pleasures") as RawReleaseDetail);
+    expect(detail.releaseGroupMbid).toBe("42352def-1aab-3000-b548-895ebd869cb6");
+    expect(detail.genres?.map((g) => g.name)).toEqual(["post-punk", "gothic rock", "rock", "new wave", "gothic"]);
+    expect(detail.artistGenres).toEqual([
+      {
+        mbid: "9a58fda3-f4ed-4080-a3a5-f457aac9fcdd",
+        genres: [
+          { name: "post-punk", count: 24 },
+          { name: "new wave", count: 7 },
+          { name: "gothic rock", count: 5 },
+          { name: "rock", count: 1 },
+        ],
+      },
+    ]);
+  });
+
+  it("has none for a lookup that didn't ask for them", () => {
+    const detail = parseReleaseDetail(ABBEY_ROAD);
+    expect(detail.genres).toBeUndefined();
+    expect(detail.artistGenres).toEqual([]);
+  });
+});
+
+describe("the lookups that carry genres (#678)", () => {
+  const answered: string[] = [];
+  let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">> | null = null;
+  function answer(body: unknown, status = 200): void {
+    fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (url: string) => {
+      answered.push(String(url));
+      return new Response(JSON.stringify(body), { status });
+    }) as never);
+  }
+  afterEach(() => {
+    fetchSpy?.mockRestore();
+    fetchSpy = null;
+    answered.length = 0;
+  });
+
+  it("asks for an artist's genres with its links, in the one request", async () => {
+    answer(genreFixture("artist-genres-joy-division"));
+    const got: MbGenre[][] = [];
+    const relations = await fetchUrlRelations("artist", "jd", (genres) => got.push(genres));
+    expect(answered).toEqual(["https://musicbrainz.org/ws/2/artist/jd?inc=url-rels+genres&fmt=json"]);
+    expect(relations).toEqual([{ type: "wikidata", url: "https://www.wikidata.org/wiki/Q172763" }]);
+    expect(got[0]?.[0]).toEqual({ name: "post-punk", count: 24 });
+  });
+
+  it("asks for them with an artist's band members too", async () => {
+    answer({ relations: [], genres: [{ name: "krautrock", count: 2 }] });
+    const got: MbGenre[][] = [];
+    await fetchArtistMemberRelations("can", (genres) => got.push(genres));
+    expect(answered).toEqual(["https://musicbrainz.org/ws/2/artist/can?inc=artist-rels+genres&fmt=json"]);
+    expect(got).toEqual([[{ name: "krautrock", count: 2 }]]);
+  });
+
+  it("asks for a release group's alone, and says when it's gone", async () => {
+    answer({ genres: [] });
+    expect(await fetchGenres("release-group", "up")).toEqual([]);
+    expect(answered).toEqual(["https://musicbrainz.org/ws/2/release-group/up?inc=genres&fmt=json"]);
+    fetchSpy?.mockRestore();
+    answer({ error: "Not Found" }, 404);
+    expect(await fetchGenres("artist", "gone")).toBeNull();
   });
 });

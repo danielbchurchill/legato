@@ -10,6 +10,8 @@ import * as store from "../cover/store.js";
 // says why), the Cover Art Archive and Deezer at fetch, and the cover store,
 // which shells out to ffmpeg, is a fake that hashes nothing.
 mock.module("../enrich/mbClient.js", () => ({
+  // #678: never the real one, which would ask MusicBrainz.
+  fetchGenres: mock().mockResolvedValue(null),
   USER_AGENT: "Legato/test",
   searchReleaseGroup: mock(),
   browseReleaseGroupReleases: mock(),

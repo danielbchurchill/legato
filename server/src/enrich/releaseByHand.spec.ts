@@ -22,6 +22,8 @@ mock.module("./acoustid.js", () => ({ lookupFingerprint: async () => [] }));
 mock.module("./coverArchive.js", () => ({ fetchCaaFrontImage: mock().mockResolvedValue(null) }));
 mock.module("./deezer.js", () => ({ fetchArtistImage: mock().mockResolvedValue(null) }));
 mock.module("./mbClient.js", () => ({
+  // #678: never the real one, which would ask MusicBrainz.
+  fetchGenres: mock().mockResolvedValue(null),
   fetchReleaseDetail: mock(),
   lookupRecording: mock(),
   searchRecording: mock().mockResolvedValue([]),

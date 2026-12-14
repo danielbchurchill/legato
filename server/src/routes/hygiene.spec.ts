@@ -6,7 +6,11 @@ import { getWorklist } from "../hygiene.js";
 import { mocked } from "../testing.js";
 import * as mbClient from "../enrich/mbClient.js";
 
-mock.module("../enrich/mbClient.js", () => ({ lookupRecording: mock() }));
+mock.module("../enrich/mbClient.js", () => ({
+  lookupRecording: mock(),
+  // #678: never the real one, which would ask MusicBrainz.
+  fetchGenres: mock().mockResolvedValue(null),
+}));
 
 const { hygieneRoutes } = await import("./hygiene.js");
 

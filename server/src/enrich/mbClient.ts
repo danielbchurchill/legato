@@ -38,7 +38,37 @@ export type MbReleaseCandidate = {
 // evidence that splits a tag line joined by "," or "&" (match/evidence.ts).
 export type MbArtistCredit = { name: string; artist: string; joinphrase: string }[];
 
-type RawArtistCredit = { name?: string; joinphrase?: string; artist?: { id?: string; name?: string } }[];
+type RawArtistCredit = {
+  name?: string;
+  joinphrase?: string;
+  artist?: { id?: string; name?: string; genres?: RawGenre[] };
+}[];
+
+// #678: a genre MusicBrainz lists for an artist, a release group or a
+// release, with how many people voted for it. `inc=genres` asks for them,
+// and on a release lookup it brings the release group's and each credited
+// artist's as well, at no extra request. Its names are MusicBrainz's own
+// list ("post-punk", "alternative rock"), lower case.
+export type MbGenre = { name: string; count: number };
+
+type RawGenre = { name?: string; count?: number };
+
+/** A `genres` list, most votes first, or undefined when the answer carried
+ *  none: a list MusicBrainz didn't send isn't a list of no genres. */
+export function parseGenres(raw: RawGenre[] | undefined): MbGenre[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .flatMap((g) =>
+      typeof g.name === "string" && g.name.trim() !== ""
+        ? [{ name: g.name.trim(), count: typeof g.count === "number" && g.count > 0 ? g.count : 1 }]
+        : [],
+    )
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/** What a lookup carried genres for, besides what it was asked: called with
+ *  the entity's own list when the answer had one. */
+export type OnGenres = (genres: MbGenre[]) => void;
 
 // Issue #594: the MusicBrainz IDs of the artists a credit names, in credit
 // order, which a match made by hand writes into the files.
@@ -421,6 +451,11 @@ export type MbReleaseDetail = {
   artistIds?: string[];
   date?: string | null;
   mediumCount?: number;
+  // #678: the release group's genres, and each credited artist's, from the
+  // same request. Optional, as the fields above are, for releases a spec
+  // builds; undefined when the answer carried no list.
+  genres?: MbGenre[];
+  artistGenres?: { mbid: string; genres: MbGenre[] }[];
 };
 
 type RawArtistRel = {
@@ -445,7 +480,7 @@ type RawDetailTrack = {
 };
 type RawDetailMedium = { position?: number; format?: string | null; tracks?: RawDetailTrack[] };
 type RawLabelInfo = { "catalog-number"?: string | null; label?: { name?: string | null } };
-type RawReleaseGroup = { id?: string; "first-release-date"?: string | null };
+type RawReleaseGroup = { id?: string; "first-release-date"?: string | null; genres?: RawGenre[] };
 export type RawReleaseDetail = {
   id: string;
   title?: string;
@@ -460,7 +495,19 @@ export type RawReleaseDetail = {
   "release-group"?: RawReleaseGroup;
   "label-info"?: RawLabelInfo[];
   media?: RawDetailMedium[];
+  genres?: RawGenre[];
 };
+
+// #678: each credited artist's genres, by their MusicBrainz id. An artist
+// credited twice ("X & X") is listed once.
+function artistCreditGenres(raw: RawArtistCredit | undefined): { mbid: string; genres: MbGenre[] }[] {
+  const out = new Map<string, MbGenre[]>();
+  for (const entry of raw ?? []) {
+    const genres = parseGenres(entry.artist?.genres);
+    if (entry.artist?.id && genres && !out.has(entry.artist.id)) out.set(entry.artist.id, genres);
+  }
+  return [...out].map(([mbid, genres]) => ({ mbid, genres }));
+}
 
 // Pure parsing, split out from the fetch so M-8's field mapping is
 // unit-testable against a captured real response (no network, no
@@ -527,6 +574,10 @@ export function parseReleaseDetail(data: RawReleaseDetail): MbReleaseDetail {
     artistIds: artistCreditIds(data["artist-credit"]),
     date: data.date || null,
     mediumCount: data.media?.length ?? 0,
+    // The release group's: a release's own list is almost always empty,
+    // and the album is the group, not this one edition of it.
+    genres: parseGenres(data["release-group"]?.genres),
+    artistGenres: artistCreditGenres(data["artist-credit"]),
   };
 }
 
@@ -534,11 +585,13 @@ export function parseReleaseDetail(data: RawReleaseDetail): MbReleaseDetail {
 // that replaces N per-recording lookups — every track's real recording
 // MBID comes back in a single call. recording-level-rels+artist-rels+isrcs
 // are M-8's wider field harvest, fetched in this same request rather than
-// a second one per album.
+// a second one per album. #678: genres too, which on a release lookup
+// brings the release group's and the credited artists' (confirmed live
+// against Joy Division's "Unknown Pleasures", fixtures/release-genres-*).
 export async function fetchReleaseDetail(mbid: string): Promise<MbReleaseDetail | null> {
   await throttle();
 
-  const url = `${API_ROOT}/release/${mbid}?inc=recordings+artist-credits+labels+release-groups+recording-level-rels+artist-rels+isrcs&fmt=json`;
+  const url = `${API_ROOT}/release/${mbid}?inc=recordings+artist-credits+labels+release-groups+recording-level-rels+artist-rels+isrcs+genres&fmt=json`;
   const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
   if (res.status === 404) return null;
   if (!res.ok) {
@@ -735,18 +788,21 @@ export function parseArtistMemberRelations(relations: RawArtistMemberRel[]): MbA
 // Artist nodes carry no MBID of their own (see resolveArtistMbid in
 // worker.ts) — the caller is expected to have already resolved one before
 // reaching here, the same precondition fetchUrlRelations's artist branch
-// depends on.
-export async function fetchArtistMemberRelations(mbid: string): Promise<MbArtistRelation[]> {
+// depends on. #678: the artist's genres come in the same request, handed to
+// `onGenres`.
+export async function fetchArtistMemberRelations(mbid: string, onGenres?: OnGenres): Promise<MbArtistRelation[]> {
   await throttle();
 
-  const url = `${API_ROOT}/artist/${mbid}?inc=artist-rels&fmt=json`;
+  const url = `${API_ROOT}/artist/${mbid}?inc=artist-rels+genres&fmt=json`;
   const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
   if (res.status === 404) return [];
   if (!res.ok) {
     throw new Error(`MusicBrainz artist relations lookup failed: ${res.status} ${res.statusText}`);
   }
 
-  const data = (await res.json()) as { relations?: RawArtistMemberRel[] };
+  const data = (await res.json()) as { relations?: RawArtistMemberRel[]; genres?: RawGenre[] };
+  const genres = parseGenres(data.genres);
+  if (genres && onGenres) onGenres(genres);
   return parseArtistMemberRelations(data.relations ?? []);
 }
 
@@ -761,21 +817,49 @@ export type MbUrlRelation = { type: string; url: string };
 // 'release-group' are the two used today. Confirmed live: a modern artist
 // carries 'wikidata' and no 'wikipedia' relation at all — MB migrated those
 // years ago — so a caller that only looks for 'wikipedia' finds nothing.
+//
+// #678: the entity's genres come in the same request, handed to `onGenres`.
+// Every artist and album gets one of these (worker.ts's description
+// lookup), so it's how a library's genres arrive.
 export async function fetchUrlRelations(
   entity: "artist" | "release-group",
   mbid: string,
+  onGenres?: OnGenres,
 ): Promise<MbUrlRelation[]> {
   await throttle();
 
-  const url = `${API_ROOT}/${entity}/${mbid}?inc=url-rels&fmt=json`;
+  const url = `${API_ROOT}/${entity}/${mbid}?inc=url-rels+genres&fmt=json`;
   const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
   if (res.status === 404) return [];
   if (!res.ok) {
     throw new Error(`MusicBrainz ${entity} lookup failed: ${res.status} ${res.statusText}`);
   }
 
-  const data = (await res.json()) as { relations?: { type?: string; url?: { resource?: string } }[] };
+  const data = (await res.json()) as {
+    relations?: { type?: string; url?: { resource?: string } }[];
+    genres?: RawGenre[];
+  };
+  const genres = parseGenres(data.genres);
+  if (genres && onGenres) onGenres(genres);
   return (data.relations ?? []).flatMap((relation) =>
     relation.type && relation.url?.resource ? [{ type: relation.type, url: relation.url.resource }] : [],
   );
+}
+
+/** #678: an artist's or a release group's genres alone, for one whose id an
+ *  earlier lookup found before genres were kept (enrich/genres.ts). null
+ *  when MusicBrainz has no such entity any more. */
+export async function fetchGenres(entity: "artist" | "release-group", mbid: string): Promise<MbGenre[] | null> {
+  await throttle();
+
+  const url = `${API_ROOT}/${entity}/${mbid}?inc=genres&fmt=json`;
+  const res = await fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`MusicBrainz ${entity} genre lookup failed: ${res.status} ${res.statusText}`);
+  }
+
+  const data = (await res.json()) as { genres?: RawGenre[] };
+  // Asked for genres and sent none at all: MusicBrainz lists none.
+  return parseGenres(data.genres) ?? [];
 }
