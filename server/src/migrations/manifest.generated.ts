@@ -68,6 +68,7 @@ import m0066_plays_started_at from "./0066_plays_started_at.sql" with { type: "t
 import m0067_placed_positions from "./0067_placed_positions.sql" with { type: "text" };
 import m0068_original_years from "./0068_original_years.sql" with { type: "text" };
 import m0069_musicbrainz_genres from "./0069_musicbrainz_genres.sql" with { type: "text" };
+import m0070_labels_on_the_map from "./0070_labels_on_the_map.sql" with { type: "text" };
 
 export interface MigrationFile {
   version: number;
@@ -141,4 +142,5 @@ export const MIGRATIONS: MigrationFile[] = [
   { version: 67, file: "0067_placed_positions.sql", sql: m0067_placed_positions },
   { version: 68, file: "0068_original_years.sql", sql: m0068_original_years },
   { version: 69, file: "0069_musicbrainz_genres.sql", sql: m0069_musicbrainz_genres },
+  { version: 70, file: "0070_labels_on_the_map.sql", sql: m0070_labels_on_the_map },
 ];

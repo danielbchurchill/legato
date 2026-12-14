@@ -351,6 +351,64 @@ describe("seeding people by every role (#592)", () => {
   });
 });
 
+describe("seeding record labels (#679)", () => {
+  function track(db: Database, title: string, artist: number): number {
+    const r = makeNode(db, "recording", title);
+    db.prepare("INSERT INTO recordings (node_id) VALUES (?)").run(r);
+    db.prepare(
+      "INSERT INTO files (recording_node_id, library_root_id, file_path, file_mtime, file_size) VALUES (?, (SELECT id FROM library_roots LIMIT 1), ?, datetime('now'), 0)",
+    ).run(r, `/fake/${r}.flac`);
+    insertEdge(db, r, artist, "performed_by");
+    return r;
+  }
+
+  it("seeds a label at the middle of the tracks it put out", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const one = makeNode(db, "artist", "Harbour Lights");
+    const two = makeNode(db, "artist", "Velvet Signals");
+    const label = makeNode(db, "label", "Iron Coast Records");
+    const tracks = [track(db, "One", one), track(db, "Two", one), track(db, "Three", two)];
+    for (const t of tracks) insertEdge(db, t, label, "released_on");
+
+    recomputeTracksLayout(db);
+
+    const at = tracks.map((t) => pos(db, t)!);
+    expect(pos(db, label)!.seed_x).toBeCloseTo(at.reduce((sum, p) => sum + p.seed_x, 0) / 3);
+    expect(pos(db, label)!.seed_y).toBeCloseTo(at.reduce((sum, p) => sum + p.seed_y, 0) / 3);
+  });
+
+  it("keeps a label's place while a track names it, and its settled spot with it", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const { recording } = buildLibrary(db);
+    const label = makeNode(db, "label", "Apple");
+    insertEdge(db, recording, label, "released_on");
+    recomputeTracksLayout(db);
+    db.prepare("UPDATE positions SET settled_x = 40, settled_y = 50 WHERE node_id = ?").run(label);
+
+    recomputeTracksLayout(db);
+    expect(db.prepare("SELECT settled_x, settled_y FROM positions WHERE node_id = ?").get(label)).toEqual({ settled_x: 40, settled_y: 50 });
+
+    // The stale sweep takes the place once nothing names the label.
+    db.prepare("DELETE FROM edges WHERE to_node = ?").run(label);
+    recomputeTracksLayout(db);
+    expect(pos(db, label)).toBeUndefined();
+  });
+
+  it("places a label no placed track names at the origin, as it does anything else", () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO library_roots (path) VALUES ('/fake')").run();
+    const fileless = makeNode(db, "recording", "No file");
+    const label = makeNode(db, "label", "Philips");
+    insertEdge(db, fileless, label, "released_on");
+
+    recomputeTracksLayout(db);
+
+    expect(pos(db, label)).toEqual({ seed_x: 0, seed_y: 0 });
+  });
+});
+
 describe("nodePositionsLocked setting", () => {
   it("leaves an existing seed position untouched on recompute while locked", () => {
     const db = openDb(":memory:");
