@@ -47,10 +47,13 @@ export function MapToolbar({ onZoomIn, onZoomOut, onFit, options, open, onOpenCh
   const layout = useShellLayout()
   const toolbarRef = useRef<HTMLDivElement>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
+  const optionsRef = useRef<HTMLButtonElement>(null)
   const transition = useGroupTransition(layout)
 
   // Outside press or Escape closes the popover. Escape is claimed (default
-  // prevented) so the shell's own Escape doesn't also close a panel.
+  // prevented) so the shell's own Escape doesn't also close a panel, and it
+  // hands the focus back to "Map options", where a keyboard user left from
+  // (#675). An outside press leaves the focus where it went.
   useEffect(() => {
     if (!open) return
     const onPointerDown = (e: PointerEvent) => {
@@ -65,6 +68,7 @@ export function MapToolbar({ onZoomIn, onZoomOut, onFit, options, open, onOpenCh
       if (e.key !== 'Escape' || e.defaultPrevented) return
       e.preventDefault()
       setOpen(false)
+      optionsRef.current?.focus()
     }
     document.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('keydown', onKeyDown, true)
@@ -140,6 +144,7 @@ export function MapToolbar({ onZoomIn, onZoomOut, onFit, options, open, onOpenCh
           <IconButton icon="subtract" label="Zoom out" size={36} onClick={onZoomOut} tooltipPlacement="left" />
           <IconButton icon="eye" label="Fit the map" size={36} onClick={onFit} tooltipPlacement="left" />
           <IconButton
+            ref={optionsRef}
             icon="sliders"
             label="Map options"
             size={36}
@@ -153,10 +158,12 @@ export function MapToolbar({ onZoomIn, onZoomOut, onFit, options, open, onOpenCh
       </div>
       {open && (
         // Beside the toolbar, where the mini-map sits, its bottom on the
-        // group's baseline. It's a popover like the app's others, over the
-        // player where it reaches across it. Five sliders make it taller than
-        // a short window has room for under the capsule, so past that it
-        // scrolls rather than running under it (#467).
+        // group's baseline (#675). Where it reaches across the player, as at
+        // 1440 with no panels and a track playing, it's drawn over it, z-40
+        // to the player's z-20, as the app's other popovers are: it's
+        // transient, and a press outside or Escape closes it. Five sliders
+        // make it taller than a short window has room for under the capsule,
+        // so past that it scrolls rather than running under it (#467).
         <div
           ref={popoverRef}
           role="dialog"

@@ -104,6 +104,18 @@ describe('the map options popover', () => {
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/layout\/tidy$/), expect.objectContaining({ method: 'POST' }))
   })
 
+  it('closes on Escape and hands the focus back to "Map options" (#675)', () => {
+    const container = render()
+    const slider = popover()!.querySelector<HTMLElement>('button') ?? popover()! as HTMLElement
+    slider.focus()
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(popover()).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('button[aria-label="Map options"]'))
+  })
+
   it('still closes on a press anywhere else', () => {
     render()
     press(document.body)
