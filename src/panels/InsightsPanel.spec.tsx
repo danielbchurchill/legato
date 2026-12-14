@@ -147,6 +147,35 @@ describe('InsightsPanel', () => {
     }
   })
 
+  it('says why each pair sounds alike: the genres they share and the years both are from (#678)', async () => {
+    const pair = (a: ReturnType<typeof ref>, b: ReturnType<typeof ref>, genres: string[], years: [number, number] | null) => ({
+      artists: [a, b] as [typeof a, typeof b],
+      score: 0.5,
+      genres,
+      years,
+      shared: genres,
+      focus: [a.id, b.id],
+    })
+    answer = ready({
+      soundsAlike: [
+        pair(ref(20, 'Joy Division'), ref(21, 'Bauhaus'), ['post-punk', 'gothic rock'], [1979, 1983]),
+        pair(ref(22, 'Nick Drake'), ref(23, 'Vashti Bunyan'), ['folk'], [1970, 1979]),
+        pair(ref(24, 'Miles Davis'), ref(25, 'John Coltrane'), ['jazz', 'modal jazz'], null),
+      ],
+    })
+    const { container } = await render()
+    const alike = section(container, 'Sounds alike')!
+    const rows = [...alike.querySelectorAll('li')].map((li) => li.textContent)
+    expect(rows[0]).toContain('Joy Division and Bauhaus')
+    expect(rows[0]).toContain('both post-punk and gothic rock · both 1979–83')
+    expect(rows[1]).toContain('both folk · both 1970s')
+    expect(rows[2]).toContain('both jazz and modal jazz')
+    expect(rows[2]).not.toContain('·')
+    // The years never break across a line, as "1979–" over "83".
+    const years = [...alike.querySelectorAll('li')][0]!.querySelector('span.whitespace-nowrap')
+    expect(years?.textContent).toBe('both 1979–83')
+  })
+
   it('says each bridge in a sentence, with what the person is to them', async () => {
     answer = ready()
     const { container } = await render()

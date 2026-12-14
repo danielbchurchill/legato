@@ -6,6 +6,7 @@ import { formatCount, plural } from '../ui/format'
 import { InsightsPath } from './InsightsPath'
 import { Card, Count, Name, Names, Row, Rows } from './InsightsParts'
 import {
+  alikeParts,
   cardsWithSomethingToSay,
   hubTies,
   monthYear,
@@ -14,6 +15,7 @@ import {
   useInsights,
   webLine,
   InsightsActionsContext,
+  type AlikeRow,
   type CardId,
   type InsightsActions,
   type ReadyInsights,
@@ -235,7 +237,7 @@ const CARD: Record<CardId, (insights: ReadyInsights) => ReactNode> = {
           <Row
             key={`${row.artists[0].id}:${row.artists[1].id}`}
             focus={row.focus}
-            meta={row.shared.length > 0 ? `both ${row.shared.join(', ')}` : undefined}
+            meta={alikeParts(row).length > 0 ? <AlikeReason row={row} /> : undefined}
           >
             <Name node={row.artists[0]} /> and <Name node={row.artists[1]} />
           </Row>
@@ -286,6 +288,22 @@ const CARD: Record<CardId, (insights: ReadyInsights) => ReactNode> = {
   ),
 
   shape: ({ shape }) => <Shape shape={shape} />,
+}
+
+/* #678: why two artists sound alike. Only the genres wrap: "both 1979–84"
+ * stays on one line, which an en dash would otherwise break after. */
+function AlikeReason({ row }: { row: AlikeRow }) {
+  const parts = alikeParts(row)
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && ' · '}
+          <span className={i > 0 ? 'whitespace-nowrap' : undefined}>{part}</span>
+        </Fragment>
+      ))}
+    </>
+  )
 }
 
 /* Library shape: albums by decade as bars, the peak in the accent, then the
