@@ -88,8 +88,12 @@ describe('the map options (#467)', () => {
       colourEdgesByType: 'true',
       nodePositionsLocked: 'false',
     })
-    // Every role goes back off with the rest, in the same write (#592).
+    // Every role goes back off with the rest, in the same write (#592), and
+    // so do labels (#679).
     for (const role of PEOPLE) expect(mapOptionDefaults()[role.key], role.key).toBe('false')
+    expect(mapOptionDefaults().showLabels).toBe('false')
+    expect(isSharedMapSetting('showLabels')).toBe(true)
+    expect(isSharedMapSetting(nodeSizeSettingKey('label'))).toBe(true)
     expect(mapOptionDefaults()).not.toHaveProperty('showCreditNodes')
   })
 
@@ -107,15 +111,15 @@ describe('the map options (#467)', () => {
   })
 
   it('keys every line colour the map draws, and follows a colour the library saved', () => {
-    expect(MAP_LINES.map((line) => line.label)).toEqual(['artist', 'album', 'guest or bandmate', 'producer', 'engineer', 'mixer or player'])
+    expect(MAP_LINES.map((line) => line.label)).toEqual(['artist', 'album', 'guest or bandmate', 'producer', 'engineer', 'label', 'mixer or player'])
     const producer = MAP_LINES.find((line) => line.type === 'produced_by')!
     expect(mapLineColour({}, producer)).toBe('var(--color-edge-produced-by)')
     expect(mapLineColour({ 'edgeColor:produced_by': '#7766ea' }, producer)).toBe('#7766ea')
-    // Every curated colour the map can draw has a row: the links to labels
-    // and years aside, which it never draws.
+    // Every curated colour the map can draw has a row: the link to a year
+    // aside, which it never draws. A label's is drawn since #679.
     const keyed = new Set<string>(MAP_LINES.flatMap((line) => (line.type ? [line.type] : [])))
     for (const { type } of edgeTypes()) {
-      if (type === 'released_in' || type === 'released_on') continue
+      if (type === 'released_in') continue
       expect(keyed.has(type), type).toBe(true)
     }
     // And every credit line is in a row, the ones without a colour of their
@@ -166,7 +170,6 @@ describe("the key to the line colours (#592)", () => {
       [81, 'label'],
     ].map(([id, type]) => [id as number, { type: type as string }]),
   )
-  nodes.delete(81) // a label has no place on the map
   const edges = [
     [11, 1, 'performed_by'],
     [12, 1, 'performed_by'],
@@ -197,6 +200,12 @@ describe("the key to the line colours (#592)", () => {
   it('names nothing for lines whose tracks are hidden, and nothing at all when no line can be drawn', () => {
     expect(rows({ showTracks: 'false', showProducers: 'true', showPlayers: 'true' })).toEqual(['guest or bandmate'])
     expect(rows({ showTracks: 'false', showArtists: 'false' })).toEqual([])
+  })
+
+  // #679: a track's line to its record label, once the labels chip is on.
+  it("names a label's line while labels are shown", () => {
+    expect(rows({ showLabels: 'true' })).toEqual(['artist', 'album', 'guest or bandmate', 'producer', 'label'])
+    expect(rows({ showLabels: 'true', showTracks: 'false' })).not.toContain('label')
   })
 
   it('works the ends out once per fetch of the graph', () => {

@@ -11,7 +11,7 @@ import { EDGE_COLOR } from './edgeTypes'
 import { edgeWidthPx } from './edgeWidth'
 import { computeClusters } from './clusters'
 import { boxOf, drawnKeys, hiddenByShow, inGraph } from './drawnNodes'
-import { drawsPerson, personRoles, type PeopleKey } from '../panels/mapShow'
+import { drawsPerson, personRoles, type GraphChip } from '../panels/mapShow'
 import { createForceSimulation, type ForceSimulationHandle, type SimNodeInput } from './forceSimulation'
 import { useScanStatus } from '../hooks/useScanStatus'
 import { FOLLOW_EASE_PER_TICK, FOLLOW_TARGET_EVERY_TICKS, cameraMoved, easeBBoxToward, type BBox } from './followBuild'
@@ -95,6 +95,9 @@ import type { MapMode } from '../shell/panels'
 const RELEASE_SIZE = 2.6
 const RECORDING_SIZE = 1.5
 const CREDIT_SIZE = 2.4
+/* A record label (#679), the size of a credit: like a person it joins
+ * clusters rather than heading one. */
+const LABEL_SIZE = 2.4
 const OTHER_SIZE = 2
 const ARTIST_BASE_SIZE = 3.5
 const ARTIST_SIZE_PER_RELEASE = 0.6
@@ -621,21 +624,23 @@ function hasPosition(node: GraphNode): boolean {
  *
  * A person whose roles are all hidden is left out of the graph entirely,
  * physics included (inGraph, #24, #592): a person the map options hide
- * shouldn't pull on the map they're not drawn on. The other "show" toggles
- * only hide nodes at render time (the node reducer), so hiding tracks
- * doesn't change the shape of the map, only what's drawn on it. */
+ * shouldn't pull on the map they're not drawn on. So is a record label
+ * while its chip is off (#679). The other "show" toggles only hide nodes at
+ * render time (the node reducer), so hiding tracks doesn't change the shape
+ * of the map, only what's drawn on it. */
 function syncGraph(
   graph: Graph,
   nodes: GraphNode[],
   edges: GraphEdge[],
   drawsPerson: (id: number) => boolean,
+  labels: boolean,
   sizeOf: (node: GraphNode) => number,
   colors: ThemeColors,
 ): Map<string, Point> {
   const wantedNodes = new Map<string, GraphNode>()
   for (const node of nodes) {
     if (!hasPosition(node)) continue // no position yet — nothing to plot
-    if (!inGraph(node, drawsPerson)) continue
+    if (!inGraph(node, drawsPerson, labels)) continue
     wantedNodes.set(nodeKey(node.id), node)
   }
 
@@ -706,8 +711,9 @@ type Props = {
   showTracks: boolean
   /** Map options' role chips (#592): a person is drawn while any role they
    * hold is on. Unlike the three above, this gates whether a person is in
-   * the graph at all. useShownRoles keeps it one set until a chip moves. */
-  shownRoles: ReadonlySet<PeopleKey>
+   * the graph at all. useShownRoles keeps it one set until a chip moves.
+   * It carries the labels chip too (#679), which gates labels the same way. */
+  shownRoles: ReadonlySet<GraphChip>
   /** Map options "artist labels". */
   showArtistLabels: boolean
   /** Map options "People labels" (#467): with it off, people stay on the
@@ -802,8 +808,9 @@ export type CanvasHandle = {
 }
 
 /* 'playing' is the playing track's own label while the map follows it
- * along (#639); 'stop' is each stop's on a path between two (#640). */
-type LabelKind = 'artist' | 'release' | 'credit' | 'playing' | 'stop'
+ * along (#639); 'stop' is each stop's on a path between two (#640); 'label'
+ * is a record label's name (#679). */
+type LabelKind = 'artist' | 'release' | 'credit' | 'label' | 'playing' | 'stop'
 
 /* What a selection or a held hover brings forward: a set of node keys, and
  * — for a selection — the cluster whose glow stays at full strength.
@@ -959,7 +966,7 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
     for (const [id, artist] of clusters.clusterOf) if (typeOf.get(id) === 'recording') weight(artist).tracks++
     for (const edge of edges) {
       if (edge.type === 'appears_on' && typeOf.get(edge.to_node) === 'release') weight(edge.to_node).tracks++
-      if (typeOf.get(edge.to_node) === 'credit') weight(edge.to_node).tracks++
+      if (typeOf.get(edge.to_node) === 'credit' || typeOf.get(edge.to_node) === 'label') weight(edge.to_node).tracks++
       if (typeOf.get(edge.from_node) === 'credit') weight(edge.from_node).tracks++
     }
     return weights
@@ -1445,13 +1452,18 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       stop: { size: 12, weight: 500, rank: -1 },
       artist: { size: 13, weight: 500, rank: 0 },
       credit: { size: 11, weight: 400, rank: 1 },
-      release: { size: 11, weight: 400, rank: 2 },
+      // A record label (#679): 11/500 ink-2, after credits and before the
+      // focused cluster's records, so a crowded map drops labels' names
+      // before artists' and credits'.
+      label: { size: 11, weight: 500, rank: 2 },
+      release: { size: 11, weight: 400, rank: 3 },
     }
     const PHONE_LABEL_STYLE: Record<LabelKind, { size: number; weight: number; rank: number }> = {
       playing: { ...LABEL_STYLE.playing, size: phoneLabelSize(LABEL_STYLE.playing.size) },
       stop: { ...LABEL_STYLE.stop, size: phoneLabelSize(LABEL_STYLE.stop.size) },
       artist: { ...LABEL_STYLE.artist, size: phoneLabelSize(LABEL_STYLE.artist.size) },
       credit: { ...LABEL_STYLE.credit, size: phoneLabelSize(LABEL_STYLE.credit.size) },
+      label: { ...LABEL_STYLE.label, size: phoneLabelSize(LABEL_STYLE.label.size) },
       release: { ...LABEL_STYLE.release, size: phoneLabelSize(LABEL_STYLE.release.size) },
     }
     const styleOf = (kind: LabelKind) => (phoneRef.current ? PHONE_LABEL_STYLE : LABEL_STYLE)[kind]
@@ -1622,7 +1634,8 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
       context.lineWidth = 4
       context.strokeStyle = colors.halo
       context.strokeText(data.label, box.left, box.baseline)
-      context.fillStyle = kind === 'artist' || kind === 'playing' || kind === 'stop' ? colors.ink : kind === 'release' ? colors.ink2 : colors.ink3
+      context.fillStyle =
+        kind === 'artist' || kind === 'playing' || kind === 'stop' ? colors.ink : kind === 'release' || kind === 'label' ? colors.ink2 : colors.ink3
       context.fillText(data.label, box.left, box.baseline)
       context.globalAlpha = 1
     }
@@ -1868,9 +1881,12 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
         else if (pathLabelKeysRef.current.has(node)) labelKind = 'stop'
         else if (type === 'artist') labelKind = live.showArtistLabels ? 'artist' : null
         else if (type === 'credit') labelKind = live.showCreditLabels ? 'credit' : null
+        // A label is only in the graph while its chip is on (#679), and its
+        // name is the dot's only name: no card or cluster says it.
+        else if (type === 'label') labelKind = 'label'
         else if (type === 'release' && currentFocus != null && focusProgress > 0 && currentFocus.keys.has(node)) labelKind = 'release'
       } else if (phoneRef.current) {
-        labelKind = type === 'artist' || type === 'credit' ? type : 'release'
+        labelKind = type === 'artist' || type === 'credit' || type === 'label' ? type : 'release'
       }
 
       return {
@@ -2687,12 +2703,22 @@ export default forwardRef<CanvasHandle, Props>(function Canvas(
           return RECORDING_SIZE
         case 'credit':
           return CREDIT_SIZE
+        case 'label':
+          return LABEL_SIZE
         default:
           return OTHER_SIZE
       }
     }
     const roles = personRoles(edges)
-    const addedAtRest = syncGraph(graph, nodes, edges, (id) => drawsPerson(roles.get(id), shownRoles), sizeOf, themeColorsRef.current)
+    const addedAtRest = syncGraph(
+      graph,
+      nodes,
+      edges,
+      (id) => drawsPerson(roles.get(id), shownRoles),
+      shownRoles.has('showLabels'),
+      sizeOf,
+      themeColorsRef.current,
+    )
     onStatsRef.current?.({ nodes: graph.order, edges: graph.size })
     const saved = savedPositionsRef.current
     for (const key of saved.keys()) if (!graph.hasNode(key)) saved.delete(key)

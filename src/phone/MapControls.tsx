@@ -15,11 +15,13 @@ import { AvatarButton } from './PhonePage'
 
 /* The handoff's labels and each type's colour on the map. The chips show
  * and hide the same node types the desktop's map options do: the same
- * settings, so the map is the same on both. */
+ * settings, so the map is the same on both. Record labels (#679) come
+ * after tracks, in the label dot's own grey. */
 const KIND_COLOR: Record<ShowKey, string> = {
   showArtists: 'var(--color-node-artist)',
   showReleases: 'var(--color-node-release)',
   showTracks: 'var(--color-node-recording)',
+  showLabels: 'var(--color-node-label)',
 }
 
 /* #592: a chip per role, as in the map options. Every person is the same

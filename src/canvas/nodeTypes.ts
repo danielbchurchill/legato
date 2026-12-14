@@ -9,11 +9,14 @@
  * under the shared 'credit' node type) joined once #24 added seeding for
  * it, scoped to nodes with a produced_by or engineered_by edge.
  *
- * label/year/work nodes are real edge targets in the DB (a recording's
- * released_on/released_in/performed_credit edges point at one) but are
- * deliberately excluded here: nothing seeds a position for them, so they
- * never reach the client's /nodes response and have no on-screen size of
- * their own to control. */
+ * label joined in #679: a record label is seeded at the middle of the
+ * tracks it put out, and the map options' "labels" chip shows it.
+ *
+ * year/work nodes are real edge targets in the DB (a recording's
+ * released_in/performed_credit edges point at one) but are deliberately
+ * excluded here: nothing seeds a position for them, so they never reach the
+ * client's /nodes response and have no on-screen size of their own to
+ * control. */
 
 export type NodeTypeInfo = { type: string; label: string }
 
@@ -22,6 +25,7 @@ export const NODE_TYPES: NodeTypeInfo[] = [
   { type: 'release', label: 'releases' },
   { type: 'recording', label: 'tracks' },
   { type: 'credit', label: 'producers' },
+  { type: 'label', label: 'labels' },
 ]
 
 const NODE_SIZE_SETTING_PREFIX = 'nodeSize:'

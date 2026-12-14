@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import serverRoles from '../../server/src/creditRoles.ts?raw'
 import { inGraph } from '../canvas/drawnNodes'
-import { PEOPLE, ROLE_OF, SHOW, drawsPerson, isOn, mapDraws, personRoles, shownRoles } from './mapShow'
+import { PEOPLE, ROLE_OF, SHOW, drawsPerson, isOn, mapDraws, personRoles, shownInGraph, shownRoles } from './mapShow'
 
 // #592: which people the map shows, by role.
 
 const edge = (from: number, to: number, type: string) => ({ from_node: from, to_node: to, type })
 
 describe('the show chips (#592)', () => {
-  it('starts a new map on artists, albums and tracks, with every role off', () => {
-    for (const kind of SHOW) expect(isOn({}, kind.key, kind.defaultOn), kind.key).toBe(true)
+  it('starts a new map on artists, albums and tracks, with labels and every role off', () => {
+    for (const kind of SHOW) expect(isOn({}, kind.key, kind.defaultOn), kind.key).toBe(kind.key !== 'showLabels')
+    expect(SHOW.map((kind) => kind.label)).toEqual(['artists', 'albums', 'tracks', 'labels'])
     for (const role of PEOPLE) expect(isOn({}, role.key, role.defaultOn), role.key).toBe(false)
     expect(shownRoles({})).toEqual(new Set())
     expect(PEOPLE.map((role) => role.label)).toEqual(['producers', 'engineers', 'mixers', 'mastering', 'players', 'others'])
@@ -89,5 +90,30 @@ describe("each person's roles, from the graph's lines (#592)", () => {
     expect(inGraph(park, draws({ showMixers: 'true' }))).toBe(false)
     expect(inGraph(harbour, draws({}))).toBe(true)
     expect(inGraph({ id: 11, type: 'recording' }, draws({}))).toBe(true)
+  })
+})
+
+// #679: record labels are a kind the map can show, behind a chip of their
+// own, and like a person a hidden one is out of the graph and its physics.
+describe('record labels on the map (#679)', () => {
+  const label = { id: 300, type: 'label' }
+
+  it('draws a label while its chip is on, and only then', () => {
+    const roles = personRoles([])
+    expect(mapDraws({}, label, roles)).toBe(false)
+    expect(mapDraws({ showLabels: 'true' }, label, roles)).toBe(true)
+    expect(mapDraws({ showLabels: 'false' }, label, roles)).toBe(false)
+  })
+
+  it('takes a label into the graph only while its chip is on, apart from the roles', () => {
+    expect(shownInGraph({})).toEqual(new Set())
+    expect(shownInGraph({ showLabels: 'true', showMixers: 'true' })).toEqual(new Set(['showLabels', 'showMixers']))
+    // The roles alone are still the roles: a label's chip draws no person.
+    expect(shownRoles({ showLabels: 'true' })).toEqual(new Set())
+    expect(drawsPerson(new Set(['showProducers']), shownInGraph({ showLabels: 'true' }))).toBe(false)
+    const none = () => false
+    expect(inGraph(label, none)).toBe(false)
+    expect(inGraph(label, none, true)).toBe(true)
+    expect(inGraph({ id: 1, type: 'artist' }, none, false)).toBe(true)
   })
 })
