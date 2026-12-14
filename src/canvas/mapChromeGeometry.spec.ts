@@ -1,6 +1,7 @@
 // Where the map's toolbar and mini-map sit (#675): one group at the bottom
 // right of the free space, on one baseline, lifting only for what the
-// player's row draws, and only where it reaches them.
+// player's row draws, and only where it reaches them; the part of the map a
+// fit or a flight frames clear of them.
 import { describe, expect, it } from 'vitest'
 import { computeShellLayout, idleContentWidth } from '../shell/layout'
 import {
@@ -11,6 +12,7 @@ import {
   MINI_MAP_WIDTH,
   TOOLBAR_WIDTH,
   chromeRight,
+  clearOf,
   mapChromeGroup,
   playerRowBox,
   toolbarHeight,
@@ -101,5 +103,34 @@ describe('the group', () => {
     const clear = { ...layout, width: player.right + 12 + (1440 - group.miniMap!.left) }
     expect(mapChromeGroup(within, parts()).bottom).toBe(96)
     expect(mapChromeGroup(clear, parts()).bottom).toBe(12)
+  })
+})
+
+describe('the map framed clear of it', () => {
+  const area = { left: 68, right: 1440, top: 72, bottom: 1024 - 96 }
+
+  it('leaves the area alone when nothing is in its way', () => {
+    expect(clearOf(area, [{ left: 1500, right: 1600, top: 0, bottom: 100 }])).toEqual(area)
+    expect(clearOf(area, [])).toEqual(area)
+  })
+
+  it('moves its right edge left of a tall part and its bottom over a wide one, 12px clear, whichever leaves more', () => {
+    const group = mapChromeGroup(at(1440, false, false), parts())
+    const clear = clearOf(area, [group.toolbar, group.miniMap!])
+    // The toolbar by its left, the mini-map by its top.
+    expect(clear).toEqual({ ...area, right: group.toolbar.left - 12, bottom: group.miniMap!.top - 12 })
+  })
+
+  it('moves only its right edge for the toolbar alone', () => {
+    const group = mapChromeGroup(at(1440, false, false), parts({ miniMap: false }))
+    expect(clearOf(area, [group.toolbar])).toEqual({ ...area, right: group.toolbar.left - 12 })
+  })
+
+  it('takes the whole group by its left where that leaves more', () => {
+    // A tall, narrow part over a short bottom margin: cutting the bottom
+    // would cost far more than the width.
+    const tall = { left: 1300, right: 1400, top: 100, bottom: 1000 }
+    const short = { left: 1200, right: 1290, top: 800, bottom: 1000 }
+    expect(clearOf(area, [tall, short])).toEqual({ ...area, right: 1188 })
   })
 })

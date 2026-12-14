@@ -100,6 +100,30 @@ export function mapChromeGroup(layout: ShellLayout, parts: ChromeParts): ChromeG
   }
 }
 
+/** The largest part of `area` that keeps 12px clear of each box, by moving
+ * its right edge left of the box or its bottom edge above it, whichever of
+ * those leaves the most. Sigma frames into a rectangle, and the group sits
+ * in the area's bottom right corner, so a rectangle is all it can be. */
+export function clearOf(area: Box, boxes: readonly Box[]): Box {
+  const inWay = boxes.filter((b) => b.left - EDGE < area.right && b.top - EDGE < area.bottom && b.right > area.left && b.bottom > area.top)
+  let best: Box | null = null
+  let bestSize = -1
+  for (let mask = 0; mask < 1 << inWay.length; mask++) {
+    let right = area.right
+    let bottom = area.bottom
+    inWay.forEach((b, i) => {
+      if (mask & (1 << i)) bottom = Math.min(bottom, b.top - EDGE)
+      else right = Math.min(right, b.left - EDGE)
+    })
+    const size = Math.max(0, right - area.left) * Math.max(0, bottom - area.top)
+    if (size > bestSize) {
+      best = { ...area, right, bottom }
+      bestSize = size
+    }
+  }
+  return best ?? area
+}
+
 /* ---- The mini-map ------------------------------------------------------------------------ */
 
 /** The map it draws: the board's 176 × 124, all of it inside the card's
