@@ -1,5 +1,5 @@
 import type { Database } from "../sqlite.js";
-import { findOrCreatePerson } from "../match/edges.js";
+import { deriveReleaseMusicBrainzLabel, findOrCreatePerson } from "../match/edges.js";
 import { markBoundMayHaveShrunk } from "./members.js";
 import type { MbCredit, MbReleaseDetail } from "./mbClient.js";
 
@@ -41,9 +41,13 @@ const PERFORMED_CREDIT_TYPES = new Set(["vocal", "instrument", "performer"]);
 //
 // Issue #321: a person credited before and not now may have left the
 // membership bound, so the next start prunes.
+//
+// Issue #679: a track's label from MusicBrainz is a source='musicbrainz'
+// edge too, but it's the release's, not this recording's credits, and
+// match/edges.ts keeps it, so it's left where it is.
 export function applyCredits(db: Database, recordingNodeId: number, credits: MbCredit[]): void {
   const before = db
-    .prepare("DELETE FROM edges WHERE from_node = ? AND source = 'musicbrainz' RETURNING to_node")
+    .prepare("DELETE FROM edges WHERE from_node = ? AND source = 'musicbrainz' AND type != 'released_on' RETURNING to_node")
     .all(recordingNodeId) as { to_node: number }[];
   const after = new Set<number>();
 
@@ -106,6 +110,9 @@ export function recordReleaseFields(db: Database, releaseNodeId: number, detail:
     if (value == null) continue;
     insert.run(releaseNodeId, field, value);
   }
+  // Issue #679: the label it names, as a label node with a line from each
+  // track, for a release whose files name none (match/edges.ts).
+  deriveReleaseMusicBrainzLabel(db, releaseNodeId);
 }
 
 export function recordIsrc(db: Database, recordingNodeId: number, isrc: string | null): void {
