@@ -111,6 +111,17 @@ describe("a credit's picture (#668)", () => {
     expect(cover(container)!.className).toContain('rounded-full')
   })
 
+  // #679: a record label never has art, so its card has no picture.
+  it('has none for a record label', () => {
+    const label = { id: 9, type: 'label', title: 'Iron Coast Records', subtitle: null, cover_hash: null } as unknown as GraphNode
+    const container = render(false, vi.fn(), creditGraph(), label)
+    expect(cover(container)).toBeNull()
+    expect(container.textContent).toContain('Iron Coast Records')
+    // Play outward can't start from a label (the server answers 422
+    // cannot_start), so the card doesn't offer it.
+    expect(container.querySelector('button[aria-label="Play outward from here"]')).toBeNull()
+  })
+
   it("still draws an album's cover", () => {
     const container = render(false, vi.fn(), undefined, { ...ALBUM, cover_hash: null } as GraphNode)
     expect(cover(container)).not.toBeNull()

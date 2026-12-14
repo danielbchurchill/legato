@@ -77,6 +77,15 @@ const PERSON = detail({
   edges: [edge(3, "Dylan's Dream", 'recording', 'produced_by', 'in'), edge(4, 'Highway Blues', 'recording', 'performed_credit', 'in')],
 })
 
+// #679: a record label, which put out both tracks on Dylan Moss Live.
+const LABEL = detail({
+  id: 7,
+  type: 'label',
+  title: 'Iron Coast Records',
+  edges: [edge(3, "Dylan's Dream", 'recording', 'released_on', 'in'), edge(4, 'Highway Blues', 'recording', 'released_on', 'in')],
+})
+const line = (id: number, from: number, to: number, type: string) => ({ id, from_node: from, to_node: to, type, source: 'local', label: null, note: null })
+
 // GET /nodes/5/works (W04, #637).
 const WORKS = {
   totals: { tracks: 2, albums: 1, artists: 1 },
@@ -103,7 +112,7 @@ const WORKS = {
 
 const graph: GraphData = {
   nodes: [],
-  edges: [],
+  edges: [line(1, 3, 2, 'appears_on'), line(2, 4, 2, 'appears_on'), line(3, 3, 7, 'released_on'), line(4, 4, 7, 'released_on')] as never,
   loading: false,
   refetch: async () => undefined,
   byId: new Map([
@@ -115,7 +124,7 @@ const graph: GraphData = {
 const roots: Root[] = []
 
 beforeEach(() => {
-  details.byId = new Map([ALBUM, TRACK, NEXT, ARTIST, PERSON].map((n) => [n.id, n]))
+  details.byId = new Map([ALBUM, TRACK, NEXT, ARTIST, PERSON, LABEL].map((n) => [n.id, n]))
   // jsdom lays nothing out: the tabs' indicator watches for nothing.
   vi.stubGlobal(
     'ResizeObserver',
@@ -308,6 +317,18 @@ describe('the details page on the phone', () => {
     expect(album.querySelector('.size-\\[44px\\]')).not.toBeNull()
     act(() => album.click())
     expect(opened).toEqual([2])
+  })
+
+  // #679: a label has no art, so its header is a person's: no image slot,
+  // the name in text-display, and what it put out in mono.
+  it('heads a record label with no image slot, over what it put out', async () => {
+    const { container } = await render({ nodeId: 7 })
+    const name = container.querySelector('h1')!
+    expect(name.textContent).toBe('Iron Coast Records')
+    expect(name.className).toContain('text-display')
+    expect(container.textContent).toContain('label')
+    expect(container.textContent).toContain('1 album · 2 tracks')
+    expect(container.querySelector('.size-\\[88px\\]')).toBeNull()
   })
 
   it("heads a person with no image slot, the name in text-display over the mono totals, and mounts W04's tabs at the touch size", async () => {

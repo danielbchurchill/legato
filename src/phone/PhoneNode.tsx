@@ -39,6 +39,7 @@ import type { HoldRef } from './trackHold'
 import { PLAYING_STRIP_HEIGHT, PlayingStrip } from './UpNextTransport'
 import { UpNextList } from './UpNextList'
 import { useTrackHoldMenu } from './useTrackHoldMenu'
+import { labelTotals, labelTotalsLine } from '../panels/details/labelTotals'
 
 /* A node's details on the phone (Legato v4, #644; DESIGN.md "The phone
  * layout"): one page for every node, pushed on the tab showing, and the
@@ -170,8 +171,9 @@ export function DetailsPage(props: DetailsPageProps) {
   const data = useWithArtist(shown?.data ?? null)
   const node = data?.node ?? null
   const coverId = node == null ? nodeId : node.type === 'recording' && data?.albumId != null ? data.albumId : node.id
-  // A person has no colour wash, photo or not (DESIGN.md, "People").
-  const color = useCoverColor(node?.type === 'credit' ? null : coverId)
+  // A person has no colour wash, photo or not (DESIGN.md, "People"), and a
+  // record label has no art to take one from (#679).
+  const color = useCoverColor(node?.type === 'credit' || node?.type === 'label' ? null : coverId)
   const wash = washOf(color)
   const title = node?.title ?? null
   const onTitleRef = useRef(props.onTitle)
@@ -539,17 +541,21 @@ function NodeHeader({
   const { node } = data
   const words = useFadeWords(node.id)
   const person = node.type === 'credit'
+  const label = node.type === 'label'
+  const { edges } = useGraph()
   // A person has no image slot (PhonePerson): the kind line, the name in
   // text-display and the mono totals. One with a picture of their own
   // (W04's hasImage) has the header everyone else does, the photo round
-  // and the totals where the byline goes.
-  if (person && works?.hasImage !== true) {
+  // and the totals where the byline goes. A record label never has art, so
+  // it has the same header, with what it put out as its totals (#679).
+  if ((person && works?.hasImage !== true) || label) {
+    const totals = label ? labelTotalsLine(labelTotals(edges, node.id)) : works ? totalsLine(works.totals) : null
     return (
       <>
         <div ref={words} className="mt-[4px] flex flex-col gap-[2px]">
-          <span className="text-secondary text-[var(--color-ink-2)]">{personKindLine(works, data.kindLine)}</span>
+          <span className="text-secondary text-[var(--color-ink-2)]">{person ? personKindLine(works, data.kindLine) : data.kindLine}</span>
           <h1 className="text-display [overflow-wrap:anywhere] text-[var(--color-ink)]">{node.title}</h1>
-          {works && <span className="mono mt-[4px] text-mono text-[var(--color-ink-2)]">{totalsLine(works.totals)}</span>}
+          {totals && <span className="mono mt-[4px] text-mono text-[var(--color-ink-2)]">{totals}</span>}
         </div>
         <Actions data={data} playback={playback} personTracks={personTracks} />
       </>

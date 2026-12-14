@@ -87,7 +87,8 @@ export function NodeCardSheet({ nodeId, bottom, playback, onHeight, onClose, onD
           <CardSkeleton />
         ) : (
           <>
-            {node!.type !== 'credit' && (
+            {/* A credit and a record label have no cover (#668, #679). */}
+            {node!.type !== 'credit' && node!.type !== 'label' && (
               <CoverArt
                 nodeId={node!.type === 'recording' && data.albumId != null ? data.albumId : node!.id}
                 size="thumb"

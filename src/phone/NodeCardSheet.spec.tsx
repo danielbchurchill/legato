@@ -60,12 +60,14 @@ const CREDIT = node({
   edges: [credited(3, 'produced_by'), credited(11, 'produced_by'), credited(3, 'performed_credit')],
 })
 const UNSUNG = node({ id: 6, type: 'credit', title: 'Ivo Dunn' })
+// #679: a record label, which has no art.
+const LABEL = node({ id: 7, type: 'label', title: 'Iron Coast Records', edges: [credited(3, 'released_on')] })
 
 const graph: GraphData = { nodes: [], edges: [], loading: false, refetch: async () => undefined, byId: new Map() }
 const roots: Root[] = []
 
 beforeEach(() => {
-  details.byId = new Map([ALBUM, TRACK, CREDIT, UNSUNG].map((n) => [n.id, n]))
+  details.byId = new Map([ALBUM, TRACK, CREDIT, UNSUNG, LABEL].map((n) => [n.id, n]))
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -184,6 +186,26 @@ describe("a credit's card", () => {
     )
     expect(container.textContent).toContain('producer · player')
     expect(container.textContent).not.toContain('person')
+  })
+})
+
+// #679: a record label's card and map actions have no cover either.
+describe("a record label's card", () => {
+  it('draws no cover on its card or over its map actions', async () => {
+    const card = await render(
+      createElement(NodeCardSheet, { nodeId: 7, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    expect(card.container.textContent).toContain('Iron Coast Records')
+    expect(card.container.querySelector('.size-\\[64px\\]')).toBeNull()
+    const tools = await render(
+      createElement(MapTools, { nodeId: 7, bottom: '132px', playback: fakePlayback(), onHeight: vi.fn(), onClose: vi.fn(), onDetails: vi.fn() }),
+    )
+    expect(tools.container.textContent).toContain('Iron Coast Records')
+    expect(tools.container.querySelector('.size-\\[44px\\].shrink-0')).toBeNull()
+    // Play outward can't start from a label (the server answers 422
+    // cannot_start), so its row is disabled.
+    const outward = [...tools.container.querySelectorAll('button')].find((b) => b.textContent?.includes('Play outward from here'))!
+    expect(outward.disabled).toBe(true)
   })
 })
 
