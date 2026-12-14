@@ -1,25 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import type { OutwardStep } from '../canvas/outward'
-import { slotShift, stepHeads, targetAt } from './upNextSteps'
+import { slotShift, targetAt } from './upNextSteps'
 
-const step = (n: number): OutwardStep => ({ step: n, words: `step ${n}` }) as OutwardStep
-
-describe("play outward's step headers", () => {
-  it("heads each step at its first track, and a track queued by hand doesn't start one", () => {
-    const stepOf = new Map([
-      [1, step(1)],
-      [2, step(1)],
-      [3, step(2)],
-      [5, step(2)],
-    ])
-    const heads = stepHeads([1, 2, 3, 4, 5].map((id) => ({ recordingNodeId: id })), stepOf)
-    expect(heads.map((h) => h?.step ?? null)).toEqual([1, null, 2, null, null])
-    expect(stepHeads([{ recordingNodeId: 1 }], null)).toEqual([null])
-  })
-})
-
-describe('moving a held row among rows a header sits between', () => {
-  // Rows 52px apart, with a 30px header before rows 2 and 4.
+describe('moving a held row', () => {
+  // Rows 52px apart, with 30px more before rows 2 and 4: the lift reads
+  // where rows are rather than assuming they're even.
   const tops = [0, 52, 134, 186, 268]
 
   it('lands where its top is nearest a row', () => {

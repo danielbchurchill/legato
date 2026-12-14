@@ -8,7 +8,7 @@ import { useToast } from '../ui/toastContext'
 import { useGraph } from '../canvas/graphContext'
 import { addToSelection, clearSelection } from '../canvas/lasso'
 import { useMapModes } from '../canvas/mapModes'
-import { canPlayOutward, startOutward } from '../canvas/outward'
+import { canPlayOutward, outwardFailure, startOutward } from '../canvas/outward'
 import { cancelPathPick, clearPath, getPathPick, startPathPick, usePathPick } from '../canvas/pathBetween'
 import { queueAndSay, queuedWords } from '../panels/musicActions'
 import { useNodeDetails, type NodeDetailsData } from '../panels/nodeDetailsData'
@@ -86,7 +86,7 @@ export function MapTools({ nodeId, bottom, playback, onHeight, onClose, onDetail
   const outward = () => {
     onClose()
     void startOutward(nodeId).then((started) => {
-      if (!started && node) toast.show({ title: "couldn't play outward", description: `Nothing links out from ${node.title} to play.` })
+      if (!started && node) toast.show(outwardFailure(node.title))
     })
   }
   const pathFrom = () => {

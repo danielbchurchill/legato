@@ -1,29 +1,10 @@
-import type { OutwardStep } from '../canvas/outward'
-
-/* Play outward's steps in the phone's up next (Legato v4, #640, #644), and
- * how a held row moves among rows that a step's header can sit between.
+/* Where a held row lands in the phone's up next (Legato v4, #644).
  *
- * A header starts each step, at the first of its tracks in the order they'll
- * play, as the desktop's up next heads them (UpNextTab.tsx). A track queued
- * by hand among them has no step, and the step around it goes on without a
- * second header.
- *
- * Rows aren't evenly spaced once headers sit between them, so a lift reads
- * where each row is when it starts (`tops`, each row's offset in the list)
- * rather than multiplying by the row's height. With no headers the two give
- * the same answers. */
-
-/** Which rows start a step: the step, or null for a row that doesn't. */
-export function stepHeads(entries: readonly { recordingNodeId: number }[], stepOf: ReadonlyMap<number, OutwardStep> | null): (OutwardStep | null)[] {
-  const heads: (OutwardStep | null)[] = []
-  let last = 0
-  for (const entry of entries) {
-    const step = stepOf?.get(entry.recordingNodeId)
-    heads.push(step && step.step !== last ? step : null)
-    if (step) last = step.step
-  }
-  return heads
-}
+ * A lift reads where each row is when it starts (`tops`, each row's offset
+ * in the list) rather than multiplying by the row's height. Play outward's
+ * step headers (#640) made the rows uneven; since #677 its queue is one
+ * list and they're gone, but rows read from the page stay right whatever
+ * sits between them. */
 
 /** Where a row held at `from` lands, moved `dy` px: the row whose top its
  * own top is now nearest. */
