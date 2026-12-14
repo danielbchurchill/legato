@@ -26,8 +26,8 @@ export const InsightsActionsContext = createContext<InsightsActions>({
 })
 
 /** Whether the map draws a node: it has a place on the map, and the map
- * options show it (#482). A label has no place; a person has one, drawn
- * only while a role they hold is shown (#592). */
+ * options show it (#482). A person is drawn only while a role they hold is
+ * shown (#592), and a record label while the labels chip is on (#679). */
 export function useDrawn(): (id: number) => boolean {
   const { byId } = useGraph()
   const { drawsNode } = useContext(InsightsActionsContext)
@@ -202,8 +202,8 @@ const roleNouns = (kinds: LinkKind[]) => [...new Set(kinds)].map((kind) => ROLE_
 export type HiddenStep = { node: Ref; role: string }
 
 /** #482: the nodes of a path the map leaves out (a person the map options
- * hide, a label, which the map never draws), each with what it is to the
- * artists either side of it. Since #592 the map has a line for every role,
+ * hide, a label while the labels chip is off, #679), each with what it is
+ * to the artists either side of it. Since #592 the map has a line for every role,
  * arrangers, conductors and remixers included, so a step whose two ends it
  * draws is drawn, and #504's "a line to" is gone. */
 export function hiddenSteps(path: Path, drawn: (id: number) => boolean): HiddenStep[] {
