@@ -76,9 +76,8 @@ export const LINUXDEPLOY_COMMIT = "07333c6";
 //        gh api repos/AppImage/type2-runtime/releases/tags/continuous \
 //          --jq '.assets[] | "\(.name) \(.digest)"'
 //      and check it against a download of your own with shasum -a 256.
-//   2. Change the pin here. Until step 3 our copy answers 404 and the build
-//      takes the file from upstream, held to the new pin.
-//   3. Upload the file to this repository's media-binaries release under its
+//   2. Change the pin here.
+//   3. Before merging, upload the file to this repository's media-binaries release under its
 //      copy name (copyName() below: the upstream name with the pin before any
 //      .AppImage), and add a line for it to that release's notes:
 //        f=runtime-x86_64 sha=<the new pin>
@@ -88,8 +87,15 @@ export const LINUXDEPLOY_COMMIT = "07333c6";
 //        cp "$f" "$f-$sha"
 //        gh release upload media-binaries "$f-$sha" --repo danielbchurchill/legato
 //      Keep the old asset: rerunning an older tag's build still asks for it.
-// A continuous file that moves on without a new pin fails only when our copy
-// is missing too, and the message says the pin no longer matches.
+// The upload isn't optional. linuxdeploy-plugin-appimage rebuilds its
+// continuous assets on the 1st of every month, from the same commit but never
+// to the same bytes, so without our copy its pin lasts until then. That failed
+// every Linux build on 2026-12-01 and again on 2027-01-01, when none of the
+// eight had been uploaded. All eight are there now, so a pin needs changing
+// only for a newer tool, not because upstream moved on. A build that had to go
+// upstream says so in a warning on its run.
+// An older build of the plugin is still in its CI run's artifacts for 90 days:
+//   gh api "repos/linuxdeploy/linuxdeploy-plugin-appimage/actions/runs?event=schedule"
 // For a new linuxdeploy commit, change LINUXDEPLOY_COMMIT as well; the copy
 // name carries it.
 export const PINS = {
@@ -172,14 +178,23 @@ export async function fetchTool(tool, { workDir, retryDelaysMs = RETRY_DELAYS_MS
     console.log(`  [ok] sha256 matches the pin`);
     return file;
   };
+  const copyDest = path.join(workDir, `${tool.name}.copy`);
   let file;
   try {
     file = await downloadFromFirst([
-      { name: "our copy", url: tool.copy, dest: path.join(workDir, `${tool.name}.copy`), retryDelaysMs: copyRetryDelaysMs, check: pinned },
+      { name: "our copy", url: tool.copy, dest: copyDest, retryDelaysMs: copyRetryDelaysMs, check: pinned },
       { name: tool.host, url: tool.upstream, dest: path.join(workDir, `${tool.name}.upstream`), retryDelaysMs, check: pinned },
     ]);
   } catch (err) {
     throw new Error(`${tool.name}: ${err.message}`);
+  }
+  // Annotated on the run, because a build that got the file from upstream
+  // passes, and would go on passing until the day upstream replaces it.
+  if (file !== copyDest) {
+    const missing = path.posix.basename(new URL(tool.copy).pathname);
+    console.log(
+      `::warning title=AppImage tool not from our copy::${tool.name} came from ${tool.host}. If media-binaries has no ${missing}, upload it: scripts/fetch-appimage-tools.mjs says how, beside the pins.`,
+    );
   }
   await chmod(file, 0o755);
   await rename(file, tool.dest);
