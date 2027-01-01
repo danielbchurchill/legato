@@ -109,6 +109,15 @@ describe("fetching one", () => {
     await fetchTool(tool(), { workDir: dir, ...NO_WAIT });
     expect(await readFile(path.join(dir, "AppRun-aarch64"))).toEqual(ELF);
     expect(requests.has("/upstream/AppRun-aarch64")).toBe(false);
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("::warning"));
+  });
+
+  it("warns on the run when our copy is missing, naming the file to upload", async () => {
+    answers.set("/upstream/AppRun-aarch64", [{ body: ELF }]);
+    await fetchTool(tool(), { workDir: dir, ...NO_WAIT });
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^::warning title=[^\\n]*::AppRun-aarch64 came from [^\\n]*AppRun-aarch64-${ELF_SHA256}, upload it[^\\n]*$`)),
+    );
   });
 
   it("leaves it executable, as linuxdeploy needs its plugin to be", async () => {
