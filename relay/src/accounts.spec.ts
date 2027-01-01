@@ -5,6 +5,7 @@ import {
   deleteSession,
   generateState,
   getUserById,
+  getSessionByToken,
   getUserBySessionToken,
   isValidState,
   upsertUser,
@@ -138,6 +139,37 @@ describe("sessions", () => {
     } finally {
       warned.mockRestore();
     }
+  });
+
+  // A session in use keeps going: counted from sign-in alone, one used every
+  // day still ended on day 30.
+  it.each([
+    ["an account's", undefined],
+    ["a web client's", { serverId: "a".repeat(32), originMac: "mac" }],
+  ] as const)("gives %s session its 30 days again when it's used", (_whose, scope) => {
+    const user = upsertUser(db, "google", googleProfile);
+    const { token } = createSession(db, user.id, null, scope);
+    const daysLeft = () =>
+      (db.prepare("SELECT julianday(expires_at) - julianday('now') AS days FROM relay_sessions WHERE id = ?").get(token) as { days: number }).days;
+    const lastUsed = (ago: string) =>
+      db.prepare("UPDATE relay_sessions SET expires_at = datetime('now', '+1 day'), last_seen_at = datetime('now', ?) WHERE id = ?").run(ago, token);
+
+    lastUsed("-1 hour");
+    expect(getSessionByToken(db, token)?.user.id).toBe(user.id);
+    expect(daysLeft()).toBeGreaterThan(29.9);
+
+    // Written with last_seen_at, so not on every request.
+    lastUsed("-1 minute");
+    expect(getSessionByToken(db, token)?.user.id).toBe(user.id);
+    expect(daysLeft()).toBeLessThan(1.1);
+  });
+
+  it("doesn't bring back a session that ran out", () => {
+    const user = upsertUser(db, "google", googleProfile);
+    const { token } = createSession(db, user.id);
+    db.prepare("UPDATE relay_sessions SET expires_at = datetime('now', '-1 minute') WHERE id = ?").run(token);
+    expect(getSessionByToken(db, token)).toBeNull();
+    expect(getSessionByToken(db, token)).toBeNull();
   });
 
   it("returns null for an expired session", () => {
