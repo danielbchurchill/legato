@@ -86,6 +86,10 @@ export type ConnectScreenViewProps = {
   /** A page a server served signs in through legato.fm's own page (#365),
    * one button, rather than the desktop app's provider buttons. */
   onBrowserSignIn?: (() => void) | null
+  /** A page a server served, on its route through legato.fm, can't sign in
+   * from there: only the server's own address can vouch for it
+   * (legatoConnect.ts). This goes back to that address, named by host. */
+  signInDirect?: { host: string; onOpen: () => void } | null
   /** Said under "your servers" where switching to legato.fm has a limit. */
   relayNote?: string | null
   onRetryYours: () => void
@@ -177,6 +181,7 @@ function YoursSection(props: {
   onRelaySignIn: (provider: RelayProvider) => void
   onRelayCancel: () => void
   onBrowserSignIn?: (() => void) | null
+  signInDirect?: { host: string; onOpen: () => void } | null
   relayNote?: string | null
   onRetry: () => void
 }) {
@@ -209,6 +214,16 @@ function YoursSection(props: {
               <Button onClick={props.onBrowserSignIn}>sign in to legato.fm</Button>
             </div>
           </>
+        ) : props.signInDirect ? (
+          <>
+            <Note>
+              This app needs to sign in to legato.fm again, and that starts from the server's own address,{' '}
+              <span className="mono">{props.signInDirect.host}</span>. Connect to your home network first, then open it.
+            </Note>
+            <div className="flex items-center gap-[var(--spacing-lg)]">
+              <Button onClick={props.signInDirect.onOpen}>open the server directly</Button>
+            </div>
+          </>
         ) : waiting ? (
           <div className="flex items-center justify-between gap-[12px]">
             <Note>Finish signing in with {PROVIDER_LABELS[waiting]} in your browser.</Note>
@@ -217,7 +232,7 @@ function YoursSection(props: {
         ) : (
           <Note>Sign in to legato.fm to see the servers linked to your account, and open them without a password.</Note>
         )}
-        {!waiting && !props.onBrowserSignIn && (
+        {!waiting && !props.onBrowserSignIn && !props.signInDirect && (
           <div className="flex items-center gap-[var(--spacing-lg)]">
             {(['google', 'github'] as const).map((provider) => (
               <Button key={provider} disabled={configured?.[provider] === false} onClick={() => props.onRelaySignIn(provider)}>
@@ -303,6 +318,7 @@ export function ConnectScreenView(props: ConnectScreenViewProps) {
           onRelaySignIn={props.onRelaySignIn}
           onRelayCancel={props.onRelayCancel}
           onBrowserSignIn={props.onBrowserSignIn}
+          signInDirect={props.signInDirect}
           relayNote={props.relayNote}
           onRetry={props.onRetryYours}
         />
@@ -387,11 +403,13 @@ function currentServerLabel(): string {
  * onto it, with a legato.fm session already in place when there is one,
  * and the relay ticket when it's reached through legato.fm. A page a server
  * served opens another server's own page instead, except through the
- * relay, whose pages run no script. */
+ * relay, whose pages run no script. Its own address is a reload too, with
+ * the saved choice cleared: opened with a route through legato.fm still
+ * saved, the page would go straight back to that route. */
 function goTo(origin: string, session?: StoredSession, relayTicket?: StoredRelayTicket): void {
   if (session) storeSession(session, localStorage, origin)
   if (relayTicket) storeRelayTicket(relayTicket, localStorage, origin)
-  if (SERVED_BY_SERVER && !relayedServerId(origin)) {
+  if (SERVED_BY_SERVER && !relayedServerId(origin) && origin !== DEFAULT_SERVER_ORIGIN) {
     window.location.assign(`${origin}/`)
     return
   }
@@ -409,6 +427,7 @@ const ACCOUNT_SUPPORTED = IS_TAURI || SERVED_BY_SERVER || readRelaySession() !==
 // A page a server served signs in with its server's say-so, which only the
 // server's own address gives (legatoConnect.ts), so not on the relay path.
 const BROWSER_SIGN_IN = !IS_TAURI && SERVED_BY_SERVER && !RELAY_SERVER_ID
+const SIGN_IN_DIRECT = !IS_TAURI && SERVED_BY_SERVER && RELAY_SERVER_ID !== null
 
 // Switching to legato.fm reloads the page (serverHost.ts resolves the
 // server as it loads). Away from home a page a server served loads only
@@ -452,8 +471,11 @@ export function ConnectScreen({ theme, reason, onClose }: { theme: ResolvedTheme
           setAccount({ kind: 'signed-out', configured: me.configured, waiting: null })
         }
       })
-      .catch(() => {
-        if (!cancelled) setAccount({ kind: 'signed-out', configured: null, waiting: null })
+      .catch((err: unknown) => {
+        // Said, because this isn't a sign-in that ended: legato.fm couldn't
+        // be asked, and the session is still here for the next try.
+        const error = err instanceof Error ? err.message : String(err)
+        if (!cancelled) setAccount({ kind: 'signed-out', configured: null, waiting: null, error })
       })
     return () => {
       cancelled = true
@@ -637,6 +659,9 @@ export function ConnectScreen({ theme, reason, onClose }: { theme: ResolvedTheme
       onRelaySignIn={(provider) => void relaySignIn(provider)}
       onRelayCancel={() => void invoke('relay_sign_in_cancel')}
       onBrowserSignIn={BROWSER_SIGN_IN ? () => void browserSignIn() : null}
+      signInDirect={
+        SIGN_IN_DIRECT ? { host: hostOf(DEFAULT_SERVER_ORIGIN), onOpen: () => goTo(DEFAULT_SERVER_ORIGIN) } : null
+      }
       relayNote={relayNote()}
       onRetryYours={reloadYours}
       onUseDefault={!SERVED_BY_SERVER && !usingDefault ? () => goTo(DEFAULT_SERVER_ORIGIN) : null}
