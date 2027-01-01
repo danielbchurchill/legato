@@ -71,8 +71,11 @@ export function publicUser(user: RelayUserRow) {
   };
 }
 
-// 30 days — long enough a session doesn't nag to re-auth constantly,
-// short enough a token nobody explicitly revoked doesn't live forever.
+// 30 days since it was last used (noteSeen below), not since it was made —
+// long enough a session doesn't nag to re-auth constantly, short enough a
+// token nobody uses or revokes doesn't live forever. Counted from sign-in, it
+// locked a phone in daily use out every 30 days, away from home, where a web
+// client can't sign in again (routes/connect-page.ts).
 // See sqlite-datetime.ts for why this is written via SQL-relative
 // datetime math rather than a JS toISOString() string.
 const SESSION_TTL_SQL = "+30 days";
@@ -178,13 +181,20 @@ export function getUserById(db: Database, id: number): RelayUserRow | null {
 // (issue #365) is kept like any other. The write is best effort: one that
 // fails (the database locked, the disk full) still signs the session in,
 // and is logged the first time, not on every request after.
+//
+// The same write gives the session its 30 days again. The caller's copy of
+// expires_at, and a browser's cookie, keep the date from sign-in: neither
+// client reads the one, and the other only ends that browser's own sign-in.
 const LAST_SEEN_EVERY_SQL = "-5 minutes";
 let lastSeenWarned = false;
 
 function noteSeen(db: Database, token: string, stale: number): void {
   if (!stale) return;
   try {
-    db.prepare("UPDATE relay_sessions SET last_seen_at = datetime('now') WHERE id = ?").run(token);
+    db.prepare("UPDATE relay_sessions SET last_seen_at = datetime('now'), expires_at = datetime('now', ?) WHERE id = ?").run(
+      SESSION_TTL_SQL,
+      token,
+    );
   } catch (err) {
     if (!lastSeenWarned)
       console.warn(`accounts: couldn't note when a session was last used (${err instanceof Error ? err.message : String(err)})`);
