@@ -10,14 +10,14 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@fastify/cookie": "^11.1.5",
-    "@fastify/websocket": "^11.3.7",
-    "fastify": "^5.12.8"
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/websocket": "^11.3.8",
+    "fastify": "^5.12.10"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5",
-    "@types/node": "^26.6.11",
+    "@types/bun": "^1.5.0",
+    "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
-    "typescript": "~7.0.2"
+    "typescript": "~7.1.2"
   }
 }
